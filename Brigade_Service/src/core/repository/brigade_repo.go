@@ -318,7 +318,7 @@ func (b *BrigadeRepoStruct) UpdateBrigade(ctx context.Context, in *models.Update
 // DeactivateBrigade транзакционно ставит INACTIVE и время деактивации,
 // записывает историю и outbox и завершает открытую смену, если она есть.
 func (b *BrigadeRepoStruct) DeactivateBrigade(ctx context.Context, in *models.DeactivateBrigadeInput) (*models.DeactivateBrigadeResult, error) {
-	brigade, err := b.setBrigadeStatusWithTx(ctx, in.ID, models.BrigadeStatusInactive, in.Reason, in.ChangedByUserID, in.RequestID, in.TraceID, true, false, nil)
+	brigade, err := b.setBrigadeStatusWithTx(ctx, in.ID, models.BrigadeStatusInactive, in.Reason, in.ChangedByUserID, in.RequestID, in.TraceID, true, false, nil, nil)
 
 	if err != nil {
 		return nil, fmt.Errorf("repo: DeactivateBrigade: %w", err)
@@ -330,7 +330,7 @@ func (b *BrigadeRepoStruct) DeactivateBrigade(ctx context.Context, in *models.De
 // ArchiveBrigade транзакционно ставит ARCHIVED и время архивации,
 // записывает историю и outbox и завершает открытую смену, если она есть.
 func (b *BrigadeRepoStruct) ArchiveBrigade(ctx context.Context, in *models.ArchiveBrigadeInput) (*models.ArchiveBrigadeResult, error) {
-	brigade, err := b.setBrigadeStatusWithTx(ctx, in.ID, models.BrigadeStatusArchived, in.Reason, in.ChangedByUserID, in.RequestID, in.TraceID, false, true, nil)
+	brigade, err := b.setBrigadeStatusWithTx(ctx, in.ID, models.BrigadeStatusArchived, in.Reason, in.ChangedByUserID, in.RequestID, in.TraceID, false, true, nil, nil)
 
 	if err != nil {
 		return nil, fmt.Errorf("repo: ArchiveBrigade: %w", err)
@@ -342,7 +342,7 @@ func (b *BrigadeRepoStruct) ArchiveBrigade(ctx context.Context, in *models.Archi
 // SetBrigadeStatus транзакционно меняет статус, записывает историю и outbox
 // и синхронизирует смену. Готовность к статусу проверяется сервисным слоем.
 func (b *BrigadeRepoStruct) SetBrigadeStatus(ctx context.Context, in *models.SetBrigadeStatusInput) (*models.SetBrigadeStatusResult, error) {
-	brigade, err := b.setBrigadeStatusWithTx(ctx, in.BrigadeID, in.Status, in.Reason, in.ChangedByUserID, in.RequestID, in.TraceID, false, false, in.DispatchOperationID)
+	brigade, err := b.setBrigadeStatusWithTx(ctx, in.BrigadeID, in.Status, in.Reason, in.ChangedByUserID, in.RequestID, in.TraceID, false, false, in.DispatchOperationID, in.DispatchTicketID)
 
 	if err != nil {
 		return nil, fmt.Errorf("repo: SetBrigadeStatus: %w", err)
@@ -749,7 +749,7 @@ func (b *BrigadeRepoStruct) setBrigadeStatusWithTx(
 	traceID *string,
 	setDeactivatedAt bool,
 	setArchivedAt bool,
-	operationID *uuid.UUID,
+	operationID, ticketID *uuid.UUID,
 ) (*models.Brigade, error) {
 	tx, err := b.writePool.Begin(ctx)
 
@@ -784,6 +784,7 @@ func (b *BrigadeRepoStruct) setBrigadeStatusWithTx(
 	}
 
 	var nextOwner *uuid.UUID
+	var nextTicket *uuid.UUID
 	if operationID != nil {
 		switch status {
 		case models.BrigadeStatusBusy:
@@ -795,12 +796,21 @@ func (b *BrigadeRepoStruct) setBrigadeStatusWithTx(
 				return nil, models.ErrBrigadeUnavailable
 			}
 			if owner != nil && *owner == *operationID && current.Status == status {
+				if ticketID != nil {
+					_, err := tx.Exec(ctx, `UPDATE brigades SET dispatch_operation_id=$2,dispatch_ticket_id=$3
+						WHERE id=$1 AND dispatch_ticket_id IS NULL`, brigadeID, operationID, ticketID)
+					if err != nil {
+						return nil, fmt.Errorf("link dispatch reservation to ticket: %w", err)
+					}
+					return current, tx.Commit(ctx)
+				}
 				return current, nil
 			}
 			if owner != nil || current.Status != models.BrigadeStatusAvailable {
 				return nil, models.ErrBrigadeUnavailable
 			}
 			nextOwner = operationID
+			nextTicket = ticketID
 		case models.BrigadeStatusAvailable:
 			if owner == nil || *owner != *operationID {
 				if err := rememberDispatchRelease(ctx, tx, operationID); err != nil {
@@ -828,6 +838,7 @@ func (b *BrigadeRepoStruct) setBrigadeStatusWithTx(
 		SET
 			status = $1,
 			dispatch_operation_id = $5,
+			dispatch_ticket_id = $6,
 			updated_at = now(),
 			deactivated_at = CASE WHEN $2 THEN now() ELSE deactivated_at END,
 			archived_at = CASE WHEN $3 THEN now() ELSE archived_at END
@@ -845,7 +856,7 @@ func (b *BrigadeRepoStruct) setBrigadeStatusWithTx(
 			archived_at
 	`
 
-	brigade, err := scanBrigade(tx.QueryRow(ctx, query, string(status), setDeactivatedAt, setArchivedAt, brigadeID, nextOwner))
+	brigade, err := scanBrigade(tx.QueryRow(ctx, query, string(status), setDeactivatedAt, setArchivedAt, brigadeID, nextOwner, nextTicket))
 
 	if err != nil {
 		return nil, fmt.Errorf("update brigade status: %w", err)
@@ -938,10 +949,11 @@ func syncBrigadeShift(
 		return insertOutboxEvent(ctx, tx, "brigade_shift", shiftID, "BrigadeShiftStarted", payload, requestID, traceID)
 	case models.BrigadeStatusOffline, models.BrigadeStatusInactive, models.BrigadeStatusArchived:
 		var shiftID uuid.UUID
-		var startedAt time.Time
-		err := tx.QueryRow(ctx, `UPDATE brigade_shifts SET ended_at=$1,ended_by_user_id=$2,end_reason=$3,updated_at=$1
-			WHERE brigade_id=$4 AND ended_at IS NULL RETURNING id,started_at`,
-			current.UpdatedAt, changedBy, reason, current.ID).Scan(&shiftID, &startedAt)
+		var startedAt, endedAt time.Time
+		err := tx.QueryRow(ctx, `UPDATE brigade_shifts
+			SET ended_at=GREATEST($1,started_at),ended_by_user_id=$2,end_reason=$3,updated_at=GREATEST($1,started_at)
+			WHERE brigade_id=$4 AND ended_at IS NULL RETURNING id,started_at,ended_at`,
+			current.UpdatedAt, changedBy, reason, current.ID).Scan(&shiftID, &startedAt, &endedAt)
 
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -955,7 +967,7 @@ func syncBrigadeShift(
 			"event_id": uuid.NewString(), "event_type": "BrigadeShiftEnded", "event_version": 1,
 			"shift_id": shiftID.String(), "brigade_id": current.ID.String(),
 			"department_id": current.DepartmentID.String(), "started_at": startedAt,
-			"ended_at": current.UpdatedAt, "from_status": previous.Status, "to_status": current.Status, "reason": reason,
+			"ended_at": endedAt, "from_status": previous.Status, "to_status": current.Status, "reason": reason,
 		}
 		return insertOutboxEvent(ctx, tx, "brigade_shift", shiftID, "BrigadeShiftEnded", payload, requestID, traceID)
 	default:

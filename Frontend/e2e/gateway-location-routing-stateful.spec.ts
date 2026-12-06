@@ -20,6 +20,7 @@ test.describe("Locations + Routing API", () => {
     eventID = randomUUID();
   let ticketID = "";
   let routeID = "";
+  let routingBrigadeID = "";
   test.beforeAll(async ({ request }) => {
     admin = await createEphemeralAccount(request, "admin");
   });
@@ -32,6 +33,11 @@ test.describe("Locations + Routing API", () => {
       queryPlatformPostgres(
         "routing",
         `DELETE FROM outbox_events WHERE aggregate_id='${routeID}'; DELETE FROM routes WHERE id='${routeID}'`,
+      );
+    if (routingBrigadeID)
+      queryPlatformPostgres(
+        "brigade_db",
+        `DELETE FROM outbox_events WHERE aggregate_id='${routingBrigadeID}'; DELETE FROM brigades WHERE id='${routingBrigadeID}'`,
       );
     if (ticketID)
       queryTicketPostgres(
@@ -180,9 +186,15 @@ test.describe("Locations + Routing API", () => {
     });
     expect(ticket.response.status(), JSON.stringify(ticket.body)).toBe(201);
     ticketID = ticket.body.ticket.id;
+    const routingBrigade = await post("/brigades/create", {
+      department_id: "10000000-0000-4000-8000-000000000001",
+      name: `E2E routing ${eventID}`,
+    });
+    expect(routingBrigade.response.status(), JSON.stringify(routingBrigade.body)).toBe(201);
+    routingBrigadeID = routingBrigade.body.brigade.id;
     const created = await post("/routing/create", {
       ticket_id: ticketID,
-      brigade_id: brigadeID,
+      brigade_id: routingBrigadeID,
       origin,
       destination,
       options,
@@ -239,5 +251,9 @@ test.describe("Locations + Routing API", () => {
         `SELECT status FROM routes WHERE id='${routeID}'`,
       ),
     ).toBe("COMPLETED");
+    await expect.poll(() => queryPlatformPostgres(
+      "brigade_db",
+      `SELECT route_status FROM brigade_route_projection WHERE brigade_id='${routingBrigadeID}' AND route_id='${routeID}'`,
+    )).toBe("COMPLETED");
   });
 });

@@ -270,9 +270,18 @@ func (h *BrigadeHandler) SetBrigadeStatus(ctx context.Context, req *brigadev1.Se
 		}
 		operationID = &id
 	}
+	var ticketID *uuid.UUID
+	if values := metadata.ValueFromIncomingContext(ctx, "x-dispatch-ticket-id"); len(values) > 0 {
+		id, err := uuid.Parse(values[0])
+		if err != nil || id == uuid.Nil || len(values) != 1 || operationID == nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid dispatch ticket id")
+		}
+		ticketID = &id
+	}
 
 	res, err := h.service.SetBrigadeStatus(ctx, &models.SetBrigadeStatusInput{
 		DispatchOperationID: operationID,
+		DispatchTicketID:    ticketID,
 		BrigadeID:           brigadeID,
 		Status:              FromProtoBrigadeStatus(req.GetStatus()),
 		Reason:              req.GetReason(),

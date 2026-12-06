@@ -16,7 +16,7 @@ export function durationSeconds(value, name) {
   return Number(match[1]) * multipliers[match[2]];
 }
 
-export function arrivalScenarios(workload = 'workload', prefix = '') {
+export function arrivalScenarios(workload = 'workload', prefix = '', vuBudget) {
   const rates = env('K6_RATES', env('K6_RATE', '10')).split(',').map(Number);
   if (new Set(rates).size !== rates.length || rates.some(rate => !Number.isSafeInteger(rate) || rate <= 0)) {
     throw new Error('K6_RATES must contain distinct positive integers');
@@ -43,7 +43,8 @@ export function arrivalScenarios(workload = 'workload', prefix = '') {
       return {
         executor: 'constant-arrival-rate', exec: workload, rate, timeUnit: '1s',
         duration, startTime: `${Math.round(startTime * 1000)}ms`, gracefulStop: `${Math.round(gracefulStop * 1000)}ms`,
-        preAllocatedVUs: Math.max(2, rate), maxVUs: Math.max(5, rate * 4),
+        preAllocatedVUs: vuBudget ? Math.min(vuBudget.preallocated, rate) : Math.max(2, rate),
+        maxVUs: vuBudget ? vuBudget.max : Math.max(5, rate * 4),
         tags: { phase: name, load_stage: stage, run_id: runID },
       };
     }

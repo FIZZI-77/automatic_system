@@ -28,7 +28,7 @@ func New(db *pgxpool.Pool) *Repository {
 // набора, равные нулю на пустой странице. Лимит нормализует, ошибки JSON игнорирует.
 func (r *Repository) List(ctx context.Context, user uuid.UUID, unread *bool, limit, offset int32) ([]*models.Notification, int64, int64, error) {
 	limit = bounded(limit)
-	rows, e := r.db.Query(ctx, `SELECT id,event_id,user_id,event_type,title,body,data,read,read_at,created_at,count(*) OVER(),count(*) FILTER(WHERE NOT read) OVER() FROM notifications WHERE user_id=$1 AND (COALESCE($2::bool,FALSE)=FALSE OR NOT read) ORDER BY created_at DESC LIMIT $3 OFFSET $4`, user, unread, limit, offset)
+	rows, e := r.db.Query(ctx, `SELECT id,event_id,user_id,event_type,title,body,data,read,read_at,created_at,count(*) OVER(),count(*) FILTER(WHERE NOT read) OVER() FROM notifications WHERE user_id=$1 AND NOT superseded AND (COALESCE($2::bool,FALSE)=FALSE OR NOT read) ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`, user, unread, limit, offset)
 
 	if e != nil {
 		return nil, 0, 0, e
@@ -63,7 +63,7 @@ func (r *Repository) MarkRead(ctx context.Context, user, id uuid.UUID) (*models.
 // MarkAllRead отмечает непрочитанные уведомления пользователя текущим временем
 // прочтения и возвращает число обновлённых строк.
 func (r *Repository) MarkAllRead(ctx context.Context, user uuid.UUID) (int64, error) {
-	tag, e := r.db.Exec(ctx, `UPDATE notifications SET read=true,read_at=now() WHERE user_id=$1 AND NOT read`, user)
+	tag, e := r.db.Exec(ctx, `UPDATE notifications SET read=true,read_at=now() WHERE user_id=$1 AND NOT superseded AND NOT read`, user)
 	return tag.RowsAffected(), e
 }
 

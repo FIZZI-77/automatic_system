@@ -1,7 +1,7 @@
 "use client";
 /* eslint-disable react-hooks/set-state-in-effect */
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   api,
@@ -92,6 +92,7 @@ export function TicketWorkspace({
     {},
   );
   const [busy, setBusy] = useState(false);
+  const cancelSubmission = useRef<{ ticketID: string; reason: string; key: string }>(undefined);
   const [candidates, setCandidates] = useState<DispatchCandidate[]>([]);
   const [history, setHistory] = useState<TicketHistory[]>([]);
   const [feedback, setFeedback] = useState<TicketFeedback>();
@@ -822,17 +823,38 @@ export function TicketWorkspace({
     try {
       let updated = { ...selected, status: "CANCELED" };
       if (!demo) {
-        const result = await api<{ ticket: Ticket }>(
-          config.endpoints.ticketsCancel,
-          {
-            ticket_id: selected.id,
-            canceled_by: session.user?.user_id,
-            reason,
-          },
-          "POST",
-          session.accessToken,
-        );
-        updated = result.ticket;
+        if (cancelSubmission.current?.ticketID !== selected.id ||
+            cancelSubmission.current.reason !== reason) {
+          cancelSubmission.current = { ticketID: selected.id, reason, key: crypto.randomUUID() };
+        }
+        try {
+          const result = await api<{ ticket: Ticket }>(
+            config.endpoints.ticketsCancel,
+            { ticket_id: selected.id, reason },
+            "POST",
+            session.accessToken,
+            { idempotencyKey: cancelSubmission.current.key },
+          );
+          updated = result.ticket;
+        } catch (error) {
+          const ambiguous = error instanceof TypeError ||
+            (error instanceof ApiError && [502, 503, 504].includes(error.status));
+          if (!ambiguous) throw error;
+
+          const current = await api<{ ticket: Ticket }>(
+            config.endpoints.ticketsGet,
+            { ticket_id: selected.id },
+            "POST",
+            session.accessToken,
+            { signal: AbortSignal.timeout(6000) },
+          ).catch(() => undefined);
+          if (current?.ticket.status !== "CANCELED") {
+            onNotice("Отмена ещё не подтверждена. Проверьте статус или повторите отмену с той же причиной.");
+            return;
+          }
+          updated = current.ticket;
+        }
+        cancelSubmission.current = undefined;
       }
       setSelected(updated);
       onUpdate(updated);

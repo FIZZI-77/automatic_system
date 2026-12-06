@@ -54,6 +54,16 @@ func TestTicketRepo_CreateRequest_MatchesIncidentWithinRadiusAndWindow(t *testin
 			first.Incident.ID,
 		)
 	}
+	var created, flagged, flaggedIncidents int
+	err = db.QueryRow(ctx, `SELECT count(*), count(*) FILTER (
+		WHERE payload->>'incident_created_from_request'='true'
+	), count(*) FILTER (
+		WHERE payload->>'incident_created_from_request'='true' AND aggregate_id=$1
+	) FROM outbox_events WHERE event_type='ticket.created' AND aggregate_id IN ($1,$2,$3)`,
+		first.Incident.ID, first.Request.ID, second.Request.ID).Scan(&created, &flagged, &flaggedIncidents)
+	if err != nil || created != 3 || flagged != 1 || flaggedIncidents != 1 {
+		t.Fatalf("created events: total=%d flagged=%d flagged incidents=%d (%v), want 3, 1, 1", created, flagged, flaggedIncidents, err)
+	}
 }
 
 func TestTicketRepo_CreateRequest_CreatesIncidentOutsideWindow(t *testing.T) {

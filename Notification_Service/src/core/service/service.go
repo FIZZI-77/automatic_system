@@ -70,6 +70,9 @@ func (s *Service) Consume(c context.Context, e models.Event) error {
 		return err
 	}
 
+	if e.Type == "ticket.created" && e.Payload["incident_created_from_request"] == true {
+		users = nil
+	}
 	items, err := s.repo.Dispatch(c, e, users)
 
 	if err != nil {

@@ -825,6 +825,7 @@ func reservationContext(ctx context.Context, operation *models.Operation) contex
 		md = metadata.MD{}
 	}
 	md.Set("x-dispatch-operation-id", operation.ID.String())
+	md.Set("x-dispatch-ticket-id", operation.TicketID.String())
 	return metadata.NewOutgoingContext(ctx, md)
 }
 

@@ -80,6 +80,8 @@ spec:
     app: otel-collector
   ports:
     - name: otlp-grpc
+      # Envoy's own OTLP exporter needs an explicit HTTP/2 upstream protocol.
+      appProtocol: grpc
       port: 4317
       targetPort: otlp-grpc
     - name: otlp-http
