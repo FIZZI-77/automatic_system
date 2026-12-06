@@ -38,8 +38,8 @@ import (
 	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
+	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
 )
 
 func main() {
@@ -76,14 +76,6 @@ func main() {
 		log.Fatalf("instrument rate limiter Redis: %v", err)
 	}
 
-	redisCtx, redisCancel := context.WithTimeout(context.Background(), 5*time.Second)
-
-	if err := redisClient.Ping(redisCtx).Err(); err != nil {
-		redisCancel()
-		log.Fatalf("failed to connect to rate limiter Redis: %v", err)
-	}
-
-	redisCancel()
 	dependencies.Add("rate limiter redis", redisClient.Close)
 	rateLimiter := middleware.NewRedisRateLimiter(
 		redisClient,
@@ -103,14 +95,6 @@ func main() {
 		log.Fatalf("instrument notification Redis: %v", err)
 	}
 
-	notificationRedisCtx, notificationRedisCancel := context.WithTimeout(context.Background(), 5*time.Second)
-
-	if err := notificationRedisClient.Ping(notificationRedisCtx).Err(); err != nil {
-		notificationRedisCancel()
-		log.Fatalf("failed to connect to notification Redis: %v", err)
-	}
-
-	notificationRedisCancel()
 	dependencies.Add("notification redis", notificationRedisClient.Close)
 
 	authServiceAddr := getEnv("AUTH_SERVICE_ADDR", "localhost:50051")
@@ -146,7 +130,6 @@ func main() {
 	}
 
 	dependencies.Add("auth grpc connection", authConn.Close)
-	waitForGRPCReady("auth", authConn)
 	defer closeDependencies(dependencies)
 
 	authClient := authv1.NewAuthServiceClient(authConn)
@@ -166,7 +149,6 @@ func main() {
 	}
 
 	dependencies.Add("ticket grpc connection", ticketConn.Close)
-	waitForGRPCReady("ticket", ticketConn)
 
 	ticketClient := ticketv1.NewTicketServiceClient(ticketConn)
 
@@ -185,7 +167,6 @@ func main() {
 	}
 
 	dependencies.Add("department grpc connection", departmentConn.Close)
-	waitForGRPCReady("department", departmentConn)
 
 	departmentClient := departmentv1.NewDepartmentServiceClient(departmentConn)
 
@@ -204,7 +185,6 @@ func main() {
 	}
 
 	dependencies.Add("brigade grpc connection", brigadeConn.Close)
-	waitForGRPCReady("brigade", brigadeConn)
 
 	brigadeClient := brigadev1.NewBrigadeServiceClient(brigadeConn)
 
@@ -223,7 +203,6 @@ func main() {
 	}
 
 	dependencies.Add("profile grpc connection", profileConn.Close)
-	waitForGRPCReady("profile", profileConn)
 
 	profileClient := profilev1.NewProfileServiceClient(profileConn)
 
@@ -242,7 +221,6 @@ func main() {
 	}
 
 	dependencies.Add("location grpc connection", locationConn.Close)
-	waitForGRPCReady("location", locationConn)
 
 	locationClient := locationv1.NewLocationServiceClient(locationConn)
 
@@ -261,7 +239,6 @@ func main() {
 	}
 
 	dependencies.Add("routing grpc connection", routingConn.Close)
-	waitForGRPCReady("routing", routingConn)
 
 	routingClient := routingv1.NewRoutingServiceClient(routingConn)
 	dispatchConn, err := newGRPCClient(
@@ -275,7 +252,6 @@ func main() {
 	}
 
 	dependencies.Add("dispatch grpc connection", dispatchConn.Close)
-	waitForGRPCReady("dispatch", dispatchConn)
 	dispatchClient := dispatchv1.NewDispatchServiceClient(dispatchConn)
 	fileConn, err := newGRPCClient(grpcTarget(fileServiceAddr), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithChainUnaryInterceptor(requestid.UnaryClientInterceptor, idempotency.UnaryClientInterceptor, retry.UnaryClientInterceptor))
 
@@ -284,7 +260,6 @@ func main() {
 	}
 
 	dependencies.Add("file grpc connection", fileConn.Close)
-	waitForGRPCReady("file", fileConn)
 	fileClient := filev1.NewFileServiceClient(fileConn)
 	slaConn, err := newGRPCClient(grpcTarget(slaServiceAddr), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithChainUnaryInterceptor(requestid.UnaryClientInterceptor, idempotency.UnaryClientInterceptor, retry.UnaryClientInterceptor))
 
@@ -293,7 +268,6 @@ func main() {
 	}
 
 	dependencies.Add("sla grpc connection", slaConn.Close)
-	waitForGRPCReady("sla", slaConn)
 	slaClient := slav1.NewSLAServiceClient(slaConn)
 	notificationConn, err := newGRPCClient(grpcTarget(notificationServiceAddr), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithChainUnaryInterceptor(requestid.UnaryClientInterceptor, idempotency.UnaryClientInterceptor, retry.UnaryClientInterceptor))
 
@@ -302,7 +276,6 @@ func main() {
 	}
 
 	dependencies.Add("notification grpc connection", notificationConn.Close)
-	waitForGRPCReady("notification", notificationConn)
 	notificationClient := notificationv1.NewNotificationServiceClient(notificationConn)
 	auditConn, err := newGRPCClient(grpcTarget(auditServiceAddr), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithChainUnaryInterceptor(requestid.UnaryClientInterceptor, idempotency.UnaryClientInterceptor, retry.UnaryClientInterceptor))
 
@@ -311,7 +284,6 @@ func main() {
 	}
 
 	dependencies.Add("audit grpc connection", auditConn.Close)
-	waitForGRPCReady("audit", auditConn)
 	auditClient := auditv1.NewAuditServiceClient(auditConn)
 	analyticsConn, err := newGRPCClient(grpcTarget(analyticsServiceAddr), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithChainUnaryInterceptor(requestid.UnaryClientInterceptor, idempotency.UnaryClientInterceptor, retry.UnaryClientInterceptor))
 
@@ -320,7 +292,6 @@ func main() {
 	}
 
 	dependencies.Add("analytics grpc connection", analyticsConn.Close)
-	waitForGRPCReady("analytics", analyticsConn)
 	analyticsClient := analyticsv1.NewAnalyticsServiceClient(analyticsConn)
 	reportConn, err := newGRPCClient(grpcTarget(reportServiceAddr), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithChainUnaryInterceptor(requestid.UnaryClientInterceptor, idempotency.UnaryClientInterceptor, retry.UnaryClientInterceptor))
 
@@ -329,7 +300,6 @@ func main() {
 	}
 
 	dependencies.Add("report grpc connection", reportConn.Close)
-	waitForGRPCReady("report", reportConn)
 	reportClient := reportv1.NewReportServiceClient(reportConn)
 	assetConn, err := newGRPCClient(grpcTarget(assetServiceAddr), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithChainUnaryInterceptor(requestid.UnaryClientInterceptor, idempotency.UnaryClientInterceptor, retry.UnaryClientInterceptor))
 
@@ -338,7 +308,6 @@ func main() {
 	}
 
 	dependencies.Add("asset grpc connection", assetConn.Close)
-	waitForGRPCReady("asset", assetConn)
 	assetClient := assetv1.NewAssetServiceClient(assetConn)
 
 	authMiddleware, err := middleware.NewAuthMiddleware(
@@ -385,6 +354,20 @@ func main() {
 		authMiddleware,
 		rateLimiter,
 	)
+	handler.SetReadiness(func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		for _, conn := range []*grpc.ClientConn{authConn, ticketConn} {
+			result, err := healthv1.NewHealthClient(conn).Check(ctx, &healthv1.HealthCheckRequest{})
+			if err != nil {
+				return err
+			}
+			if result.GetStatus() != healthv1.HealthCheckResponse_SERVING {
+				return errors.New("critical gRPC service is not serving")
+			}
+		}
+		return redisClient.Ping(ctx).Err()
+	})
 	router := handler.InitRouters()
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
@@ -445,25 +428,6 @@ func main() {
 	closeDependencies(dependencies)
 
 	log.Println("api gateway stopped")
-}
-
-func waitForGRPCReady(name string, conn *grpc.ClientConn) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	conn.Connect()
-	for {
-		state := conn.GetState()
-
-		if state == connectivity.Ready {
-			return
-		}
-
-		if !conn.WaitForStateChange(ctx, state) {
-			log.Fatalf("%s gRPC service is not ready: %v", name, ctx.Err())
-		}
-
-	}
 }
 
 func grpcTarget(address string) string { return "passthrough:///" + address }

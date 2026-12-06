@@ -8,6 +8,7 @@ import {
   type EphemeralAccount,
 } from "./support/ephemeral-auth";
 import {
+  queryClickHouse,
   queryPlatformPostgres,
   queryTicketPostgres,
 } from "./support/cluster-storage";
@@ -49,6 +50,11 @@ test.describe("Dispatch API: ручное, отменённое и автома�
   );
   let admin: EphemeralAccount;
   let dispatcher: EphemeralAccount;
+  let resident: EphemeralAccount;
+  let worker: EphemeralAccount;
+  let workerProfileID = "";
+  let workerWorkProfileID = "";
+  let workerMemberID = "";
   let adminUserProfileID = "";
   let userProfileID = "";
   let workProfileID = "";
@@ -62,6 +68,8 @@ test.describe("Dispatch API: ручное, отменённое и автома�
   test.beforeAll(async ({ request }) => {
     admin = await createEphemeralAccount(request, "admin");
     dispatcher = await createEphemeralAccount(request, "dispatcher");
+    resident = await createEphemeralAccount(request, "user");
+    worker = await createEphemeralAccount(request, "worker");
     adminUserProfileID = queryPlatformPostgres(
       "profile_db",
       `SELECT id FROM user_profiles WHERE user_id='${admin.userID}'`,
@@ -117,6 +125,33 @@ test.describe("Dispatch API: ручное, отменённое и автома�
       `UPDATE brigades SET status='BUSY', updated_at=now() WHERE id='${occupiedSeedBrigadeID}'`,
     );
 
+    workerProfileID = queryPlatformPostgres(
+      "profile_db",
+      `SELECT id FROM user_profiles WHERE user_id='${worker.userID}'`,
+    );
+    const workerProfile = await post(request, admin, "/work-profiles/create", {
+      user_profile_id: workerProfileID,
+      department_id: departmentID,
+      employee_number: `WORKER-${suffix}`,
+      position: "E2E worker",
+    });
+    expect(workerProfile.response.status(), JSON.stringify(workerProfile.body)).toBe(201);
+    workerWorkProfileID = workerProfile.body.details.work_profile.id;
+    const activeWorker = await post(request, admin, "/work-profiles/set-status", {
+      id: workerWorkProfileID,
+      status: "active",
+      reason: "dispatch E2E worker",
+    });
+    expect(activeWorker.response.status(), JSON.stringify(activeWorker.body)).toBe(200);
+    const member = await post(request, admin, "/brigade-members/add", {
+      brigade_id: manualBrigadeID,
+      user_id: worker.userID,
+      profile_id: workerWorkProfileID,
+      role: "trainee",
+    });
+    expect(member.response.status(), JSON.stringify(member.body)).toBe(201);
+    workerMemberID = member.body.member.id;
+
     const locations = [
       [manualBrigadeID, 55.7596, 37.615],
       [cancelBrigadeID, 55.7658, 37.6088],
@@ -167,8 +202,31 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     if (ticketIDs.length) {
       const ids = ticketIDs.map((id) => `'${id}'`).join(",");
       queryTicketPostgres(
-        `DELETE FROM ticket_status_history WHERE ticket_id IN (${ids}); DELETE FROM outbox_events WHERE aggregate_id IN (${ids}); DELETE FROM tickets WHERE id IN (${ids})`,
+        `DELETE FROM outbox_events WHERE aggregate_id IN (SELECT id FROM ticket_reports WHERE ticket_id IN (${ids})); DELETE FROM ticket_reports WHERE ticket_id IN (${ids}); DELETE FROM ticket_status_history WHERE ticket_id IN (${ids}); DELETE FROM outbox_events WHERE aggregate_id IN (${ids}); DELETE FROM tickets WHERE id IN (${ids})`,
       );
+    }
+    if (workerMemberID) {
+      queryPlatformPostgres(
+        "brigade_db",
+        `DELETE FROM brigade_member_status_history WHERE member_id='${workerMemberID}'; DELETE FROM brigade_member_history WHERE member_id='${workerMemberID}'; DELETE FROM brigade_members WHERE id='${workerMemberID}';`,
+      );
+    }
+    if (workerWorkProfileID) {
+      queryPlatformPostgres(
+        "profile_db",
+        `DELETE FROM work_profile_status_history WHERE work_profile_id='${workerWorkProfileID}'; DELETE FROM outbox_events WHERE aggregate_id='${workerWorkProfileID}'; DELETE FROM work_profiles WHERE id='${workerWorkProfileID}';`,
+      );
+    }
+    if (workerProfileID) {
+      queryPlatformPostgres(
+        "profile_db",
+        `DELETE FROM outbox_events WHERE aggregate_id='${workerProfileID}'; DELETE FROM user_profiles WHERE id='${workerProfileID}';`,
+      );
+    }
+    if (worker) deleteEphemeralAccount(worker);
+    if (resident) {
+      queryPlatformPostgres("profile_db", `DELETE FROM user_profiles WHERE user_id='${resident.userID}';`);
+      deleteEphemeralAccount(resident);
     }
     if (locationEventIDs.length) {
       queryPlatformPostgres(
@@ -179,7 +237,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     queryPlatformPostgres(
       "brigade_db",
       `
-      UPDATE brigades SET status='AVAILABLE', updated_at=now() WHERE id IN ('${manualBrigadeID}','${cancelBrigadeID}');
+      UPDATE brigades SET status='AVAILABLE', dispatch_operation_id=NULL, updated_at=now() WHERE id IN ('${manualBrigadeID}','${cancelBrigadeID}');
       UPDATE brigades SET status='${occupiedSeedStatus || "AVAILABLE"}', updated_at=now() WHERE id='${occupiedSeedBrigadeID}';
       DELETE FROM brigade_status_history WHERE brigade_id IN ('${manualBrigadeID}','${cancelBrigadeID}') AND changed_by_user_id='${dispatcher?.userID}';
     `,
@@ -204,14 +262,15 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     if (admin) deleteEphemeralAccount(admin);
   });
 
-  test("preview/reserve/get/list/confirm/cancel/auto согласуют четыре сервиса и хранилища", async ({
+  test("житель создаёт заявку, диспетчер назначает бригаду, сотрудник закрывает работу с отчётом", async ({
     request,
   }) => {
-    const createTicket = async (label: string) => {
-      const created = await post(request, dispatcher, "/tickets/create", {
+    test.setTimeout(120_000);
+    const createTicket = async (label: string, author = dispatcher) => {
+      const created = await post(request, author, "/tickets/create", {
         department_id: departmentID,
         category_id: categoryID,
-        user_id: dispatcher.userID,
+        user_id: author.userID,
         title: `Dispatch E2E ${label} ${suffix}`,
         description: label,
         priority: "HIGH",
@@ -239,7 +298,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
       ),
     ).toBe(beforeInvalid);
 
-    const manualTicketID = await createTicket("manual");
+    const manualTicketID = await createTicket("manual", resident);
     const preview = await post(request, dispatcher, "/dispatch/preview", {
       ticket_id: manualTicketID,
       limit: 10,
@@ -405,5 +464,46 @@ test.describe("Dispatch API: ручное, отменённое и автома�
         `SELECT count(*) FROM routes WHERE id='${auto.route_id}' AND ticket_id='${autoTicketID}'`,
       ),
     ).toBe("1");
+
+    const forbidden = await post(request, resident, "/tickets/complete", {
+      ticket_id: manualTicketID,
+      comment: "resident cannot complete work",
+    });
+    expect(forbidden.response.status()).toBe(403);
+    const working = await post(request, worker, "/tickets/change-status", {
+      ticket_id: manualTicketID,
+      new_status: "in_progress",
+      comment: "worker started",
+    });
+    expect(working.response.status(), JSON.stringify(working.body)).toBe(200);
+    for (const status of ["ACTIVE", "COMPLETED"]) {
+      const updated = await post(request, dispatcher, "/routing/set-status", {
+        id: assigned.route_id,
+        status,
+      });
+      expect(updated.response.status(), JSON.stringify(updated.body)).toBe(200);
+    }
+    const report = await post(request, worker, "/tickets/reports/create", {
+      ticket_id: manualTicketID,
+      description: "Dispatch E2E work report",
+      file_ids: [],
+    });
+    expect(report.response.status(), JSON.stringify(report.body)).toBe(200);
+    const completed = await post(request, worker, "/tickets/complete", {
+      ticket_id: manualTicketID,
+      comment: "worker completed work",
+    });
+    expect(completed.response.status(), JSON.stringify(completed.body)).toBe(200);
+    expect(queryTicketPostgres(`SELECT status FROM tickets WHERE id='${manualTicketID}'`)).toBe("DONE");
+    expect(queryTicketPostgres(
+      `SELECT count(*) FROM ticket_reports WHERE ticket_id='${manualTicketID}' AND author_user_id='${worker.userID}'`,
+    )).toBe("1");
+    expect(queryPlatformPostgres(
+      "routing",
+      `SELECT status FROM routes WHERE id='${assigned.route_id}'`,
+    )).toBe("COMPLETED");
+    await expect.poll(() => queryClickHouse(
+      `SELECT uniqExact(event_type) FROM analytics.domain_events FINAL WHERE ticket_id='${manualTicketID}' AND topic='tickets.events.v1' AND event_type IN ('ticket.created','ticket.assigned','ticket.report.created','ticket.completed')`,
+    ), { timeout: 45_000 }).toBe("4");
   });
 });

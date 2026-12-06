@@ -550,8 +550,10 @@ func (b *BrigadeServiceStruct) SetBrigadeStatus(ctx context.Context, in *models.
 
 	readinessStart := time.Now()
 
-	if err = b.checkStatusReadiness(ctx, log, start, current.Brigade, in.Status); err != nil {
-		return nil, err
+	if in.DispatchOperationID == nil {
+		if err = b.checkStatusReadiness(ctx, log, start, current.Brigade, in.Status); err != nil {
+			return nil, err
+		}
 	}
 
 	readinessCheckMs := time.Since(readinessStart).Milliseconds()

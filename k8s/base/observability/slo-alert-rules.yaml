@@ -345,3 +345,28 @@ groups:
           summary: "Container {{ $labels.container }} in {{ $labels.pod }} is restarting"
           description: "At least three restarts occurred within fifteen minutes."
           runbook_url: "https://github.com/FIZZI-77/automatic-system/blob/main/k8s/base/observability/SLO.md#critical-workloads"
+
+  - name: background-worker-progress
+    rules:
+      - alert: TicketOutboxDeadEvents
+        expr: max(ticket_outbox_dead) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Ticket outbox has exhausted events
+          description: Inspect DEAD events and replay the blocking event for each affected ticket.
+      - alert: TicketOutboxNotDraining
+        expr: max(ticket_outbox_oldest_seconds) > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: An unpublished Ticket event is older than five minutes
+      - alert: NotificationDeliveryNotDraining
+        expr: max(notification_delivery_oldest_seconds) > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: A notification delivery has been queued for more than five minutes

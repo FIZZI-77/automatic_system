@@ -562,10 +562,58 @@ export function loadSession(): Session | null {
   }
 }
 
+let sessionVersion = 0;
+let refreshInFlight: { version: number; result: Promise<Session | null> } | undefined;
+
 export function saveSession(session: Session | null) {
+  sessionVersion++;
+  writeSession(session);
+}
+
+function writeSession(session: Session | null) {
   if (typeof window === "undefined") return;
   if (session) sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
   else sessionStorage.removeItem(SESSION_KEY);
+}
+
+async function refreshSession(stored: Session, version: number): Promise<Session | null> {
+  const current = loadSession();
+  if (!current || version !== sessionVersion) return null;
+  if (current.accessToken !== stored.accessToken) return current;
+  if (refreshInFlight?.version === version) return refreshInFlight.result;
+
+  const result = (async () => {
+    const response = await fetch(`${config.apiBase}${config.endpoints.refresh}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: current.refreshToken, client_id: "city-web" }),
+    });
+    if (response.status === 401) return null;
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => ({}))) as ApiErrorPayload;
+      throw new ApiError(userErrorMessage(response.status, payload, config.endpoints.refresh), response.status, payload.code);
+    }
+    const next = (await response.json()) as {
+      access_token: string;
+      refresh_token: string;
+      access_expires_at_unix: number;
+    };
+    if (version !== sessionVersion) return null;
+    const updated = {
+      ...current,
+      accessToken: next.access_token,
+      refreshToken: next.refresh_token,
+      expiresAt: next.access_expires_at_unix,
+    };
+    writeSession(updated);
+    return updated;
+  })();
+  refreshInFlight = { version, result };
+  try {
+    return await result;
+  } finally {
+    if (refreshInFlight?.result === result) refreshInFlight = undefined;
+  }
 }
 
 type ApiErrorPayload = { error?: string; code?: string };
@@ -629,6 +677,7 @@ export async function api<T>(
   options?: { signal?: AbortSignal; idempotencyKey?: string },
 ): Promise<T> {
   const stored = loadSession();
+  const version = sessionVersion;
   let effectiveToken =
     token && stored?.accessToken && token !== "demo"
       ? stored.accessToken
@@ -648,33 +697,13 @@ export async function api<T>(
   let response = await send();
   if (
     response.status === 401 &&
+    token && token !== "demo" &&
     stored?.refreshToken &&
     path !== config.endpoints.refresh
   ) {
-    const refreshed = await fetch(
-      `${config.apiBase}${config.endpoints.refresh}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          refresh_token: stored.refreshToken,
-          client_id: "city-web",
-        }),
-      },
-    );
-    if (refreshed.ok) {
-      const next = (await refreshed.json()) as {
-        access_token: string;
-        refresh_token: string;
-        access_expires_at_unix: number;
-      };
-      saveSession({
-        ...stored,
-        accessToken: next.access_token,
-        refreshToken: next.refresh_token,
-        expiresAt: next.access_expires_at_unix,
-      });
-      effectiveToken = next.access_token;
+    const refreshed = await refreshSession(stored, version);
+    if (refreshed && version === sessionVersion) {
+      effectiveToken = refreshed.accessToken;
       response = await send();
     }
   }
@@ -683,6 +712,8 @@ export async function api<T>(
     if (
       response.status === 401 &&
       effectiveToken &&
+      version === sessionVersion &&
+      loadSession()?.accessToken === effectiveToken &&
       path !== config.endpoints.login
     ) {
       saveSession(null);

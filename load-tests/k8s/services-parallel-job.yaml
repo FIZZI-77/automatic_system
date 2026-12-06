@@ -31,6 +31,8 @@ spec:
             - /tmp/k6.json
             - /scripts/services/parallel-read.js
           env:
+            - name: K6_STAGES_PATH
+              value: /tmp/stages.json
             - name: BASE_URL
               value: http://istio-ingressgateway.istio-system.svc.cluster.local
             - name: HOST_HEADER

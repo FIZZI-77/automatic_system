@@ -91,6 +91,14 @@ func (s *Service) cleanupExpired(ctx context.Context, item *models.Operation) (e
 	}
 
 	compensationCtx := compensationContext(ctx, item)
+	if item.RouteCleanupID != nil && item.Status != models.StatusConfirming {
+		if err = s.cancelRoute(compensationCtx, item.RouteCleanupID.String()); err != nil {
+			return errors.Join(err, s.repo.DeferRelease(ctx, item.ID))
+		}
+		if err = s.repo.CompleteRouteCleanup(ctx, item.ID, *item.RouteCleanupID); err != nil {
+			return err
+		}
+	}
 	if item.ReleasePending {
 		return s.releaseOperation(compensationCtx, item)
 	}
@@ -102,20 +110,16 @@ func (s *Service) cleanupExpired(ctx context.Context, item *models.Operation) (e
 		_, err = s.finishConfirm(compensationCtx, item, item.RequestedBy)
 
 		if err != nil {
-			return err
+			return errors.Join(err, s.repo.DeferRelease(ctx, item.ID))
 		}
 
 	case models.StatusReserved:
 
-		if item.BrigadeID == nil {
-			return nil
+		var expired *models.Operation
+		expired, err = s.repo.SetExpired(ctx, item.ID, "dispatch operation expired", item.Version)
+		if err == nil && expired.ReleasePending {
+			return s.releaseOperation(compensationCtx, expired)
 		}
-
-		if err = s.release(compensationCtx, *item.BrigadeID, item.RequestedBy); err != nil {
-			return err
-		}
-
-		_, err = s.repo.SetExpired(ctx, item.ID, "dispatch operation expired", item.Version)
 	case models.StatusPending:
 		_, err = s.repo.SetExpired(ctx, item.ID, "dispatch operation expired", item.Version)
 	}

@@ -173,7 +173,7 @@ func (s *Service) CreateRoute(
 
 		if existing, err := lookup.GetOpenRouteByTicket(ctx, in.TicketID); err == nil {
 
-			if existing.BrigadeID != in.BrigadeID {
+			if existing.BrigadeID != in.BrigadeID || (in.ID != "" && existing.ID != in.ID) {
 				return nil, fmt.Errorf("%w: ticket already has an open route", models.ErrConflict)
 			}
 
@@ -184,6 +184,10 @@ func (s *Service) CreateRoute(
 
 	}
 
+	routeID := in.ID
+	if routeID == "" {
+		routeID = uuid.NewString()
+	}
 	options := in.Options.Normalize()
 	calculationStartedAt := time.Now().UTC()
 	calculation, err := s.BuildRoute(ctx, &models.BuildRouteInput{
@@ -216,7 +220,7 @@ func (s *Service) CreateRoute(
 	calculationSuccess := true
 	now := calculationFinishedAt
 	route := &models.Route{
-		ID:                        uuid.NewString(),
+		ID:                        routeID,
 		TicketID:                  in.TicketID,
 		BrigadeID:                 in.BrigadeID,
 		Status:                    models.RouteStatusPlanned,

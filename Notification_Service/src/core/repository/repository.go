@@ -332,6 +332,26 @@ func stringValue(data map[string]any, keys ...string) string {
 	return ""
 }
 
+// DeliveryQueueStatus returns the age of the oldest queued delivery and the dead count.
+func (r *Repository) DeliveryQueueStatus(ctx context.Context) (float64, int64, error) {
+	var age float64
+	var dead int64
+	err := r.db.QueryRow(ctx, `
+		SELECT COALESCE(EXTRACT(EPOCH FROM (now() - min(created_at)
+			FILTER (WHERE status IN ('PENDING','FAILED','PROCESSING')))),0)::float8,
+			count(*) FILTER (WHERE status='DEAD')
+		FROM deliveries WHERE status IN ('PENDING','FAILED','PROCESSING','DEAD')`).Scan(&age, &dead)
+	return age, dead, err
+}
+
+// ExpireExhaustedDeliveries closes abandoned final attempts.
+func (r *Repository) ExpireExhaustedDeliveries(ctx context.Context) error {
+	_, err := r.db.Exec(ctx, `UPDATE deliveries SET status='DEAD',locked_at=NULL,updated_at=now(),
+		last_error='final delivery attempt expired; provider outcome unknown'
+		WHERE status='PROCESSING' AND attempts>=8 AND locked_at < now()-interval '5 minutes'`)
+	return err
+}
+
 // ClaimDelivery транзакционно захватывает готовую PENDING/FAILED либо зависшую
 // PROCESSING дольше пяти минут доставку с числом попыток меньше восьми, пропуская блокировки.
 // В базе ставит PROCESSING, возвращает снимок доставки с увеличенным Attempts
@@ -390,10 +410,10 @@ func (r *Repository) DeliverySent(ctx context.Context, id uuid.UUID, attempt int
 // DeliveryFailed отмечает текущую PROCESSING-попытку FAILED с задержкой
 // 2^min(Attempts, 8) секунд, а начиная с восьмой — DEAD. Причину ограничивает 2000 байтами;
 // несовпадение попытки или статуса возвращает pgx.ErrNoRows, d не изменяет.
-func (r *Repository) DeliveryFailed(ctx context.Context, d *models.Delivery, reason string) error {
+func (r *Repository) DeliveryFailed(ctx context.Context, d *models.Delivery, reason string, permanent bool) error {
 	status := "FAILED"
 
-	if d.Attempts >= 8 {
+	if permanent || d.Attempts >= 8 {
 		status = "DEAD"
 	}
 

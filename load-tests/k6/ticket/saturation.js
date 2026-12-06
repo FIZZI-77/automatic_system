@@ -1,1 +1,1 @@
-export { options, workload } from './mixed.js';
+export { options, handleSummary, workload } from './mixed.js';

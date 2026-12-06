@@ -192,17 +192,24 @@ func (h *NotificationHandler) ListDeliveries(c *gin.Context) {
 // и ограничивает запись 10 секундами; при отмене или ошибке закрывает подписку и соединение.
 // Пользователя берёт из контекста авторизации; Origin допускается настройкой upgrader.
 func (h *NotificationHandler) WebSocket(c *gin.Context) {
-	conn, e := h.upgrader.Upgrade(c.Writer, c.Request, nil)
-
-	if e != nil {
-		return
-	}
-
-	defer conn.Close()
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 	sub := h.redis.Subscribe(ctx, h.prefix+c.GetString("user_id"))
 	defer sub.Close()
+
+	subscribeCtx, stop := context.WithTimeout(ctx, time.Second)
+	_, err := sub.ReceiveTimeout(subscribeCtx, time.Second)
+	stop()
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "notification stream unavailable"})
+		return
+	}
+
+	conn, e := h.upgrader.Upgrade(c.Writer, c.Request, nil)
+	if e != nil {
+		return
+	}
+	defer conn.Close()
 
 	if e = conn.SetReadDeadline(time.Now().Add(webSocketPongWait)); e != nil {
 		return

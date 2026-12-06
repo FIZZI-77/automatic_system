@@ -17,6 +17,8 @@ spec:
         sidecar.istio.io/inject: "false"
       labels:
         app: redis-location-sentinel
+        app.kubernetes.io/name: redis
+        app.kubernetes.io/component: cache
 
     spec:
       terminationGracePeriodSeconds: 30

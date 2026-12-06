@@ -36,23 +36,38 @@ kubectl -n automatic-system create secret generic demo-credentials `
 
 ## Методика
 
-Основная нагрузка задаётся `constant-arrival-rate`, не числом VU. Каждая ступень имеет отдельные теги `warmup`, `measurement`, `stabilization`; capacity рассчитывается только по measurement. Настройки: `K6_RATES`, `K6_WARMUP`, `K6_MEASUREMENT`, `K6_STABILIZATION`, `K6_SEGMENT_SECONDS`.
+Нагрузка задаётся частотой старта итераций `constant-arrival-rate`. Для каждой ступени `stages.json` содержит целевую частоту, завершённые и пропущенные итерации, успешные бизнес-операции/с, p95/p99, количество и долю ошибок. На каждом маршруте указана фактическая доля операций. Скорость рассчитывается по окну старта итераций `measurement`; начатые в этом окне операции могут завершиться в течение ограниченного времени на стабилизации. Запросы истории GPS учитываются как отдельная проверка и исключены из скорости записи. Настройки: `K6_RATES`, `K6_WARMUP`, `K6_MEASUREMENT`, `K6_STABILIZATION`, `K6_SEGMENT_SECONDS`.
 
-Ступень sustainable только при одновременном выполнении SLO latency/errors, CPU/RAM target, нерастущем Kafka lag/queue/PgBouncer wait/backlog и отсутствии OOM/restarts. Knee — объяснимое увеличение наклона `delta(p95)/delta(throughput)`; failure — первая нарушившая ограничения ступень. Это три разных результата.
+Окна короче 60 секунд и запуски с `-Smoke` подходят для проверки маршрутов и fixtures. `run-local-suite.ps1` всегда создаёт smoke-результаты. Используйте `-DedicatedTestStand` только на выделенном кластере: suite временно заменяет образ Gateway и меняет настройку rate limit. Для одного профиля через существующий Gateway используйте `run.ps1`.
+
+Для вердикта `sustainable` нужны полное окно замера, выполненные SLO, измеренные CPU/RAM и счётчики OOM/restart. Отсутствие обязательного значения, включая p99 или долю ошибок, даёт `insufficient data`. Для профилей записи событий, Analytics и интеграционных профилей требуется замер Kafka lag. Для GPS дополнительно требуется изменение очереди записи истории. Дополнительные обязательные источники можно задать в `thresholds.required_metrics` именами `kafka_lag_slope`, `queue_slope`, `pgbouncer_waiting_slope` или ключами из `backlog_slopes`. Нули допустимы только как наблюдения. При наличии подтверждённых нарушений и полного набора метрик ступень получает вердикт `failed`. Knee рассчитывается по изменению наклона p95 относительно наблюдаемой скорости.
 
 ## Сценарии
 
-Исполняются сейчас: `gateway`, `gateway-authenticated-read`, `auth-login`, `auth-refresh`, `ticket-read` (60/30/10), `location`, `dispatch-preview`, `analytics`, `full`. Маршруты и DTO соответствуют текущему Gateway. GPS запускается отдельно от web mix.
+- **Auth Refresh.** `auth-refresh` использует `LOAD_USER_EMAIL` и `LOAD_USER_PASSWORD` для получения собственной сессии на каждом VU. После успешного ответа VU использует выданный refresh-токен. `auth-refresh-replay` проверяет ожидаемый HTTP 409 при повторе старого токена после ротации.
+- **Ticket Read.** Передайте `TICKET_READ_FIXTURES=ticket_id:department_id,...` с заявками разных отделов и `ACCESS_TOKENS` с тестовыми сессиями, которым доступны эти заявки. Для сосредоточения нагрузки на одном отделе задайте `TICKET_HOT_DEPARTMENT_ID`. Для небольшого smoke можно использовать `TICKET_ID` или `TICKET_IDS`.
+- **GPS.** Передайте `GPS_TARGETS=vehicle_id:brigade_id,...` с тестовыми машинами и бригадами. `GPS_HOT_BRIGADE_ID` ограничивает поток одной бригадой. Каждая точка получает уникальный UUID. `GPS_VERIFY_EVERY` задаёт период выборочной проверки истории по ID события, по умолчанию каждая сотая итерация замера. Для записи через runner требуется `-AllowWrites`.
+- **Интеграционные чтения через Gateway.** `gateway-read-mix` чередует операции в одном потоке. `gateway-parallel-reads` запускает 15 групп одновременно, поэтому значение из `-Rates` относится к каждой группе. Имена `full` и `services-parallel` доступны для существующих команд.
+- **Прямые gRPC-прогоны.** Для Auth, Ticket и Dispatch Preview без Gateway используйте сценарии из [ghz](ghz/README.md) с зависимостями соответствующего сервиса.
 
 ```powershell
 go run ./load-tests/cmd/capacity run gateway --rate 100
-go run ./load-tests/cmd/capacity analyze --input ./analysis-input.json
+go run ./load-tests/cmd/capacity analyze --k6-stages ./load-tests/results/raw/<run-id>/stages.json
+go run ./load-tests/cmd/capacity analyze --k6-stages ./load-tests/results/raw/<run-id>/stages.json --input ./analysis-input.json
 go run ./load-tests/cmd/capacity report --input ./load-tests/reports/<run-id>/summary.json
 go run ./load-tests/cmd/capacity compare --baseline ./A.json --current ./B.json
 go run ./load-tests/cmd/capacity estimate --result ./A.json --measured-server ./measured.yaml --server ./target.yaml --points 3 --efficiency .87
 ```
 
-Run wrapper сохраняет `k6.json` и `config.json` в `results/raw/<run-id>`. Анализатор создаёт `summary.json`, `summary.csv`, `report.md`; модель summary содержит measured/extrapolated раздельно, Little's Law, estimated active users, Brigade equivalents и N+1. Для одной реплики N+1 выводится как unavailable. Stateful dependencies линейно не масштабируются.
+Раннер сохраняет `k6.json`, `config.json` и `stages.json` в `results/raw/<run-id>`. Из одного `stages.json` можно построить отчёт по операциям и увидеть, каких данных не хватает для capacity. Чтобы получить вердикт об устойчивости, передайте `--input` с `run_id`, `scenario`, `thresholds` и инфраструктурной частью `stages`. У каждой записи `stages` должны совпадать `name` и `measurement_started_at` из артефакта k6. Снимайте инфраструктурные показатели в течение `measurement_seconds` от этой отметки. Поля утилизации `cpu` и `memory` задаются долями. Для отсутствующего наблюдения оставьте поле пустым или передайте `null`.
+
+Анализатор создаёт `summary.json`, `summary.csv` и `report.md`. N+1 — линейный прогноз по замеру в штатном режиме. Для подтверждения нужна отдельная проверка с потерей реплики.
+
+## Диспетчеризация во время chaos
+
+В `k8s/scripts/run-k6-chaos.ps1` параметры `-DispatchBrigadeId`, `-DispatchDepartmentId` и `-DispatchCategoryId` включают сквозную проверку. Нужна свободная выделенная бригада, подходящая для отдела и категории, и доступный Audit Service, читающий `tickets.events.v1`. Kubernetes-шаблон Audit Service в этой ветке сам не задаёт `KAFKA_BROKERS` и `KAFKA_TOPICS`. Убедитесь, что эти настройки поступают на тестовом стенде.
+
+Пробник создаёт заявку с ключом идемпотентности, назначает бригаду, проверяет итоговое состояние, единственный переход в `ASSIGNED` и событие `ticket.assigned` через Audit API. Затем отменяет свою заявку, освобождая бригаду. `dispatch-probes.json` хранит попытки, заявки с неподтверждённым итогом и дубли. `chaos-events.json` хранит фактические отметки начала воздействия и восстановления Kubernetes. Время восстановления диспетчеризации подтверждается двумя подряд новыми успешными циклами между воздействиями. Допустимое время цикла — максимум из 1 секунды и удвоенного baseline p95. Если наблюдений недостаточно, время восстановления остаётся пустым.
 
 ## Конфигурация и Prometheus
 
@@ -66,7 +81,7 @@ Prometheus client получает `query_range` с context cancellation и со
 
 ## Интерпретация
 
-Capacity — максимум устойчивой измеренной ступени, а не последний k6 target. Для Kafka допустим только поток с `d(lag)/dt <= 0` после stabilization. Business и mixed capacity рассчитываются через подтверждённые amplification factors. Active users — оценка активных, не зарегистрированных пользователей. Экстраполяция разрешена лишь при нескольких resource scaling points (250m/500m/1000m/2000m), стабильном bottleneck и измеренной efficiency; иначе CLI возвращает «insufficient measurements».
+Capacity считается по максимальной устойчивой скорости успешных операций в измеренном окне. Для Kafka допустим только поток с `d(lag)/dt <= 0` после stabilization. Business и mixed capacity рассчитываются через подтверждённые amplification factors. Active users — оценка активных, не зарегистрированных пользователей. Экстраполяция разрешена лишь при нескольких resource scaling points (250m/500m/1000m/2000m), стабильном bottleneck и измеренной efficiency; иначе CLI возвращает «insufficient measurements».
 
 ## Ограничения и TODO
 
@@ -85,4 +100,4 @@ go vet ./load-tests/...
 k6 inspect ./load-tests/k6/gateway/baseline.js
 ```
 
-Старые `user-load.js`, `business-flow.js`, `real-ip-user.js` и chaos-сценарий сохранены для совместимости, но не считаются автоматически доказательством capacity.
+Сценарии `user-load.js`, `business-flow.js`, `real-ip-user.js` и chaos проверяют свои рабочие потоки. Для отчёта capacity используйте профили со `stages.json` и данными Prometheus.

@@ -186,7 +186,7 @@ func (r *Repository) GetByTriggerEvent(ctx context.Context, eventID uuid.UUID) (
 // SetReserved переводит PENDING в RESERVED с заданной бригадой и событием outbox.
 // Несовпадение версии expected, статуса или отсутствие записи даёт ErrConflict.
 func (r *Repository) SetReserved(ctx context.Context, id, brigadeID uuid.UUID, expected int32) (*models.Operation, error) {
-	return r.transition(ctx, id, expected, "status='PENDING'", `brigade_id=$3,status='RESERVED',version=version+1,updated_at=now()`, "dispatch.reserved", nil, brigadeID)
+	return r.transition(ctx, id, expected, "status='PENDING'", `brigade_id=$3,reservation_owned=true,status='RESERVED',version=version+1,updated_at=now()`, "dispatch.reserved", nil, brigadeID)
 }
 
 // SetAssigned переводит RESERVED в ASSIGNED, сохраняет маршрут и событие outbox.
@@ -198,7 +198,7 @@ func (r *Repository) SetAssigned(ctx context.Context, id, routeID uuid.UUID, exp
 // SetExpired завершает просроченную операцию после успешного освобождения резерва.
 // Отмена выполняется отдельным Cancel с постоянной записью компенсации.
 func (r *Repository) SetExpired(ctx context.Context, id uuid.UUID, reason string, expected int32) (*models.Operation, error) {
-	return r.transition(ctx, id, expected, "status IN ('PENDING','RESERVED')", `status='EXPIRED',failure_code='RESERVATION_EXPIRED',failure_stage='RESERVATION',failure_reason=$3,version=version+1,updated_at=now()`, "dispatch.expired", nil, nullable(reason))
+	return r.transition(ctx, id, expected, "status IN ('PENDING','RESERVED')", `status='EXPIRED',release_pending=(brigade_id IS NOT NULL),release_actor_id=requested_by,failure_code='RESERVATION_EXPIRED',failure_stage='RESERVATION',failure_reason=$3,version=version+1,updated_at=now()`, "dispatch.expired", nil, nullable(reason))
 }
 
 // transition выполняет условное обновление операции и запись outbox в одной транзакции.
@@ -305,7 +305,7 @@ func (r *Repository) Expire(ctx context.Context, limit int) ([]*models.Operation
 		limit = 100
 	}
 
-	rows, err := r.writeDB.Query(ctx, baseSelect+` WHERE release_pending OR (status IN ('PENDING','RESERVED','CONFIRMING') AND expires_at<=now()) ORDER BY updated_at,id LIMIT $1`, limit)
+	rows, err := r.writeDB.Query(ctx, baseSelect+` WHERE release_pending OR (route_cleanup_id IS NOT NULL AND status <> 'CONFIRMING') OR (status IN ('PENDING','RESERVED','CONFIRMING') AND expires_at<=now()) ORDER BY updated_at,id LIMIT $1`, limit)
 
 	if err != nil {
 		return nil, err
@@ -333,7 +333,7 @@ func (r *Repository) Expire(ctx context.Context, limit int) ([]*models.Operation
 // scan читает операцию в порядке baseSelect; при ошибке возвращает nil и исходную ошибку.
 func scan(row scanner) (*models.Operation, error) {
 	op := new(models.Operation)
-	err := row.Scan(&op.ID, &op.TicketID, &op.DepartmentID, &op.CategoryID, &op.Priority, &op.BrigadeID, &op.RouteID, &op.Mode, &op.Status, &op.Version, &op.RequestedBy, &op.FailureCode, &op.FailureStage, &op.FailureReason, &op.ExpiresAt, &op.CreatedAt, &op.UpdatedAt, &op.ReleasePending, &op.ReleaseActorID, &op.AssignmentComment)
+	err := row.Scan(&op.ID, &op.TicketID, &op.DepartmentID, &op.CategoryID, &op.Priority, &op.BrigadeID, &op.RouteID, &op.Mode, &op.Status, &op.Version, &op.RequestedBy, &op.FailureCode, &op.FailureStage, &op.FailureReason, &op.ExpiresAt, &op.CreatedAt, &op.UpdatedAt, &op.ReleasePending, &op.ReleaseActorID, &op.AssignmentComment, &op.ReservationOwned, &op.RouteCleanupID)
 
 	if err != nil {
 		return nil, err
@@ -352,6 +352,6 @@ func nullable(value string) any {
 	return value
 }
 
-const baseSelect = `SELECT id,ticket_id,department_id,category_id,COALESCE(priority,''),brigade_id,route_id,mode,status,version,requested_by,failure_code,failure_stage,failure_reason,expires_at,created_at,updated_at,release_pending,release_actor_id,assignment_comment FROM dispatch_operations`
+const baseSelect = `SELECT id,ticket_id,department_id,category_id,COALESCE(priority,''),brigade_id,route_id,mode,status,version,requested_by,failure_code,failure_stage,failure_reason,expires_at,created_at,updated_at,release_pending,release_actor_id,assignment_comment,reservation_owned,route_cleanup_id FROM dispatch_operations`
 const baseSelectUpdate = `UPDATE dispatch_operations SET `
-const returning = ` RETURNING id,ticket_id,department_id,category_id,priority,brigade_id,route_id,mode,status,version,requested_by,failure_code,failure_stage,failure_reason,expires_at,created_at,updated_at,release_pending,release_actor_id,assignment_comment`
+const returning = ` RETURNING id,ticket_id,department_id,category_id,priority,brigade_id,route_id,mode,status,version,requested_by,failure_code,failure_stage,failure_reason,expires_at,created_at,updated_at,release_pending,release_actor_id,assignment_comment,reservation_owned,route_cleanup_id`

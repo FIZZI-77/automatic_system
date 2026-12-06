@@ -1,7 +1,7 @@
 import http from 'k6/http';
 import { check } from 'k6';
 import { baseURL, runID, token } from './config.js';
-import { scenarioErrors, scenarioLatency } from './metrics.js';
+import { recordOperation } from './metrics.js';
 
 export function jsonHeaders(accessToken = token) {
   const headers = { 'Content-Type': 'application/json', 'X-Load-Test-Run-ID': runID };
@@ -10,10 +10,22 @@ export function jsonHeaders(accessToken = token) {
   return { headers };
 }
 
-export function request(method, path, body = null, params = {}) {
-  const response = http.request(method, `${baseURL}${path}`, body === null ? null : JSON.stringify(body), params);
-  scenarioLatency.add(response.timings.duration);
-  const ok = check(response, { 'status is 2xx': r => r.status >= 200 && r.status < 300 });
-  if (!ok) scenarioErrors.add(1);
+export function responseJSON(response) {
+  try {
+    return response.json();
+  } catch (_) {
+    return null;
+  }
+}
+
+export function request(method, path, body = null, params = {}, validate = null) {
+  const tags = params.tags || {};
+  const operation = tags.operation || path;
+  const requestParams = Object.assign({ timeout: '5s' }, params, { tags: Object.assign({}, tags, { operation }) });
+  const response = http.request(method, `${baseURL}${path}`, body === null ? null : JSON.stringify(body), requestParams);
+  const ok = check(response, {
+    'operation succeeded': result => result.status >= 200 && result.status < 300 && (!validate || validate(result)),
+  }, { operation });
+  if (tags.work !== 'support') recordOperation(operation, response.timings.duration, ok);
   return response;
 }

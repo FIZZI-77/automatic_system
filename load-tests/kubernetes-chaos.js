@@ -1,4 +1,5 @@
 import http from "k6/http";
+import exec from "k6/execution";
 import { check, fail, sleep } from "k6";
 import { Counter, Rate, Trend } from "k6/metrics";
 
@@ -8,6 +9,9 @@ const preAllocatedVUs = Number(__ENV.K6_PREALLOCATED_VUS || "30");
 const maxVUs = Number(__ENV.K6_MAX_VUS || "150");
 const writePercent = Number(__ENV.K6_WRITE_PERCENT || "10");
 
+const probeBrigade = __ENV.K6_CHAOS_BRIGADE_ID;
+const dispatchProbeFailures = new Rate("dispatch_probe_failed");
+const dispatchProbeDuration = new Trend("dispatch_probe_duration", true);
 const applicationFailures = new Rate("application_failures");
 const businessDuration = new Trend("business_operation_duration", true);
 const ticketsCreated = new Counter("tickets_created");
@@ -29,6 +33,7 @@ function arrivalScenario(startTime, duration, rate, phase) {
 
 export const options = {
   discardResponseBodies: true,
+  summaryTrendStats: ["avg", "med", "p(95)", "p(99)", "count"],
   scenarios: {
     warmup: arrivalScenario("0s", __ENV.K6_WARMUP_DURATION || "1m", Math.max(1, Math.ceil(requestRate / 4)), "warmup"),
     baseline: arrivalScenario(__ENV.K6_BASELINE_START || "1m", __ENV.K6_BASELINE_DURATION || "2m", requestRate, "baseline"),
@@ -45,6 +50,14 @@ export const options = {
     "dropped_iterations": ["count<25"],
   },
 };
+
+if (probeBrigade) {
+  options.scenarios.dispatch_probe = {
+    executor: "constant-vus", exec: "dispatchProbe", vus: 1,
+    duration: __ENV.K6_CHAOS_PROBE_DURATION || "9m", gracefulStop: "30s",
+  };
+  options.thresholds.dispatch_probe_failed = ["rate<1"];
+}
 
 function parseJSON(response, operation) {
   try {
@@ -115,7 +128,14 @@ export function setup() {
     fail("Kubernetes load fixtures are missing. Run scripts/seed-demo-data.ps1 first.");
   }
 
+  if (probeBrigade && (!__ENV.K6_CHAOS_DEPARTMENT_ID || !__ENV.K6_CHAOS_CATEGORY_ID)) {
+    fail("K6_CHAOS_DEPARTMENT_ID and K6_CHAOS_CATEGORY_ID are required for the dispatch probe");
+  }
+
   return {
+    runID: __ENV.K6_RUN_ID || `k6-chaos-${Date.now()}`,
+    probeDepartment: __ENV.K6_CHAOS_DEPARTMENT_ID,
+    probeCategory: __ENV.K6_CHAOS_CATEGORY_ID,
     residentToken,
     adminToken,
     departmentID: department.id,
@@ -199,7 +219,103 @@ function workload(data, phase) {
   sleep(0.1 + Math.random() * 0.4);
 }
 
-export function warmup(data) { workload(data, "warmup"); }
+export function warmup(data) {
+  if (exec.scenario.iterationInTest === 0) {
+    console.log(`chaos-load-start ${new Date(exec.scenario.startTime).toISOString()}`);
+  }
+  workload(data, "warmup");
+}
 export function baseline(data) { workload(data, "baseline"); }
 export function chaos(data) { workload(data, "chaos"); }
 export function recovery(data) { workload(data, "recovery"); }
+
+let pendingProbe;
+
+function probeRequest(path, body, token, key) {
+  const headers = jsonHeaders(token);
+  if (key) headers["Idempotency-Key"] = key;
+  const response = http.post(`${baseURL}${path}`, JSON.stringify(body), {
+    headers, responseType: "text", timeout: "5s", tags: { operation: path, phase: "dispatch_probe" },
+  });
+  let result = null;
+  try {
+    result = response.json();
+  } catch (_) {
+    // A gateway/network failure can omit the JSON body.
+  }
+  return { status: response.status, result };
+}
+
+function checkDispatch(data, probe) {
+  const { ticketID } = probe;
+  const query = { ticket_id: ticketID };
+  const assignment = probeRequest("/tickets/assign-brigade", {
+    ticket_id: ticketID, brigade_id: probeBrigade,
+  }, data.adminToken, `${probe.key}-assign`);
+  if (assignment.status !== 200) return "assignment_failed";
+
+  const lookup = probeRequest("/tickets/get", query, data.adminToken).result;
+  const ticket = lookup && lookup.ticket;
+  if (!ticket || ticket.id !== ticketID || ticket.brigade_id !== probeBrigade ||
+      !["ASSIGNED", "IN_PROGRESS"].includes(ticket.status)) return "assigned_state_unverified";
+
+  const statusHistory = probeRequest("/tickets/status-history", query, data.adminToken).result;
+  const history = statusHistory && statusHistory.history;
+  const assignments = Array.isArray(history) ? history.filter(transition => transition.new_status === "ASSIGNED").length : 0;
+  if (assignments > 1) return "duplicate_assignment";
+  if (assignments !== 1) return "assignment_history_unverified";
+
+  const deadline = Date.now() + 8000;
+  do {
+    const audit = probeRequest("/audit/list", {
+      entity_id: ticketID, action: "ticket.assigned", topic: "tickets.events.v1", limit: 2,
+    }, data.adminToken).result;
+    if (audit && (Number(audit.total) > 1 || (audit.entries && audit.entries.length > 1))) return "duplicate_assignment_event";
+    if (audit && audit.entries && audit.entries.length === 1) return "verified";
+    sleep(0.5);
+  } while (Date.now() < deadline);
+  return "assignment_event_unverified";
+}
+
+export function dispatchProbe(data) {
+  const started = Date.now();
+  const resumed = Boolean(pendingProbe);
+  const probe = pendingProbe || {
+    key: `load-test-${data.runID}-${exec.scenario.iterationInTest}`,
+  };
+  pendingProbe = probe;
+  console.log(`dispatch-probe-start ${JSON.stringify({ key: probe.key, startedAt: new Date(started).toISOString() })}`);
+
+  let result = "create_unverified";
+  if (!probe.ticketID) {
+    const created = probeRequest("/tickets/create", {
+      department_id: data.probeDepartment, category_id: data.probeCategory,
+      title: probe.key, description: "Controlled chaos dispatch probe", priority: "MEDIUM",
+      address: "Москва, Тверская улица, 1", latitude: 55.757393, longitude: 37.613218,
+    }, data.residentToken, probe.key);
+    if (created.status === 201 && created.result && created.result.ticket) probe.ticketID = created.result.ticket.id;
+  }
+  if (probe.ticketID) {
+    // Keep retrying the same probe across transient failures and clean up its own ticket only.
+    if (!probe.outcome) probe.outcome = checkDispatch(data, probe);
+    result = probe.outcome;
+    if (["verified", "duplicate_assignment", "duplicate_assignment_event"].includes(result)) {
+      const canceled = probeRequest("/tickets/cancel", {
+        ticket_id: probe.ticketID, reason: "Chaos probe finished",
+      }, data.adminToken, `${probe.key}-cancel`);
+      if (canceled.status === 200) pendingProbe = null;
+      else result = "cleanup_unverified";
+    } else {
+      probe.outcome = null;
+    }
+  }
+
+  const durationMs = Date.now() - started;
+  dispatchProbeFailures.add(result !== "verified");
+  dispatchProbeDuration.add(durationMs);
+  console.log(`dispatch-probe ${JSON.stringify({
+    key: probe.key, ticketID: probe.ticketID, resumed, result, outcome: probe.outcome,
+    startedAt: new Date(started).toISOString(), finishedAt: new Date().toISOString(), durationMs,
+  })}`);
+  sleep(5);
+}

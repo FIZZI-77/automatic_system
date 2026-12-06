@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"gateway/src/core/middleware"
 	"net/http"
 	"os"
@@ -73,6 +74,12 @@ type Handler struct {
 	assetHandler        *AssetHandler
 	authMiddleware      *middleware.AuthMiddleware
 	rateLimiter         *middleware.RedisRateLimiter
+	readiness           func(context.Context) error
+}
+
+// SetReadiness assigns the critical dependency check before routes are served.
+func (h *Handler) SetReadiness(check func(context.Context) error) {
+	h.readiness = check
 }
 
 // NewHandler объединяет HTTP-обработчики сервисов, middleware авторизации
@@ -178,6 +185,10 @@ func (h *Handler) InitRouters() *gin.Engine {
 		c.JSON(http.StatusOK, gin.H{"status": "alive"})
 	})
 	router.GET("/readyz", func(c *gin.Context) {
+		if h.readiness != nil && h.readiness(c.Request.Context()) != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
+			return
+		}
 		c.JSON(http.StatusOK, gin.H{"status": "ready"})
 	})
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/FIZZI-77/automatic_system/load-tests/internal/bottleneck"
 	"github.com/FIZZI-77/automatic_system/load-tests/internal/capacity"
 	configpkg "github.com/FIZZI-77/automatic_system/load-tests/internal/config"
+	"github.com/FIZZI-77/automatic_system/load-tests/internal/parser"
 	reportpkg "github.com/FIZZI-77/automatic_system/load-tests/internal/report"
 )
 
@@ -67,21 +69,34 @@ func analyze(args []string) error {
 	flags := flag.NewFlagSet("analyze", flag.ContinueOnError)
 	inputPath := flags.String("input", "", "analysis input JSON")
 	outputDir := flags.String("output", "", "report directory")
+	k6StagesPath := flags.String("k6-stages", "", "measurement artifact from the k6 runner")
 
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 
-	if *inputPath == "" {
-		return errors.New("analyze requires --input")
+	if *inputPath == "" && *k6StagesPath == "" {
+		return errors.New("analyze requires --input or --k6-stages")
 	}
 
 	var input analysisInput
-
-	if err := readJSON(*inputPath, &input); err != nil {
-		return err
+	if *inputPath != "" {
+		if err := readJSON(*inputPath, &input); err != nil {
+			return err
+		}
+	} else {
+		directory := filepath.Dir(*k6StagesPath)
+		input.RunID = filepath.Base(directory)
+		if err := readJSON(filepath.Join(directory, "config.json"), &input); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 
+	if *k6StagesPath != "" {
+		if err := readK6Stages(*k6StagesPath, &input); err != nil {
+			return err
+		}
+	}
 	summary := buildSummary(input)
 	directory := *outputDir
 
@@ -92,7 +107,62 @@ func analyze(args []string) error {
 	return writeReports(directory, summary)
 }
 
+func readK6Stages(path string, input *analysisInput) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("open k6 stages: %w", err)
+	}
+	defer file.Close()
+	stages, err := parser.K6Stages(file)
+	if err != nil {
+		return err
+	}
+	evidence := make(map[string]capacity.Stage, len(input.Stages))
+	for _, stage := range input.Stages {
+		if stage.Name == "" {
+			return errors.New("infrastructure evidence must name its k6 stage")
+		}
+		if _, exists := evidence[stage.Name]; exists {
+			return fmt.Errorf("duplicate infrastructure evidence for stage %q", stage.Name)
+		}
+		evidence[stage.Name] = stage
+	}
+	for i, stage := range stages {
+		if sample, exists := evidence[stage.Name]; exists {
+			if sample.MeasurementStartedAt == "" || sample.MeasurementStartedAt != stage.MeasurementStartedAt {
+				return fmt.Errorf("infrastructure evidence does not match the measurement start of stage %q", stage.Name)
+			}
+			stage.CPU, stage.Memory = sample.CPU, sample.Memory
+			stage.KafkaLagSlope, stage.QueueSlope = sample.KafkaLagSlope, sample.QueueSlope
+			stage.PgBouncerWaitingSlope, stage.BacklogSlopes = sample.PgBouncerWaitingSlope, sample.BacklogSlopes
+			stage.OOMKills, stage.Restarts = sample.OOMKills, sample.Restarts
+			stage.ObservedConcurrency = sample.ObservedConcurrency
+			stages[i] = stage
+			delete(evidence, stage.Name)
+		}
+	}
+	if len(evidence) > 0 {
+		return errors.New("infrastructure evidence contains unknown k6 stages")
+	}
+	input.Stages = stages
+	return nil
+}
+
 func buildSummary(input analysisInput) reportpkg.Summary {
+	if input.Thresholds.P95MS <= 0 || input.Thresholds.P99MS <= 0 ||
+		input.Thresholds.CPUTarget <= 0 || input.Thresholds.MemoryTarget <= 0 {
+		input.Limitations = append(input.Limitations, "capacity thresholds are incomplete")
+	}
+	switch input.Scenario {
+	case "location", "ticket-write", "ticket-mixed", "ticket-saturation",
+		"analytics", "gateway-read-mix", "gateway-parallel-reads", "full", "services-parallel":
+		if !slices.Contains(input.Thresholds.RequiredMetrics, "kafka_lag_slope") {
+			input.Thresholds.RequiredMetrics = append(input.Thresholds.RequiredMetrics, "kafka_lag_slope")
+		}
+	}
+	if input.Scenario == "location" && !slices.Contains(input.Thresholds.RequiredMetrics, "queue_slope") {
+		input.Thresholds.RequiredMetrics = append(input.Thresholds.RequiredMetrics, "queue_slope")
+	}
 	summary := reportpkg.Summary{
 		RunID:         input.RunID,
 		Scenario:      input.Scenario,
@@ -105,15 +175,25 @@ func buildSummary(input analysisInput) reportpkg.Summary {
 		Limitations:   input.Limitations,
 	}
 
+	conclusive := make([]capacity.Stage, 0, len(input.Stages))
+	for _, stage := range input.Stages {
+		assessment := capacity.Assess(stage, input.Thresholds)
+		summary.Assessments = append(summary.Assessments, assessment)
+		if assessment.Verdict != "insufficient data" {
+			conclusive = append(conclusive, stage)
+		}
+	}
 	if sustainable, ok := capacity.Sustainable(input.Stages, input.Thresholds); ok {
-		value := sustainable.Throughput
+		value := *sustainable.Throughput
 		summary.SustainableThroughput = &value
 		summary.Latency = reportpkg.Latency{P50MS: sustainable.P50MS, P95MS: sustainable.P95MS, P99MS: sustainable.P99MS}
 		summary.ErrorRate = sustainable.ErrorRate
-		summary.ResourceUsage["cpu"] = sustainable.CPU
-		summary.ResourceUsage["memory"] = sustainable.Memory
-		concurrency := capacity.LittleLaw(value, sustainable.AverageLatencyMS/1000)
-		summary.Derived.LittleLawConcurrency = &concurrency
+		summary.ResourceUsage["cpu"] = *sustainable.CPU
+		summary.ResourceUsage["memory"] = *sustainable.Memory
+		if sustainable.AverageLatencyMS != nil {
+			concurrency := capacity.LittleLaw(value, *sustainable.AverageLatencyMS/1000)
+			summary.Derived.LittleLawConcurrency = &concurrency
+		}
 
 		if input.Replicas > 0 {
 			perReplica := value / float64(input.Replicas)
@@ -122,6 +202,7 @@ func buildSummary(input analysisInput) reportpkg.Summary {
 
 			if n1, available := capacity.NPlusOne(input.Replicas, perReplica); available {
 				summary.Capacity.NPlusOne = &n1
+				summary.Capacity.NPlusOneBasis = "linear projection from measured capacity; replica loss unverified"
 			}
 
 		}
@@ -135,14 +216,13 @@ func buildSummary(input analysisInput) reportpkg.Summary {
 		}
 	}
 
-	if knee, ok := capacity.KneePoint(input.Stages, 2.5); ok {
-		value := knee.Stage.Throughput
-		summary.KneePoint = &value
+	if knee, ok := capacity.KneePoint(conclusive, 2.5); ok {
+		summary.KneePoint = knee.Stage.Throughput
 	}
 
 	if failure, ok := capacity.FailurePoint(input.Stages, input.Thresholds); ok {
-		value := failure.Throughput
-		summary.FailurePoint = &value
+		summary.FailurePoint = failure.Throughput
+		summary.FailureTarget = failure.TargetIterationsPerSecond
 	}
 
 	return summary
@@ -203,8 +283,8 @@ func compare(args []string) error {
 	result := map[string]any{
 		"scenario":                 current.Scenario,
 		"throughput_delta_percent": delta(baseline.SustainableThroughput, current.SustainableThroughput),
-		"p95_delta_percent":        percentDelta(baseline.Latency.P95MS, current.Latency.P95MS),
-		"p99_delta_percent":        percentDelta(baseline.Latency.P99MS, current.Latency.P99MS),
+		"p95_delta_percent":        latencyDelta(baseline, current, baseline.Latency.P95MS, current.Latency.P95MS),
+		"p99_delta_percent":        latencyDelta(baseline, current, baseline.Latency.P99MS, current.Latency.P99MS),
 	}
 	return json.NewEncoder(os.Stdout).Encode(result)
 }
@@ -295,7 +375,7 @@ func runScenario(ctx context.Context, args []string) error {
 
 	runID := time.Now().UTC().Format("20060102T150405Z") + "-" + strings.ReplaceAll(scenario, "/", "-")
 
-	if (scenario == "location" || scenario == "full") && os.Getenv("LOAD_TEST_ALLOW_DESTRUCTIVE") != "true" {
+	if (scenario == "location" || scenario == "ticket-write" || scenario == "ticket-mixed" || scenario == "ticket-saturation") && os.Getenv("LOAD_TEST_ALLOW_DESTRUCTIVE") != "true" {
 		return errors.New("write scenario requires LOAD_TEST_ALLOW_DESTRUCTIVE=true")
 	}
 
@@ -312,20 +392,19 @@ func runScenario(ctx context.Context, args []string) error {
 	runCtx, cancel := context.WithTimeout(ctx, *duration)
 	defer cancel()
 	summaryPath := filepath.Join(rawDirectory, "k6.json")
-	command := exec.CommandContext(runCtx, "k6", "run", "--summary-export", summaryPath, "--env", "BASE_URL="+*baseURL, "--env", fmt.Sprintf("K6_RATE=%d", *rate), "--env", "K6_RUN_ID="+runID, script)
+	command := exec.CommandContext(runCtx, "k6", "run", "--summary-export", summaryPath, "--env", "BASE_URL="+*baseURL, "--env", fmt.Sprintf("K6_RATE=%d", *rate), "--env", "K6_RUN_ID="+runID, "--env", "K6_STAGES_PATH="+filepath.Join(rawDirectory, "stages.json"), script)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
 
-	if err := command.Run(); err != nil {
-		return fmt.Errorf("run k6 scenario %s: %w", scenario, err)
-	}
+	runErr := command.Run()
 
 	metadata := map[string]any{
-		"run_id":   runID,
-		"scenario": scenario,
-		"base_url": *baseURL,
-		"rate":     *rate,
-		"git_sha":  gitSHA(ctx),
-		"ended_at": time.Now().UTC(),
+		"run_id":       runID,
+		"scenario":     scenario,
+		"base_url":     *baseURL,
+		"rate":         *rate,
+		"git_sha":      gitSHA(ctx),
+		"ended_at":     time.Now().UTC(),
+		"k6_succeeded": runErr == nil,
 	}
 	file, err := os.Create(filepath.Join(rawDirectory, "config.json"))
 
@@ -344,6 +423,9 @@ func runScenario(ctx context.Context, args []string) error {
 		return fmt.Errorf("close run metadata: %w", closeErr)
 	}
 
+	if runErr != nil {
+		return fmt.Errorf("run k6 scenario %s: %w", scenario, runErr)
+	}
 	return nil
 }
 
@@ -362,11 +444,19 @@ func scenarioScripts() map[string]string {
 		"gateway":                    "load-tests/k6/gateway/baseline.js",
 		"gateway-authenticated-read": "load-tests/k6/gateway/authenticated-read.js",
 		"auth-login":                 "load-tests/k6/auth/login.js",
+		"auth-refresh-replay":        "load-tests/k6/auth/refresh-replay.js",
 		"auth-refresh":               "load-tests/k6/auth/refresh.js",
 		"ticket-read":                "load-tests/k6/ticket/read.js",
 		"location":                   "load-tests/k6/location/steady.js",
 		"dispatch-preview":           "load-tests/k6/dispatch/preview.js",
 		"analytics":                  "load-tests/k6/analytics/queries.js",
+		"gateway-read-mix":           "load-tests/k6/full-system/mixed.js",
+		"gateway-parallel-reads":     "load-tests/k6/services/parallel-read.js",
+		"services-parallel":          "load-tests/k6/services/parallel-read.js",
+		"ticket-baseline":            "load-tests/k6/ticket/baseline.js",
+		"ticket-write":               "load-tests/k6/ticket/write.js",
+		"ticket-mixed":               "load-tests/k6/ticket/mixed.js",
+		"ticket-saturation":          "load-tests/k6/ticket/saturation.js",
 		"full":                       "load-tests/k6/full-system/mixed.js",
 	}
 }
@@ -443,6 +533,13 @@ func delta(base, current *float64) any {
 
 	return percentDelta(*base, *current)
 }
+func latencyDelta(baseline, current reportpkg.Summary, previous, next *float64) any {
+	if baseline.SustainableThroughput == nil || current.SustainableThroughput == nil {
+		return nil
+	}
+	return delta(previous, next)
+}
+
 func percentDelta(base, current float64) any {
 
 	if base == 0 {

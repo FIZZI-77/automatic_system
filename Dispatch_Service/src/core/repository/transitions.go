@@ -19,7 +19,7 @@ func (r *Repository) BeginConfirm(ctx context.Context, id, routeID uuid.UUID, ex
 // обращением к Ticket. Статус CONFIRMING с route_id=NULL и событие outbox
 // позволяют продолжить подтверждение после перезапуска.
 func (r *Repository) BeginConfirmWithoutRoute(ctx context.Context, id uuid.UUID, expected int32) (*models.Operation, error) {
-	return r.transition(ctx, id, expected, "status='RESERVED' AND mode='AUTOMATIC'", `route_id=NULL,status='CONFIRMING',version=version+1,updated_at=now()`, "dispatch.routing_degraded", map[string]any{"routing_degraded": true})
+	return r.transition(ctx, id, expected, "status='RESERVED' AND mode='AUTOMATIC'", `route_cleanup_id=route_id,route_id=NULL,status='CONFIRMING',version=version+1,updated_at=now()`, "dispatch.routing_degraded", map[string]any{"routing_degraded": true})
 }
 
 // FinishConfirm переводит CONFIRMING в ASSIGNED с событием outbox и увеличением версии.
@@ -51,6 +51,22 @@ func (r *Repository) CompleteRelease(ctx context.Context, id uuid.UUID) error {
 
 // DeferRelease переносит неудачную компенсацию в конец очереди обработки.
 func (r *Repository) DeferRelease(ctx context.Context, id uuid.UUID) error {
-	_, err := r.writeDB.Exec(ctx, `UPDATE dispatch_operations SET updated_at=clock_timestamp() WHERE id=$1 AND release_pending`, id)
+	_, err := r.writeDB.Exec(ctx, `UPDATE dispatch_operations SET updated_at=clock_timestamp() WHERE id=$1 AND (release_pending OR route_cleanup_id IS NOT NULL OR status='CONFIRMING')`, id)
+	return err
+}
+
+// RecordRouteAttempt persists the route ID before issuing CreateRoute.
+func (r *Repository) RecordRouteAttempt(ctx context.Context, id, routeID uuid.UUID, expected int32) error {
+	tag, err := r.writeDB.Exec(ctx, `UPDATE dispatch_operations
+		SET route_id=$2,updated_at=now() WHERE id=$1 AND status='RESERVED' AND version=$3`, id, routeID, expected)
+	if err == nil && tag.RowsAffected() == 0 {
+		return models.ErrConflict
+	}
+	return err
+}
+
+// CompleteRouteCleanup acknowledges cancellation of a degraded assignment's route.
+func (r *Repository) CompleteRouteCleanup(ctx context.Context, id, routeID uuid.UUID) error {
+	_, err := r.writeDB.Exec(ctx, `UPDATE dispatch_operations SET route_cleanup_id=NULL WHERE id=$1 AND route_cleanup_id=$2`, id, routeID)
 	return err
 }

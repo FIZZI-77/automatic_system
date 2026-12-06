@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"time"
 )
 
@@ -109,5 +111,24 @@ func (c *Client) queryRange(ctx context.Context, promQL string, start, end time.
 		return nil, fmt.Errorf("query Prometheus: %s", envelope.Error)
 	}
 
-	return envelope.Data, nil
+	var matrix struct {
+		Result []struct {
+			Values [][2]json.RawMessage `json:"values"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(envelope.Data, &matrix); err != nil {
+		return nil, fmt.Errorf("decode Prometheus samples: %w", err)
+	}
+	for _, series := range matrix.Result {
+		for _, pair := range series.Values {
+			var raw string
+			if err := json.Unmarshal(pair[1], &raw); err != nil {
+				continue
+			}
+			if value, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(value) && !math.IsInf(value, 0) {
+				return envelope.Data, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("query Prometheus: no finite samples in the window")
 }

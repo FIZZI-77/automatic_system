@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 	"errors"
+	"github.com/google/uuid"
+	"google.golang.org/grpc/metadata"
 
 	"routing/models"
 	"routing/src/core/service"
@@ -131,7 +133,16 @@ func (h *Handler) CreateRoute(
 	if brigade.GetBrigade() == nil || brigade.GetBrigade().GetDepartmentId() != ticket.GetDepartmentId() {
 		return nil, status.Error(codes.PermissionDenied, "brigade and ticket departments differ")
 	}
+	var routeID string
+	if values := metadata.ValueFromIncomingContext(ctx, "x-dispatch-route-id"); len(values) > 0 {
+		id, err := uuid.Parse(values[0])
+		if err != nil || id == uuid.Nil || len(values) != 1 {
+			return nil, status.Error(codes.InvalidArgument, "invalid dispatch route id")
+		}
+		routeID = id.String()
+	}
 	route, err := h.service.CreateRoute(ctx, &models.CreateRouteInput{
+		ID:          routeID,
 		TicketID:    request.GetTicketId(),
 		BrigadeID:   request.GetBrigadeId(),
 		Origin:      pointFromProto(request.GetOrigin()),

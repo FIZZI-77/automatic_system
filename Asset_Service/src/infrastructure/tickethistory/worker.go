@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
 	"go.uber.org/zap"
 )
 
@@ -29,6 +30,11 @@ type ticketEvent struct {
 // Run переносит связанные инциденты из событий Ticket Service в историю объектов.
 // При временной ошибке записи смещение не подтверждается.
 func Run(ctx context.Context, reader *kafka.Reader, repo *repository.AssetRepoStruct, logger *zap.Logger) {
+	meter := otel.Meter("asset/ticket-history")
+	committed, err := meter.Int64Counter("asset_ticket_history_committed")
+	if err != nil {
+		logger.Error("register ticket history progress metric", zap.Error(err))
+	}
 	for ctx.Err() == nil {
 		message, err := reader.FetchMessage(ctx)
 		if err != nil {
@@ -57,6 +63,9 @@ func Run(ctx context.Context, reader *kafka.Reader, repo *repository.AssetRepoSt
 		}
 		for ctx.Err() == nil {
 			if err := reader.CommitMessages(ctx, message); err == nil {
+				if committed != nil {
+					committed.Add(ctx, 1)
+				}
 				break
 			} else {
 				logger.Warn("commit asset history offset", zap.Error(err))

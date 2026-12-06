@@ -6,6 +6,10 @@ metadata:
 spec:
   backoffLimit: 10
   template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres-backup-bucket-init
+        app.kubernetes.io/component: job
     spec:
       restartPolicy: OnFailure
       automountServiceAccountToken: false

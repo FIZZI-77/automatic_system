@@ -47,3 +47,22 @@ func TestNotificationWebSocketReturnsWhenClientDisconnects(t *testing.T) {
 		t.Fatal("websocket handler did not return after client disconnect")
 	}
 }
+
+func TestNotificationWebSocketReturnsUnavailableWhenRedisIsDown(t *testing.T) {
+	redisServer := miniredis.RunT(t)
+	addr := redisServer.Addr()
+	redisServer.Close()
+	redisClient := redis.NewClient(&redis.Options{Addr: addr, MaxRetries: -1})
+	t.Cleanup(func() { _ = redisClient.Close() })
+
+	handler := NewNotificationHandler(nil, redisClient, "notifications:")
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/notifications/ws", nil)
+	ctx.Set("user_id", "user-1")
+	handler.WebSocket(ctx)
+
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("WebSocket with unavailable Redis: got HTTP %d, want 503", recorder.Code)
+	}
+}

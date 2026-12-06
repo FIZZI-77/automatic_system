@@ -188,3 +188,45 @@ func TestBrigadeRepository_Readiness(t *testing.T) {
 	}
 
 }
+
+func TestBrigadeDispatchReservationRejectsStaleCommands(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	repo := NewRepository(DBPools{Write: db, Read: db})
+	brigade := createTestBrigade(t, repo, uuid.New())
+	ctx := t.Context()
+	setStatus := func(status models.BrigadeStatus, owner *uuid.UUID) (*models.SetBrigadeStatusResult, error) {
+		return repo.SetBrigadeStatus(ctx, &models.SetBrigadeStatusInput{
+			BrigadeID: brigade.ID, Status: status, DispatchOperationID: owner,
+		})
+	}
+	current, aborted := uuid.New(), uuid.New()
+	if _, err := setStatus(models.BrigadeStatusAvailable, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setStatus(models.BrigadeStatusAvailable, &aborted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setStatus(models.BrigadeStatusBusy, &aborted); !errors.Is(err, models.ErrBrigadeUnavailable) {
+		t.Fatalf("reserve after cancellation: got %v, want ErrBrigadeUnavailable", err)
+	}
+
+	for range 2 {
+		reserved, err := setStatus(models.BrigadeStatusBusy, &current)
+		if err != nil || reserved.Brigade.Status != models.BrigadeStatusBusy {
+			t.Fatalf("reserve current operation: got %+v, %v, want BUSY", reserved, err)
+		}
+	}
+	stillReserved, err := setStatus(models.BrigadeStatusAvailable, &aborted)
+	if err != nil || stillReserved.Brigade.Status != models.BrigadeStatusBusy {
+		t.Fatalf("release foreign operation: got %+v, %v, want BUSY", stillReserved, err)
+	}
+	released, err := setStatus(models.BrigadeStatusAvailable, &current)
+	if err != nil || released.Brigade.Status != models.BrigadeStatusAvailable {
+		t.Fatalf("release current operation: got %+v, %v, want AVAILABLE", released, err)
+	}
+	if _, err := setStatus(models.BrigadeStatusBusy, &current); !errors.Is(err, models.ErrBrigadeUnavailable) {
+		t.Fatalf("replayed reserve after release: got %v, want ErrBrigadeUnavailable", err)
+	}
+}

@@ -1,4 +1,5 @@
-import { arrivalScenarios, env, requireEnv } from '../lib/config.js';
+import { capacityProfile } from '../lib/metrics.js';
+import { requireEnv } from '../lib/config.js';
 import { authToken } from '../lib/auth.js';
 import { request, jsonHeaders } from '../lib/http.js';
 
@@ -8,19 +9,13 @@ const services = [
   'dispatch', 'profile',
 ];
 
-const scenarios = {};
-const thresholds = {};
-for (const service of services) {
-  Object.assign(scenarios, arrivalScenarios(`${service}Workload`, service));
-  thresholds[`http_req_failed{phase:measurement,service:${service}}`] = ['rate<0.001'];
-  thresholds[`http_req_duration{phase:measurement,service:${service}}`] = ['p(95)<1000'];
-  for (const rate of env('K6_RATES', env('K6_RATE', '3')).split(',')) {
-    thresholds[`http_req_failed{phase:measurement,service:${service},load_stage:${rate}}`] = ['rate<0.001'];
-    thresholds[`http_req_duration{phase:measurement,service:${service},load_stage:${rate}}`] = ['p(95)<1000'];
-  }
-}
-
-export const options = { scenarios, thresholds };
+const operations = [
+  '/auth/me', '/tickets/list', '/files/list', '/sla/rules/list', '/notifications/list',
+  '/audit/list', '/analytics/tickets/overview', '/reports/list', '/assets/list',
+  '/departments/list', '/brigades/list', '/locations/current-batch', '/routing/list',
+  '/dispatch/list', '/user-profiles/list',
+];
+export const { options, handleSummary } = capacityProfile(operations, { groups: services, p95: 1000, p99: 2000 });
 
 export function setup() {
   return {
