@@ -11,12 +11,17 @@ HANDOFF_MANAGER = "flagger-replica-handoff"
 
 
 def kubectl(namespace: str, *args: str, **kwargs) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["kubectl", "--request-timeout=25s", "-n", namespace, *args],
-        capture_output=True,
-        text=True,
-        **kwargs,
-    )
+    command = ["kubectl", "-n", namespace, *args]
+    # kubectl 1.31 treats --request-timeout as a kubeconfig override and can
+    # skip automatic ServiceAccount authentication in an ARC runner pod.
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=25, **kwargs)
+    except subprocess.TimeoutExpired as error:
+        stderr = error.stderr.decode(errors="replace").strip() if error.stderr else ""
+        diagnostic = "kubectl timed out after 25 seconds"
+        if stderr:
+            diagnostic = f"{diagnostic}: {stderr}"
+        return subprocess.CompletedProcess(command, 124, "", diagnostic)
 
 
 def is_transient(error: str) -> bool:
