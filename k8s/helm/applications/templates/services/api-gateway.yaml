@@ -71,7 +71,7 @@ metadata:
 spec:
   minReadySeconds: 3
   {{- if not .Values.applicationAutoscaling.enabled }}
-  replicas: {{ include "applications.replicas" (dict "root" $ "deployment" "api-gateway" "replicaCount" (index .Values.applications "api-gateway").replicaCount) }}
+{{- include "applications.replicaSpec" (dict "root" $ "replicaCount" (index .Values.applications "api-gateway").replicaCount) | nindent 2 }}
   {{- end }}
   revisionHistoryLimit: 3
   selector:

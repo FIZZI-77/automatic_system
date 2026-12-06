@@ -23,7 +23,7 @@ metadata:
   name: frontend
   namespace: {{ .Release.Namespace }}
 spec:
-  replicas: {{ include "applications.replicas" (dict "root" $ "deployment" "frontend" "replicaCount" (index .Values.applications "frontend").replicaCount) }}
+{{- include "applications.replicaSpec" (dict "root" $ "replicaCount" (index .Values.applications "frontend").replicaCount) | nindent 2 }}
   selector:
     matchLabels:
       app: frontend
