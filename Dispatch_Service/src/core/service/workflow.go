@@ -387,6 +387,9 @@ func (s *Service) confirm(ctx context.Context, in *models.ConfirmInput) (*models
 		return nil, err
 	}
 
+	if op.Status == models.StatusConfirming && op.Version == in.ExpectedVersion+1 {
+		return s.finishConfirm(ctx, op, in.ConfirmedBy)
+	}
 	if op.Status != models.StatusReserved || op.Version != in.ExpectedVersion || op.BrigadeID == nil {
 		return nil, models.ErrConflict
 	}
@@ -402,17 +405,26 @@ func (s *Service) confirm(ctx context.Context, in *models.ConfirmInput) (*models
 		SubjectId:   op.BrigadeID.String(),
 	})
 
-	if err != nil || location.GetLocation() == nil || location.GetLocation().GetPosition() == nil {
+	if err != nil || location.GetLocation() == nil || location.GetLocation().GetPosition() == nil ||
+		location.GetLocation().GetSignalStatus() != locationv1.SignalStatus_SIGNAL_STATUS_ONLINE {
 
 		if err == nil {
-			err = errors.New("brigade location unavailable")
+			err = fmt.Errorf("%w: brigade location missing or stale", models.ErrConflict)
 		}
 
 		return s.failAndRelease(ctx, op, err)
 	}
 
 	position := location.GetLocation().GetPosition()
-	route, err := s.deps.Routing.CreateRoute(ctx, &routingv1.CreateRouteRequest{
+	attemptID := op.ID
+	if op.RouteID != nil {
+		attemptID = *op.RouteID
+	}
+	if err := s.repo.RecordRouteAttempt(ctx, op.ID, attemptID, op.Version); err != nil {
+		return nil, err
+	}
+	routeCtx := metadata.AppendToOutgoingContext(ctx, "x-dispatch-route-id", attemptID.String())
+	route, err := s.deps.Routing.CreateRoute(routeCtx, &routingv1.CreateRouteRequest{
 		TicketId:  op.TicketID.String(),
 		BrigadeId: op.BrigadeID.String(),
 		Origin: &routingv1.Point{
@@ -448,17 +460,21 @@ func (s *Service) confirm(ctx context.Context, in *models.ConfirmInput) (*models
 	routeID, err := uuid.Parse(route.GetRoute().GetId())
 
 	if err != nil {
-		s.cancelRoute(ctx, route.GetRoute().GetId())
 		return s.failAndRelease(ctx, op, err)
 	}
 
+	if routeID != attemptID {
+		// During rollout an older Routing replica may still generate the ID.
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if err := s.repo.RecordRouteAttempt(saveCtx, op.ID, routeID, op.Version); err != nil {
+			return nil, err
+		}
+	}
 	op, err = s.repo.BeginConfirm(ctx, op.ID, routeID, op.Version)
-
 	if err != nil {
-		s.cancelRoute(ctx, routeID.String())
 		return nil, err
 	}
-
 	return s.finishConfirm(ctx, op, in.ConfirmedBy)
 }
 
@@ -478,18 +494,20 @@ func (s *Service) finishConfirm(ctx context.Context, op *models.Operation, actor
 		AssignedBy: actor.String(),
 		Comment:    assignmentComment(op),
 	})
-
 	if err != nil {
-		ticketResponse, getErr := s.deps.Tickets.GetTicket(ctx, &ticketv1.GetTicketRequest{TicketId: op.TicketID.String()})
-		alreadyAssigned := getErr == nil && ticketResponse.GetTicket().GetBrigadeId() == op.BrigadeID.String()
-
-		if !alreadyAssigned {
-			if op.RouteID != nil {
-				s.cancelRoute(ctx, op.RouteID.String())
-			}
-			return s.failAndRelease(ctx, op, fmt.Errorf("assign ticket: %w", err))
+		ticket, getErr := s.deps.Tickets.GetTicket(ctx, &ticketv1.GetTicketRequest{TicketId: op.TicketID.String()})
+		if getErr != nil || ticket.GetTicket() == nil {
+			return nil, fmt.Errorf("assignment outcome unknown: %w", err)
 		}
-
+		if ticket.GetTicket().GetBrigadeId() != op.BrigadeID.String() {
+			switch status.Code(err) {
+			case codes.FailedPrecondition, codes.InvalidArgument, codes.PermissionDenied,
+				codes.Unauthenticated, codes.NotFound, codes.AlreadyExists, codes.Aborted:
+				return s.failAndRelease(ctx, op, fmt.Errorf("assign ticket: %w", err))
+			default:
+				return nil, fmt.Errorf("assignment outcome unknown: %w", err)
+			}
+		}
 	}
 
 	return s.repo.FinishConfirm(ctx, op.ID, op.Version)
@@ -618,10 +636,10 @@ func (s *Service) reserveExisting(ctx context.Context, op *models.Operation, bri
 		return nil, err
 	}
 
-	_, err = s.deps.Brigades.SetBrigadeStatus(ctx, &brigadev1.SetBrigadeStatusRequest{
+	_, err = s.deps.Brigades.SetBrigadeStatus(reservationContext(ctx, reserved), &brigadev1.SetBrigadeStatusRequest{
 		BrigadeId:       brigadeID.String(),
 		Status:          brigadev1.BrigadeStatus_BRIGADE_STATUS_BUSY,
-		Reason:          "dispatch reservation",
+		Reason:          "dispatch reservation: " + reserved.ID.String(),
 		ChangedByUserId: actor.String(),
 	})
 
@@ -768,8 +786,13 @@ func (s *Service) releaseOperation(ctx context.Context, operation *models.Operat
 	if operation.ReleaseActorID != nil {
 		actor = *operation.ReleaseActorID
 	}
+	if operation.RouteID != nil {
+		if err := s.cancelRoute(ctx, operation.RouteID.String()); err != nil {
+			return errors.Join(err, s.repo.DeferRelease(ctx, operation.ID))
+		}
+	}
 	if operation.BrigadeID != nil {
-		if err := s.release(ctx, *operation.BrigadeID, actor); err != nil {
+		if err := s.release(reservationContext(ctx, operation), *operation.BrigadeID, actor); err != nil {
 			return errors.Join(err, s.repo.DeferRelease(ctx, operation.ID))
 		}
 	}
@@ -793,6 +816,18 @@ func assignmentComment(operation *models.Operation) string {
 	return "assigned by dispatch"
 }
 
+func reservationContext(ctx context.Context, operation *models.Operation) context.Context {
+	if !operation.ReservationOwned {
+		return ctx
+	}
+	md, _ := metadata.FromOutgoingContext(ctx)
+	if md == nil {
+		md = metadata.MD{}
+	}
+	md.Set("x-dispatch-operation-id", operation.ID.String())
+	return metadata.NewOutgoingContext(ctx, md)
+}
+
 // compensationContext заменяет исходящие метаданные данными инициатора операции,
 // ролью dispatcher и, при наличии, ведомством для восстановления фоновых операций.
 func compensationContext(ctx context.Context, operation *models.Operation) context.Context {
@@ -812,17 +847,22 @@ func compensationContext(ctx context.Context, operation *models.Operation) conte
 	return metadata.NewOutgoingContext(ctx, metadata.Pairs(values...))
 }
 
-// cancelRoute пытается перевести маршрут в CANCELLED; ошибку записывает в журнал.
-func (s *Service) cancelRoute(ctx context.Context, id string) {
+// cancelRoute retries safely when the previous cancellation committed.
+func (s *Service) cancelRoute(ctx context.Context, id string) error {
 	_, err := s.deps.Routing.SetRouteStatus(ctx, &routingv1.SetRouteStatusRequest{
 		Id:     id,
 		Status: routingv1.RouteStatus_ROUTE_STATUS_CANCELLED,
 	})
-
-	if err != nil {
-		s.log.Error("cancel route", zap.Error(err), zap.String("route_id", id))
+	if status.Code(err) == codes.NotFound {
+		return nil
 	}
-
+	if err != nil && (status.Code(err) == codes.FailedPrecondition || status.Code(err) == codes.Aborted) {
+		route, getErr := s.deps.Routing.GetRoute(ctx, &routingv1.GetRouteRequest{Id: id})
+		if getErr == nil && route.GetRoute().GetStatus() == routingv1.RouteStatus_ROUTE_STATUS_CANCELLED {
+			return nil
+		}
+	}
+	return err
 }
 
 // forwardMetadata сохраняет непустые исходящие метаданные, иначе копирует входящие

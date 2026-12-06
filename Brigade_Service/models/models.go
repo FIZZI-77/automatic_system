@@ -319,15 +319,16 @@ type ArchiveBrigadeResult struct {
 
 // SetBrigadeStatusInput задаёт входные данные операции.
 type SetBrigadeStatusInput struct {
-	BrigadeID         uuid.UUID
-	Status            BrigadeStatus
-	Reason            string
-	ChangedByUserID   *uuid.UUID
-	ActorUserID       *uuid.UUID
-	ActorDepartmentID *uuid.UUID
-	ActorRoles        []string
-	RequestID         *string
-	TraceID           *string
+	DispatchOperationID *uuid.UUID
+	BrigadeID           uuid.UUID
+	Status              BrigadeStatus
+	Reason              string
+	ChangedByUserID     *uuid.UUID
+	ActorUserID         *uuid.UUID
+	ActorDepartmentID   *uuid.UUID
+	ActorRoles          []string
+	RequestID           *string
+	TraceID             *string
 }
 
 // SetBrigadeStatusResult содержит результат операции.

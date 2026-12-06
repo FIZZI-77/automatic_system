@@ -2,6 +2,7 @@
 
 /* eslint-disable jsx-a11y/anchor-is-valid, jsx-a11y/no-autofocus, jsx-a11y/label-has-associated-control */
 
+import { connectNotifications } from "./notification-stream";
 import { useEffect, useRef, useState } from "react";
 
 import { type Theme } from "./use-theme";
@@ -465,26 +466,39 @@ export function DashboardV2({
   ]);
   useEffect(() => {
     if (demo) return;
-    const separator = config.wsUrl.includes("?") ? "&" : "?";
-    const socket = new WebSocket(
-      `${config.wsUrl}${separator}access_token=${encodeURIComponent(session.accessToken)}`,
-    );
-    socket.onmessage = (event) => {
-      try {
-        const incoming = JSON.parse(event.data) as {
-          title?: string;
-          body?: string;
-          message?: string;
-        };
-        const message = [incoming.title, incoming.body || incoming.message]
-          .filter(Boolean)
-          .join(": ");
-        setNotice(message || "Получено новое уведомление");
-      } catch {
-        setNotice("Получено новое уведомление");
-      }
-    };
-    return () => socket.close();
+    type Incoming = { id?: string; title?: string; body?: string; message?: string };
+    let latest: string | undefined;
+    let hadConnection = false;
+    function showNotification(incoming: Incoming) {
+      latest = incoming.id || latest;
+      const message = [incoming.title, incoming.body || incoming.message]
+        .filter(Boolean)
+        .join(": ");
+      setNotice(message || "Получено новое уведомление");
+    }
+    return connectNotifications(session.accessToken, {
+      opened: async (signal) => {
+        const previous = latest;
+        const { notifications } = await api<{ notifications?: Incoming[] }>(
+          config.endpoints.notifications, { unread_only: true, limit: 1 }, "POST",
+          session.accessToken, { signal },
+        );
+        if (signal.aborted) return;
+        const unread = notifications?.[0];
+        if (latest === previous && unread?.id && unread.id !== previous) {
+          if (hadConnection) showNotification(unread);
+          else latest = unread.id;
+        }
+        hadConnection = true;
+      },
+      message: (event) => {
+        try {
+          showNotification(JSON.parse(event.data) as Incoming);
+        } catch {
+          setNotice("Получено новое уведомление");
+        }
+      },
+    });
   }, [demo, session.accessToken]);
   useEffect(() => {
     if (!notice) return;

@@ -56,7 +56,7 @@ func (r *RouteRepo) CreateRoute(
 	if err = writeRoute(ctx, tx, route); err != nil {
 		var databaseError *pgconn.PgError
 
-		if errors.As(err, &databaseError) && databaseError.ConstraintName == "routes_one_open_route_per_ticket_idx" {
+		if errors.As(err, &databaseError) && (databaseError.ConstraintName == "routes_one_open_route_per_ticket_idx" || databaseError.ConstraintName == "routes_pkey") {
 			_ = tx.Rollback(ctx)
 			existing, lookupErr := r.GetOpenRouteByTicket(ctx, route.TicketID)
 
@@ -85,7 +85,7 @@ func (r *RouteRepo) CreateRoute(
 	return route, nil
 }
 
-// GetRoute читает маршрут по ID из пула чтения и декодирует JSON-поля.
+// GetRoute читает актуальный маршрут по ID из primary и декодирует JSON-поля.
 // Отсутствие записи возвращает как ErrNotFound.
 func (r *RouteRepo) GetRoute(
 	ctx context.Context,
@@ -107,7 +107,7 @@ func (r *RouteRepo) GetRoute(
  FROM routes
  WHERE id = $1`
 
-	route, err := scanRoute(r.readPool.QueryRow(ctx, query, id))
+	route, err := scanRoute(r.writePool.QueryRow(ctx, query, id))
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, models.ErrNotFound
@@ -121,7 +121,7 @@ func (r *RouteRepo) GetRoute(
 }
 
 // GetOpenRouteByTicket возвращает новейший маршрут заявки в PLANNED или ACTIVE
-// из пула чтения. Отсутствие открытого маршрута даёт ErrNotFound.
+// из primary. Отсутствие открытого маршрута даёт ErrNotFound.
 func (r *RouteRepo) GetOpenRouteByTicket(ctx context.Context, ticketID string) (*models.Route, error) {
 	const query = `SELECT
   id, ticket_id, brigade_id, status, origin, destination, waypoints,
@@ -131,7 +131,7 @@ func (r *RouteRepo) GetOpenRouteByTicket(ctx context.Context, ticketID string) (
  ORDER BY created_at DESC
  LIMIT 1`
 
-	route, err := scanRoute(r.readPool.QueryRow(ctx, query, ticketID))
+	route, err := scanRoute(r.writePool.QueryRow(ctx, query, ticketID))
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, models.ErrNotFound

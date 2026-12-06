@@ -154,6 +154,7 @@ type RankCandidatesInput struct {
 
 // CreateRouteInput задаёт входные данные операции.
 type CreateRouteInput struct {
+	ID          string
 	TicketID    string
 	BrigadeID   string
 	Origin      Point

@@ -2,6 +2,9 @@ param(
     [switch]$ExecuteChaos,
     [switch]$Quick,
     [switch]$IncludeDatabaseFailover,
+    [guid]$DispatchBrigadeId,
+    [guid]$DispatchDepartmentId,
+    [guid]$DispatchCategoryId,
     [int]$Rate = 20,
     [int]$PreAllocatedVUs = 30,
     [int]$MaxVUs = 150,
@@ -49,16 +52,21 @@ function Get-PodName {
 function Invoke-ChaosEvent {
     param([string]$Name, [scriptblock]$Fault, [scriptblock]$Recovery)
 
-    $startedAt = Get-Date
+    $startedAt = [DateTimeOffset]::UtcNow
+    $faultAppliedAt = $null
     Write-Host "CHAOS START: $Name"
     try {
         & $Fault
+        $faultAppliedAt = [DateTimeOffset]::UtcNow
         & $Recovery
+        $recoveredAt = [DateTimeOffset]::UtcNow
         $script:chaosEvents.Add([pscustomobject]@{
             Name = $Name
             Status = "recovered"
             StartedAt = $startedAt.ToString("o")
-            RecoverySeconds = [math]::Round(((Get-Date) - $startedAt).TotalSeconds, 2)
+            FaultAppliedAt = $faultAppliedAt
+            RecoveredAt = $recoveredAt
+            RecoverySeconds = [math]::Round(($recoveredAt - $startedAt).TotalSeconds, 2)
         })
         Write-Host "CHAOS RECOVERED: $Name"
     }
@@ -67,7 +75,7 @@ function Invoke-ChaosEvent {
             Name = $Name
             Status = "failed"
             StartedAt = $startedAt.ToString("o")
-            RecoverySeconds = [math]::Round(((Get-Date) - $startedAt).TotalSeconds, 2)
+            FaultAppliedAt = $faultAppliedAt
             Error = $_.Exception.Message
         })
         throw
@@ -110,6 +118,83 @@ function Wait-K6PodRunning {
     throw "k6 Pod did not enter the Running phase."
 }
 
+function Wait-K6LoadStart {
+    $deadline = [DateTimeOffset]::UtcNow.AddSeconds($RecoveryTimeoutSeconds)
+    do {
+        $lines = kubectl logs "--namespace=$namespace" "job/$jobName" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $marker = $lines | Where-Object { $_ -match '^chaos-load-start ' } | Select-Object -First 1
+            if ($marker) { return [DateTimeOffset]::Parse($marker.Substring('chaos-load-start '.Length)) }
+        }
+        Start-Sleep -Seconds 2
+    } while ([DateTimeOffset]::UtcNow -lt $deadline)
+    throw 'k6 did not report the start of its load scenarios.'
+}
+
+function Write-DispatchProbeReport {
+    param([string[]]$Lines, [DateTimeOffset]$LoadStart)
+    $prefix = 'dispatch-probe '
+    $probes = @($Lines | Where-Object { $_.StartsWith($prefix) } | ForEach-Object {
+        $_.Substring($prefix.Length) | ConvertFrom-Json
+    })
+    $keys = @($Lines | Where-Object { $_.StartsWith('dispatch-probe-start ') } | ForEach-Object {
+        ($_.Substring('dispatch-probe-start '.Length) | ConvertFrom-Json).key
+    } | Select-Object -Unique)
+    $unresolved = @($keys | Where-Object {
+        $key = $_
+        -not ($probes | Where-Object { $_.key -eq $key -and $_.result -eq 'verified' })
+    })
+    $duplicates = @($probes | Where-Object { $_.outcome -in @('duplicate_assignment', 'duplicate_assignment_event') })
+    $baselineEnd = $LoadStart.AddSeconds($timing.ChaosDelaySeconds - 10)
+    $baselineStart = $LoadStart.AddSeconds($(if ($Quick) { 15 } else { 60 }))
+    $baseline = @($probes | Where-Object {
+        $_.result -eq 'verified' -and -not $_.resumed -and
+            [DateTimeOffset]$_.startedAt -ge $baselineStart -and [DateTimeOffset]$_.finishedAt -lt $baselineEnd
+    } | ForEach-Object { $_.durationMs } | Sort-Object)
+    $baselineOK = $baseline.Count -ge 2
+    $baselineP95 = if ($baselineOK) { $baseline[[int]([math]::Ceiling($baseline.Count * .95) - 1)] }
+    $recoveryLimitMs = if ($baselineOK) { [math]::Max(1000, 2 * $baselineP95) }
+    for ($i = 0; $i -lt $chaosEvents.Count; $i++) {
+        $fault = $chaosEvents[$i]
+        $nextFault = if ($i + 1 -lt $chaosEvents.Count) {
+            [DateTimeOffset]$chaosEvents[$i + 1].StartedAt
+        } else { [DateTimeOffset]::MaxValue }
+        $consecutive = 0
+        $businessRecovery = $null
+        if ($fault.FaultAppliedAt -and $baselineOK) {
+            foreach ($probe in $probes) {
+                if ([DateTimeOffset]$probe.startedAt -lt $fault.FaultAppliedAt -or
+                    [DateTimeOffset]$probe.finishedAt -ge $nextFault) { continue }
+                if ($probe.result -eq 'verified' -and -not $probe.resumed -and $probe.durationMs -le $recoveryLimitMs) { $consecutive++ }
+                else { $consecutive = 0 }
+                if ($consecutive -eq 2) {
+                    $businessRecovery = [DateTimeOffset]$probe.finishedAt
+                    break
+                }
+            }
+        }
+        $fault | Add-Member -NotePropertyName BusinessRecoveredAt -NotePropertyValue $businessRecovery
+        $seconds = if ($businessRecovery) {
+            [math]::Round(($businessRecovery - [DateTimeOffset]$fault.StartedAt).TotalSeconds, 2)
+        } else { $null }
+        $fault | Add-Member -NotePropertyName BusinessRecoverySeconds -NotePropertyValue $seconds
+    }
+
+    $verdict = if ($duplicates.Count -gt 0 -or $unresolved.Count -gt 0) { 'integrity unconfirmed' }
+        elseif (-not $baselineOK -or @($chaosEvents | Where-Object { -not $_.BusinessRecoveredAt }).Count -gt 0) { 'insufficient data' }
+        else { 'verified' }
+    @{
+        verdict = $verdict; baseline_verified = $baselineOK; unresolved_probes = $unresolved
+        baseline_p95_ms = $baselineP95; recovery_limit_ms = $recoveryLimitMs
+        duplicate_assignments = $duplicates; probes = $probes
+    } | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $ReportDirectory 'dispatch-probes.json')
+    return $verdict
+}
+
+if ($DispatchBrigadeId -and (-not $DispatchDepartmentId -or -not $DispatchCategoryId)) {
+    throw 'The dispatch probe requires a dedicated brigade and its department and category IDs.'
+}
+
 $context = kubectl config current-context
 if ($context -ne $expectedContext) {
     throw "Refusing load/chaos test on context '$context'; expected '$expectedContext'."
@@ -128,6 +213,7 @@ $timing = if ($Quick) {
         RecoveryStart = "2m45s"
         RecoveryDuration = "30s"
         ChaosDelaySeconds = 55
+        ProbeDuration = "3m15s"
     }
 } else {
     @{
@@ -139,6 +225,7 @@ $timing = if ($Quick) {
         RecoveryStart = "7m"
         RecoveryDuration = "2m"
         ChaosDelaySeconds = 190
+        ProbeDuration = "9m"
     }
 }
 
@@ -152,6 +239,15 @@ if ($LASTEXITCODE -ne 0) {
     throw "Failed to apply k6 script ConfigMap."
 }
 
+$probeArguments = @()
+if ($DispatchBrigadeId) {
+    $probeArguments = @(
+        "--from-literal=K6_CHAOS_BRIGADE_ID=$DispatchBrigadeId",
+        "--from-literal=K6_CHAOS_DEPARTMENT_ID=$DispatchDepartmentId",
+        "--from-literal=K6_CHAOS_CATEGORY_ID=$DispatchCategoryId",
+        "--from-literal=K6_CHAOS_PROBE_DURATION=$($timing.ProbeDuration)"
+    )
+}
 $configArguments = @(
     "create", "configmap", "k6-kubernetes-chaos-config", "--namespace=$namespace",
     "--from-literal=BASE_URL=http://api-gateway:8081",
@@ -165,6 +261,7 @@ $configArguments = @(
     "--from-literal=K6_CHAOS_DURATION=$($timing.ChaosDuration)",
     "--from-literal=K6_RECOVERY_START=$($timing.RecoveryStart)",
     "--from-literal=K6_RECOVERY_DURATION=$($timing.RecoveryDuration)",
+    $probeArguments
     "--dry-run=client", "--output=yaml"
 )
 & kubectl @configArguments | kubectl apply --filename -
@@ -179,9 +276,10 @@ Invoke-Kubectl apply --filename $jobManifest
 
 try {
     Wait-K6PodRunning
+    $loadStart = Wait-K6LoadStart
 
     if ($ExecuteChaos) {
-        $remainingDelay = $timing.ChaosDelaySeconds
+        $remainingDelay = [math]::Max(0, ($loadStart.AddSeconds($timing.ChaosDelaySeconds) - [DateTimeOffset]::UtcNow).TotalSeconds)
         while ($remainingDelay -gt 0) {
             $sleepSeconds = [math]::Min(30, $remainingDelay)
             Start-Sleep -Seconds $sleepSeconds
@@ -247,7 +345,8 @@ try {
     $jobExitCode = Wait-K6Job -TimeoutSeconds $waitSeconds
 
     $pod = Get-PodName "job-name=$jobName"
-    kubectl logs "--namespace=$namespace" $pod | Tee-Object -FilePath (Join-Path $ReportDirectory "k6.log")
+    $lines = kubectl logs "--namespace=$namespace" $pod | Tee-Object -FilePath (Join-Path $ReportDirectory "k6.log")
+    $lines | Out-Host
     $summaryPath = Join-Path $ReportDirectory "summary.json"
     $relativeSummaryPath = [System.IO.Path]::GetRelativePath($repoRoot, $summaryPath)
     Push-Location $repoRoot
@@ -261,9 +360,10 @@ try {
         Write-Warning "Unable to copy k6 summary.json; the full console summary is preserved in k6.log."
     }
 
-    $chaosEvents | ConvertTo-Json -Depth 5 | Set-Content `
-        -LiteralPath (Join-Path $ReportDirectory "chaos-events.json") `
-        -Encoding utf8
+    $probeVerdict = if ($DispatchBrigadeId) { Write-DispatchProbeReport -Lines $lines -LoadStart $loadStart }
+    if ($probeVerdict -and $probeVerdict -ne 'verified') {
+        throw "Dispatch probe verdict: $probeVerdict. See dispatch-probes.json."
+    }
 
     if ($jobExitCode -ne 0) {
         throw "k6 thresholds failed. See $ReportDirectory."
@@ -273,5 +373,7 @@ try {
     }
 }
 finally {
+    ConvertTo-Json -InputObject @($chaosEvents.ToArray()) -Depth 6 | Set-Content `
+        -LiteralPath (Join-Path $ReportDirectory "chaos-events.json") -Encoding utf8
     Write-Host "k6/chaos artifacts: $ReportDirectory"
 }

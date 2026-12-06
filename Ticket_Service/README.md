@@ -1116,3 +1116,24 @@ type WorkReport struct {
 Реализация: `src/core/service/integration_service.go`,
 `src/core/repository/integration_repo.go`, `models/integration.go`.
 Все gRPC-методы находятся в общем `TicketHandler`.
+
+## Восстановление Ticket outbox
+
+`DEAD` означает исчерпание попыток. Такая запись блокирует последующие события
+той же заявки. Метрики `ticket_outbox_dead` и `ticket_outbox_oldest_seconds`
+показывают число исчерпанных записей и возраст старейшего неотправленного события.
+
+После восстановления Kafka оператор может повторно поставить конкретное событие
+в очередь. Выполните в primary БД Ticket, указав ID события вместо параметра
+`event_id` в psql:
+
+```sql
+UPDATE outbox_events
+SET status='PENDING', attempts=0, next_attempt_at=now(), locked_at=NULL
+WHERE id=:'event_id'::uuid AND status='DEAD'
+RETURNING id, aggregate_id;
+```
+
+ID, payload и исходная позиция события сохраняются. Если предыдущая отправка
+успела завершиться до потери ответа, потребитель может повторно получить тот же
+`event_id`.

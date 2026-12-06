@@ -318,7 +318,7 @@ func (b *BrigadeRepoStruct) UpdateBrigade(ctx context.Context, in *models.Update
 // DeactivateBrigade транзакционно ставит INACTIVE и время деактивации,
 // записывает историю и outbox и завершает открытую смену, если она есть.
 func (b *BrigadeRepoStruct) DeactivateBrigade(ctx context.Context, in *models.DeactivateBrigadeInput) (*models.DeactivateBrigadeResult, error) {
-	brigade, err := b.setBrigadeStatusWithTx(ctx, in.ID, models.BrigadeStatusInactive, in.Reason, in.ChangedByUserID, in.RequestID, in.TraceID, true, false)
+	brigade, err := b.setBrigadeStatusWithTx(ctx, in.ID, models.BrigadeStatusInactive, in.Reason, in.ChangedByUserID, in.RequestID, in.TraceID, true, false, nil)
 
 	if err != nil {
 		return nil, fmt.Errorf("repo: DeactivateBrigade: %w", err)
@@ -330,7 +330,7 @@ func (b *BrigadeRepoStruct) DeactivateBrigade(ctx context.Context, in *models.De
 // ArchiveBrigade транзакционно ставит ARCHIVED и время архивации,
 // записывает историю и outbox и завершает открытую смену, если она есть.
 func (b *BrigadeRepoStruct) ArchiveBrigade(ctx context.Context, in *models.ArchiveBrigadeInput) (*models.ArchiveBrigadeResult, error) {
-	brigade, err := b.setBrigadeStatusWithTx(ctx, in.ID, models.BrigadeStatusArchived, in.Reason, in.ChangedByUserID, in.RequestID, in.TraceID, false, true)
+	brigade, err := b.setBrigadeStatusWithTx(ctx, in.ID, models.BrigadeStatusArchived, in.Reason, in.ChangedByUserID, in.RequestID, in.TraceID, false, true, nil)
 
 	if err != nil {
 		return nil, fmt.Errorf("repo: ArchiveBrigade: %w", err)
@@ -342,7 +342,7 @@ func (b *BrigadeRepoStruct) ArchiveBrigade(ctx context.Context, in *models.Archi
 // SetBrigadeStatus транзакционно меняет статус, записывает историю и outbox
 // и синхронизирует смену. Готовность к статусу проверяется сервисным слоем.
 func (b *BrigadeRepoStruct) SetBrigadeStatus(ctx context.Context, in *models.SetBrigadeStatusInput) (*models.SetBrigadeStatusResult, error) {
-	brigade, err := b.setBrigadeStatusWithTx(ctx, in.BrigadeID, in.Status, in.Reason, in.ChangedByUserID, in.RequestID, in.TraceID, false, false)
+	brigade, err := b.setBrigadeStatusWithTx(ctx, in.BrigadeID, in.Status, in.Reason, in.ChangedByUserID, in.RequestID, in.TraceID, false, false, in.DispatchOperationID)
 
 	if err != nil {
 		return nil, fmt.Errorf("repo: SetBrigadeStatus: %w", err)
@@ -749,6 +749,7 @@ func (b *BrigadeRepoStruct) setBrigadeStatusWithTx(
 	traceID *string,
 	setDeactivatedAt bool,
 	setArchivedAt bool,
+	operationID *uuid.UUID,
 ) (*models.Brigade, error) {
 	tx, err := b.writePool.Begin(ctx)
 
@@ -764,10 +765,69 @@ func (b *BrigadeRepoStruct) setBrigadeStatusWithTx(
 		return nil, fmt.Errorf("get current brigade: %w", err)
 	}
 
+	var owner *uuid.UUID
+	if err := tx.QueryRow(ctx, "SELECT dispatch_operation_id FROM brigades WHERE id=$1", brigadeID).Scan(&owner); err != nil {
+		return nil, fmt.Errorf("read dispatch reservation: %w", err)
+	}
+
+	// During rollout an older Brigade replica may have recorded the ID only in history.
+	if owner == nil && operationID != nil && current.Status == models.BrigadeStatusBusy {
+		var reason string
+		err := tx.QueryRow(ctx, `SELECT reason FROM brigade_status_history WHERE brigade_id=$1
+			ORDER BY created_at DESC,id DESC LIMIT 1`, brigadeID).Scan(&reason)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		if reason == "dispatch reservation: "+operationID.String() {
+			owner = operationID
+		}
+	}
+
+	var nextOwner *uuid.UUID
+	if operationID != nil {
+		switch status {
+		case models.BrigadeStatusBusy:
+			var released bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM brigade_dispatch_releases WHERE operation_id=$1)", operationID).Scan(&released); err != nil {
+				return nil, err
+			}
+			if released {
+				return nil, models.ErrBrigadeUnavailable
+			}
+			if owner != nil && *owner == *operationID && current.Status == status {
+				return current, nil
+			}
+			if owner != nil || current.Status != models.BrigadeStatusAvailable {
+				return nil, models.ErrBrigadeUnavailable
+			}
+			nextOwner = operationID
+		case models.BrigadeStatusAvailable:
+			if owner == nil || *owner != *operationID {
+				if err := rememberDispatchRelease(ctx, tx, operationID); err != nil {
+					return nil, err
+				}
+				return current, tx.Commit(ctx)
+			}
+		default:
+			return nil, models.ErrValidation
+		}
+	} else if owner != nil {
+		if reason == "dispatch reservation released" || status == current.Status {
+			return current, nil
+		}
+	}
+
+	if owner != nil && nextOwner == nil {
+		if err := rememberDispatchRelease(ctx, tx, owner); err != nil {
+			return nil, err
+		}
+	}
+
 	query := `
 		UPDATE brigades
 		SET
 			status = $1,
+			dispatch_operation_id = $5,
 			updated_at = now(),
 			deactivated_at = CASE WHEN $2 THEN now() ELSE deactivated_at END,
 			archived_at = CASE WHEN $3 THEN now() ELSE archived_at END
@@ -785,7 +845,7 @@ func (b *BrigadeRepoStruct) setBrigadeStatusWithTx(
 			archived_at
 	`
 
-	brigade, err := scanBrigade(tx.QueryRow(ctx, query, string(status), setDeactivatedAt, setArchivedAt, brigadeID))
+	brigade, err := scanBrigade(tx.QueryRow(ctx, query, string(status), setDeactivatedAt, setArchivedAt, brigadeID, nextOwner))
 
 	if err != nil {
 		return nil, fmt.Errorf("update brigade status: %w", err)
@@ -835,6 +895,11 @@ func (b *BrigadeRepoStruct) setBrigadeStatusWithTx(
 	}
 
 	return brigade, nil
+}
+
+func rememberDispatchRelease(ctx context.Context, tx pgx.Tx, operationID *uuid.UUID) error {
+	_, err := tx.Exec(ctx, "INSERT INTO brigade_dispatch_releases(operation_id) VALUES($1) ON CONFLICT DO NOTHING", operationID)
+	return err
 }
 
 // syncBrigadeShift в переданной транзакции открывает смену для AVAILABLE,

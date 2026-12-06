@@ -294,7 +294,7 @@ func (r *Repository) CheckDeadlines(ctx context.Context, now time.Time) error {
 	}
 
 	defer func() { _ = tx.Rollback(ctx) }() // Best effort: the transaction may already be committed.
-	rows, e := tx.Query(ctx, slaSelect+` WHERE status='ACTIVE' FOR UPDATE SKIP LOCKED`)
+	rows, e := tx.Query(ctx, slaSelect+` WHERE status='ACTIVE' AND next_check_at<=$1 ORDER BY next_check_at,id LIMIT 100 FOR UPDATE SKIP LOCKED`, now)
 
 	if e != nil {
 		return e
@@ -312,6 +312,9 @@ func (r *Repository) CheckDeadlines(ctx context.Context, now time.Time) error {
 		items = append(items, v)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 
 	for _, v := range items {
 		rule, e := scanRule(tx.QueryRow(ctx, `SELECT id,name,department_id,category_id,priority,response_seconds,resolution_seconds,warning_percent,active,created_at,updated_at FROM sla_rules WHERE id=$1`, v.RuleID))

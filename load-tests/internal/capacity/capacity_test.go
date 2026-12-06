@@ -6,7 +6,18 @@ import (
 )
 
 func validStage(throughput, p95 float64) Stage {
-	return Stage{Throughput: throughput, P95MS: p95, P99MS: p95 * 1.5, CPU: .5, Memory: .5, Measurement: true}
+	p99, usage, errorRate, duration := p95*1.5, .5, 0.0, 60.0
+	zero, completed := 0, int(throughput*duration)
+	return Stage{
+		Throughput: &throughput, P95MS: &p95, P99MS: &p99, ErrorRate: &errorRate,
+		CPU: &usage, Memory: &usage, OOMKills: &zero, Restarts: &zero,
+		Measurement: true, MeasurementSeconds: &duration, TargetIterationsPerSecond: &throughput,
+		DroppedIterations: &zero, CompletedIterations: &completed,
+		Operations: map[string]Operation{"read": {
+			Attempts: completed, Errors: &zero, ErrorRate: &errorRate, SuccessfulPerSecond: &throughput,
+			P95MS: &p95, P99MS: &p99,
+		}},
+	}
 }
 func limits() Thresholds {
 	return Thresholds{ErrorRateMax: .001, P95MS: 500, P99MS: 1000, CPUTarget: .7, MemoryTarget: .8}
@@ -17,13 +28,13 @@ func TestSustainableAndFailurePoint(t *testing.T) {
 	stages := []Stage{validStage(100, 100), validStage(200, 200), validStage(300, 800)}
 	got, ok := Sustainable(stages, limits())
 
-	if !ok || got.Throughput != 200 {
+	if !ok || *got.Throughput != 200 {
 		t.Errorf("Sustainable(stages) = %#v, %v, want throughput 200, true", got, ok)
 	}
 
 	failure, ok := FailurePoint(stages, limits())
 
-	if !ok || failure.Throughput != 300 {
+	if !ok || *failure.Throughput != 300 {
 		t.Errorf("FailurePoint(stages) = %#v, %v, want throughput 300, true", failure, ok)
 	}
 
@@ -33,7 +44,7 @@ func TestKneePoint(t *testing.T) {
 	stages := []Stage{validStage(100, 100), validStage(200, 120), validStage(300, 220)}
 	got, ok := KneePoint(stages, 3)
 
-	if !ok || got.Stage.Throughput != 300 || got.SlopeRatio != 5 {
+	if !ok || *got.Stage.Throughput != 300 || got.SlopeRatio != 5 {
 		t.Errorf("KneePoint(stages, 3) = %#v, %v, want throughput 300 ratio 5", got, ok)
 	}
 
@@ -102,4 +113,26 @@ func TestScalingAndComponentCapacity(t *testing.T) {
 		t.Errorf("ComponentCapacity(...) = %v, %q, %v, want 700, database, nil", got, limiting, err)
 	}
 
+}
+
+func TestAssessMissingEvidence(t *testing.T) {
+	t.Parallel()
+	stage := validStage(10, 20)
+	thresholds := limits()
+	thresholds.RequiredMetrics = []string{"kafka_lag_slope"}
+	if got := Assess(stage, thresholds); got.Verdict != "insufficient data" {
+		t.Fatalf("missing Kafka lag: got %+v", got)
+	}
+	zero := 0.0
+	stage.KafkaLagSlope = &zero
+	if got := Assess(stage, thresholds); !got.Sustainable {
+		t.Fatalf("observed zero Kafka lag slope: got %+v", got)
+	}
+	stage.Smoke = true
+	if got := Assess(stage, thresholds); got.Verdict != "insufficient data" {
+		t.Fatalf("smoke: got %+v", got)
+	}
+	if _, ok := FailurePoint([]Stage{stage}, thresholds); ok {
+		t.Fatal("smoke evidence was counted as a failure point")
+	}
 }

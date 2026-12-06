@@ -54,6 +54,8 @@ type Operation struct {
 	ExpiresAt         time.Time
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
+	RouteCleanupID    *uuid.UUID
+	ReservationOwned  bool
 	ReleasePending    bool
 	ReleaseActorID    *uuid.UUID
 	AssignmentComment string

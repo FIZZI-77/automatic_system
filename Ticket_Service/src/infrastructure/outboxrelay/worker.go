@@ -15,6 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 )
@@ -42,6 +44,8 @@ type Worker struct {
 	writer *kafka.Writer
 	cfg    Config
 	logger *zap.Logger
+	dead   metric.Int64Gauge
+	oldest metric.Float64Gauge
 }
 
 type event struct {
@@ -51,6 +55,7 @@ type event struct {
 	EventType     string
 	Payload       json.RawMessage
 	Attempts      int
+	LockedAt      time.Time
 }
 
 func New(db *pgxpool.Pool, cfg Config, logger *zap.Logger) (*Worker, error) {
@@ -91,7 +96,16 @@ func New(db *pgxpool.Pool, cfg Config, logger *zap.Logger) (*Worker, error) {
 		RequiredAcks: kafka.RequireAll,
 		Async:        false,
 	}
-	return &Worker{db: db, writer: writer, cfg: cfg, logger: logger}, nil
+	meter := otel.Meter("ticket/outbox")
+	dead, err := meter.Int64Gauge("ticket_outbox_dead")
+	if err != nil {
+		return nil, err
+	}
+	oldest, err := meter.Float64Gauge("ticket_outbox_oldest_seconds")
+	if err != nil {
+		return nil, err
+	}
+	return &Worker{db: db, writer: writer, cfg: cfg, logger: logger, dead: dead, oldest: oldest}, nil
 }
 
 func (w *Worker) Close() error { return w.writer.Close() }
@@ -116,6 +130,12 @@ func (w *Worker) runWorker(ctx context.Context, workerID int) {
 
 	for {
 
+		if workerID == 0 {
+			if err := w.inspectQueue(ctx); err != nil && ctx.Err() == nil {
+				w.logger.Error("inspect ticket outbox", zap.Error(err))
+			}
+		}
+
 		if err := w.processBatch(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			w.logger.Error("outbox relay batch failed", zap.Int("worker_id", workerID), zap.Error(err))
 		}
@@ -126,6 +146,31 @@ func (w *Worker) runWorker(ctx context.Context, workerID int) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func (w *Worker) inspectQueue(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	if _, err := w.db.Exec(ctx, `
+		UPDATE outbox_events SET status='DEAD',locked_at=NULL,
+			last_error=COALESCE(last_error,'final publishing attempt expired; Kafka outcome unknown')
+		WHERE attempts >= $1 AND (
+			status='FAILED' OR (status='PROCESSING' AND locked_at < now() - make_interval(secs => $2))
+		)`, w.cfg.MaxAttempts, w.cfg.LockTimeout.Seconds()); err != nil {
+		return err
+	}
+	var dead int64
+	var age float64
+	if err := w.db.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE status='DEAD'),
+			COALESCE(EXTRACT(EPOCH FROM (now() - min(created_at))),0)::float8
+		FROM outbox_events WHERE status <> 'SENT'`).Scan(&dead, &age); err != nil {
+		return err
+	}
+	w.dead.Record(ctx, dead)
+	w.oldest.Record(ctx, age)
+	return nil
 }
 
 func (w *Worker) processBatch(ctx context.Context) (err error) {
@@ -152,7 +197,8 @@ func (w *Worker) processBatch(ctx context.Context) (err error) {
 			ctx, span = telemetry.Tracer("ticket/outbox").Start(ctx, "Outbox.PublishBatch")
 		}
 
-		err = telemetry.WriteKafka(ctx, w.writer, kafka.Message{
+		publishCtx, cancel := context.WithTimeout(ctx, min(30*time.Second, w.cfg.LockTimeout/2))
+		err = telemetry.WriteKafka(publishCtx, w.writer, kafka.Message{
 			Key:   []byte(item.AggregateID.String()),
 			Value: item.Payload,
 			Headers: []kafka.Header{
@@ -162,6 +208,7 @@ func (w *Worker) processBatch(ctx context.Context) (err error) {
 			},
 			Time: time.Now().UTC(),
 		})
+		cancel()
 
 		if err != nil {
 
@@ -216,10 +263,10 @@ func (w *Worker) claim(ctx context.Context) (event, error) {
 		return event{}, err
 	}
 
-	_, err = tx.Exec(ctx, `
+	err = tx.QueryRow(ctx, `
 		UPDATE outbox_events
-		SET status = 'PROCESSING', locked_at = now(), attempts = attempts + 1, last_error = NULL
-		WHERE id = $1`, item.ID)
+		SET status = 'PROCESSING', locked_at = clock_timestamp(), attempts = attempts + 1, last_error = NULL
+		WHERE id = $1 RETURNING locked_at`, item.ID).Scan(&item.LockedAt)
 
 	if err != nil {
 		return event{}, fmt.Errorf("mark processing: %w", err)
@@ -237,7 +284,7 @@ func (w *Worker) markSent(ctx context.Context, item event) error {
 	tag, err := w.db.Exec(ctx, `
 		UPDATE outbox_events
 		SET status = 'SENT', sent_at = now(), locked_at = NULL, last_error = NULL
-		WHERE id = $1 AND status = 'PROCESSING' AND attempts = $2`, item.ID, item.Attempts)
+		WHERE id = $1 AND status = 'PROCESSING' AND attempts = $2 AND locked_at = $3`, item.ID, item.Attempts, item.LockedAt)
 
 	if err == nil && tag.RowsAffected() == 0 {
 		return pgx.ErrNoRows
@@ -250,14 +297,14 @@ func (w *Worker) markFailed(ctx context.Context, item event, publishErr error) e
 	status := "FAILED"
 
 	if item.Attempts >= w.cfg.MaxAttempts {
-		status = "FAILED"
+		status = "DEAD"
 	}
 
 	delay := time.Duration(math.Pow(2, float64(min(item.Attempts-1, 8)))) * time.Second
 	_, err := w.db.Exec(ctx, `
 		UPDATE outbox_events
 		SET status = $2, last_error = $3, next_attempt_at = now() + make_interval(secs => $4), locked_at = NULL
-		WHERE id = $1 AND status = 'PROCESSING' AND attempts = $5`, item.ID, status, truncate(publishErr.Error(), 2000), delay.Seconds(), item.Attempts)
+		WHERE id = $1 AND status = 'PROCESSING' AND attempts = $5 AND locked_at = $6`, item.ID, status, truncate(publishErr.Error(), 2000), delay.Seconds(), item.Attempts, item.LockedAt)
 	return err
 }
 

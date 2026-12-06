@@ -5,6 +5,7 @@
 import { FormEvent, useEffect, useState } from "react";
 
 import { api, config, type Session } from "./api";
+import { connectNotifications } from "./notification-stream";
 
 import {
   obtainPushToken,
@@ -57,19 +58,22 @@ const notificationCopy: Record<string, { title: string; body: string }> = {
   },
 };
 
+function notificationTime(value: Notification["created_at"]): number {
+  if (value == null) return 0;
+  if (typeof value === "object") return Number(value.seconds) * 1000 || 0;
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return Date.parse(String(value)) || 0;
+  return numeric < 10_000_000_000 ? numeric * 1000 : numeric;
+}
+
 function notificationDate(value: Notification["created_at"]) {
-  if (value == null) return "";
-  if (typeof value === "object") {
-    const seconds = Number(value.seconds);
-    return Number.isFinite(seconds)
-      ? new Date(seconds * 1000).toLocaleString("ru-RU")
-      : "";
-  }
-  const numeric = typeof value === "number" ? value : Number(value);
-  const date = Number.isFinite(numeric)
-    ? new Date(numeric < 10_000_000_000 ? numeric * 1000 : numeric)
-    : new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("ru-RU");
+  const time = notificationTime(value);
+  return time ? new Date(time).toLocaleString("ru-RU") : "";
+}
+
+function mergeNotifications(...groups: Notification[][]) {
+  return Array.from(new Map(groups.flat().map((item) => [item.id, item])).values())
+    .sort((a, b) => notificationTime(b.created_at) - notificationTime(a.created_at));
 }
 
 function userFacingNotification(item: Notification) {
@@ -150,6 +154,8 @@ export function NotificationsPage({
       return;
     }
 
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
     void (async () => {
       try {
         const [list, savedPreferences] = await Promise.all([
@@ -158,53 +164,87 @@ export function NotificationsPage({
             { unread_only: unreadOnly, limit: 100, offset: 0 },
             "POST",
             session.accessToken,
+            options,
           ),
           api<{ preferences: typeof preferences }>(
             config.endpoints.notificationPreferencesGet,
             {},
             "POST",
             session.accessToken,
+            options,
           ),
         ]);
-
-        setItems(list.notifications || []);
-        if (savedPreferences.preferences) {
-          setPreferences(savedPreferences.preferences);
-        }
+        if (controller.signal.aborted) return;
+        setItems((current) => mergeNotifications(
+          current.filter((item) => !unreadOnly || !item.read),
+          list.notifications || [],
+        ));
+        if (savedPreferences.preferences) setPreferences(savedPreferences.preferences);
       } catch (error) {
-        onNotice(
-          error instanceof Error
-            ? error.message
-            : "Не удалось загрузить уведомления",
-        );
+        if (!controller.signal.aborted) {
+          onNotice(error instanceof Error ? error.message : "Не удалось загрузить уведомления");
+        }
       }
     })();
+    return () => controller.abort();
   }, [demo, onNotice, session.accessToken, unreadOnly]);
+
 
   useEffect(() => {
     if (demo) return;
 
-    const separator = config.wsUrl.includes("?") ? "&" : "?";
-    const socket = new WebSocket(
-      `${config.wsUrl}${separator}access_token=${encodeURIComponent(session.accessToken)}`,
-    );
+    let latestID: string | undefined;
+    let received: Notification[] = [];
+    let caughtUp = false;
 
-    socket.onopen = () => setLive(true);
-    socket.onclose = () => setLive(false);
-    socket.onmessage = (event) => {
-      try {
-        const notification = JSON.parse(event.data) as Notification;
-        setItems((current) => [
-          notification,
-          ...current.filter((item) => item.id !== notification.id),
-        ]);
-      } catch {
-        onNotice("Получено новое уведомление");
-      }
-    };
+    return connectNotifications(session.accessToken, {
+      opened: async (signal) => {
+        setLive(true);
+        const previousID = latestID;
+        received = [];
+        caughtUp = false;
+        const missed: Notification[] = [];
+        const limit = 100;
+        try {
+          for (let offset = 0; ; offset += limit) {
+            const page = await api<{ notifications?: Notification[] }>(
+              config.endpoints.notifications,
+              { unread_only: unreadOnly, limit, offset },
+              "POST",
+              session.accessToken,
+              { signal },
+            );
+            const notifications = page.notifications || [];
+            missed.push(...notifications);
+            if (!previousID || notifications.length < limit ||
+                notifications.some((item) => item.id === previousID)) break;
+          }
+          if (signal.aborted) return;
+          latestID = received[0]?.id || missed[0]?.id || latestID;
+          caughtUp = true;
+          setItems((current) => mergeNotifications(current, missed, received));
+        } catch (error) {
+          if (!signal.aborted) onNotice(error instanceof Error ? error.message : "Не удалось дочитать уведомления");
+        }
+      },
+      disconnected: () => setLive(false),
+      message: (event) => {
+        try {
+          const notification = JSON.parse(event.data) as Notification;
+          if (caughtUp) latestID = notification.id;
+          received.unshift(notification);
+          if (received.length > 100) received.pop();
+          setItems((current) => [
+            notification,
+            ...current.filter((item) => item.id !== notification.id),
+          ]);
+        } catch {
+          onNotice("Получено новое уведомление");
+        }
+      },
+    });
+  }, [demo, onNotice, session.accessToken, unreadOnly]);
 
-    return () => socket.close();
-  }, [demo, onNotice, session.accessToken]);
 
   useEffect(() => {
     if (demo) return;

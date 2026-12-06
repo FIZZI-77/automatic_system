@@ -35,7 +35,7 @@ func TestNotificationEventsDeduplicateAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DeliveryFailed(t.Context(), delivery, "private provider error"); err != nil {
+	if err := repo.DeliveryFailed(t.Context(), delivery, "private provider error", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(t.Context(), `UPDATE deliveries SET next_attempt_at=now()`); err != nil {
@@ -67,5 +67,46 @@ func TestNotificationEventsDeduplicateAndRollback(t *testing.T) {
 	}
 	if err := db.QueryRow(t.Context(), `SELECT count(*) FROM event_inbox WHERE event_id=$1`, event.ID).Scan(&count); err != nil || count != 0 {
 		t.Errorf("inbox after outbox failure = %d, %v, want rolled back", count, err)
+	}
+}
+
+func TestDeliveryPermanentFailureAndAbandonedFinalAttempt(t *testing.T) {
+	db := outboxPool(t)
+	repo := repository.New(db)
+	ctx := t.Context()
+	user := uuid.New()
+	for range 2 {
+		event := models.Event{ID: uuid.NewString(), Type: "ticket.created", Topic: "tickets.events.v1", Payload: map[string]any{"user_id": user.String()}}
+		if _, err := repo.Dispatch(ctx, event, []uuid.UUID{user}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, _, err := repo.ClaimDelivery(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeliveryFailed(ctx, first, "provider rejected token", true); err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := repo.ClaimDelivery(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, "UPDATE deliveries SET attempts=8,locked_at=now()-interval '6 minutes' WHERE id=$1", second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ExpireExhaustedDeliveries(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var firstState, secondState string
+	var firstAttempts int32
+	if err := db.QueryRow(ctx, "SELECT status,attempts FROM deliveries WHERE id=$1", first.ID).Scan(&firstState, &firstAttempts); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, "SELECT status FROM deliveries WHERE id=$1", second.ID).Scan(&secondState); err != nil {
+		t.Fatal(err)
+	}
+	if firstState != "DEAD" || firstAttempts != 1 || secondState != "DEAD" {
+		t.Fatalf("permanent delivery = %s/%d, abandoned final delivery = %s; want DEAD/1 and DEAD", firstState, firstAttempts, secondState)
 	}
 }

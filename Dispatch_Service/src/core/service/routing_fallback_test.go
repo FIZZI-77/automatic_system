@@ -81,6 +81,9 @@ func (f *fallbackRouting) RankCandidates(context.Context, *routingv1.RankCandida
 	f.calls++
 	return nil, f.err
 }
+func (f *fallbackRouting) SetRouteStatus(context.Context, *routingv1.SetRouteStatusRequest, ...grpc.CallOption) (*routingv1.SetRouteStatusResponse, error) {
+	return nil, status.Error(codes.NotFound, "no route created")
+}
 func (f *fallbackRouting) CreateRoute(context.Context, *routingv1.CreateRouteRequest, ...grpc.CallOption) (*routingv1.CreateRouteResponse, error) {
 	f.calls++
 	if f.err != nil {

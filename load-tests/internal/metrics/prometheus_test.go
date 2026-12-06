@@ -37,8 +37,8 @@ func TestSnapshotSeparatesUnavailableQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, ok := snapshot.Results["cpu"]; !ok {
-		t.Error("confirmed query result missing")
+	if _, ok := snapshot.Unavailable["cpu"]; !ok {
+		t.Error("empty confirmed query must be unavailable")
 	}
 
 	if _, ok := snapshot.Unavailable["queue"]; !ok {
