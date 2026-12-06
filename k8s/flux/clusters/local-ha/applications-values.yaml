@@ -7,18 +7,18 @@ globalImage:
     asset: sha-f54a1f83075e
     audit: sha-f54a1f83075e
     auth: sha-f54a1f83075e
-    brigade: sha-f54a1f83075e
+    brigade: sha-640775adb6c2
     department: sha-f54a1f83075e
-    dispatch: sha-f54a1f83075e
+    dispatch: sha-640775adb6c2
     file: sha-f54a1f83075e
-    frontend: sha-f54a1f83075e
+    frontend: sha-640775adb6c2
     location: sha-f54a1f83075e
-    notification: sha-f54a1f83075e
-    profile: sha-f54a1f83075e
+    notification: sha-640775adb6c2
+    profile: sha-640775adb6c2
     report: sha-f54a1f83075e
     routing: sha-f54a1f83075e
     sla: sha-f54a1f83075e
-    ticket: sha-f54a1f83075e
+    ticket: sha-640775adb6c2
   pullPolicy: Always
 
 migrations:
@@ -28,12 +28,12 @@ migrations:
     asset: sha-f54a1f83075e
     audit: sha-f54a1f83075e
     auth: sha-f54a1f83075e
-    brigade: sha-f54a1f83075e
+    brigade: sha-640775adb6c2
     department: sha-f54a1f83075e
     dispatch: sha-f54a1f83075e
     file: sha-f54a1f83075e
     location: sha-f54a1f83075e
-    notification: sha-f54a1f83075e
+    notification: sha-640775adb6c2
     profile: sha-f54a1f83075e
     report: sha-f54a1f83075e
     routing: sha-f54a1f83075e

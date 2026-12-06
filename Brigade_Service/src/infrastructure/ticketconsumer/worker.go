@@ -192,11 +192,40 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 	}
 
 	if eventType == "ticket.canceled" || eventType == "ticket.completed" {
+		ticketID := event.TicketID
+		if ticketID == "" {
+			ticketID = event.ID
+		}
+		ticket, err := uuid.Parse(ticketID)
+		if err != nil || ticket == uuid.Nil {
+			return fmt.Errorf("invalid ticket id in %s event", eventType)
+		}
 		var previous string
-		err = tx.QueryRow(ctx, `WITH current AS (SELECT id,status FROM brigades WHERE id=$1 FOR UPDATE),
-			changed AS (UPDATE brigades b SET status='AVAILABLE',updated_at=now() FROM current c
-			WHERE b.id=c.id AND c.status IN ('ON_ROUTE','ON_SITE','BUSY') RETURNING c.status)
-			SELECT status FROM changed`, brigadeID).Scan(&previous)
+		err = tx.QueryRow(ctx, `WITH current AS (
+			SELECT id,status,dispatch_operation_id,dispatch_ticket_id FROM brigades WHERE id=$1 FOR UPDATE
+		), changed AS (
+			UPDATE brigades b SET status='AVAILABLE',dispatch_operation_id=NULL,dispatch_ticket_id=NULL,updated_at=now()
+			FROM current c WHERE b.id=c.id
+			  AND (c.status IN ('ON_ROUTE','ON_SITE','BUSY') OR (c.status='AVAILABLE' AND c.dispatch_operation_id IS NOT NULL))
+			  AND (
+				c.dispatch_ticket_id=$2
+				OR (c.dispatch_operation_id IS NOT NULL AND c.dispatch_ticket_id IS NULL AND EXISTS (
+					SELECT 1 FROM brigade_route_projection p
+					JOIN brigade_status_history h ON h.brigade_id=p.brigade_id
+					WHERE p.brigade_id=c.id AND p.ticket_id=$2
+					  AND h.reason='dispatch reservation: ' || c.dispatch_operation_id::text
+					  AND p.source_updated_at >= h.created_at AT TIME ZONE 'UTC'
+				))
+				OR (c.dispatch_operation_id IS NULL AND NOT EXISTS (
+					SELECT 1 FROM brigade_route_projection p WHERE p.brigade_id=c.id AND p.ticket_id<>$2
+					  AND p.route_status IN ('ACTIVE','COMPLETED')
+				))
+			  )
+			RETURNING c.status,c.dispatch_operation_id
+		), released AS (
+			INSERT INTO brigade_dispatch_releases(operation_id)
+			SELECT dispatch_operation_id FROM changed WHERE dispatch_operation_id IS NOT NULL ON CONFLICT DO NOTHING
+		) SELECT status FROM changed`, brigadeID, ticket).Scan(&previous)
 
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err

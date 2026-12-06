@@ -53,6 +53,7 @@ type ticketCreatedEventPayload struct {
 	CreatedAt    time.Time `json:"created_at"`
 	TicketType   string    `json:"ticket_type"`
 	IncidentID   *string   `json:"incident_id,omitempty"`
+	FromRequest  bool      `json:"incident_created_from_request,omitempty"`
 }
 
 // CreateTicket создаёт заявку NEW в активной категории вместе с историей и outbox
@@ -116,7 +117,7 @@ func (t *TicketRepoStruct) createTicket(ctx context.Context, q Querier, in *mode
 		return nil, fmt.Errorf("repository: CreateTicket(): insert status history: %w", err)
 	}
 
-	if err = t.insertTicketCreatedOutboxEvent(ctx, q, ticket); err != nil {
+	if err = t.insertTicketCreatedOutboxEvent(ctx, q, ticket, false); err != nil {
 		return nil, fmt.Errorf("repository: CreateTicket(): insert outbox event: %w", err)
 	}
 
@@ -1005,7 +1006,7 @@ func (t *TicketRepoStruct) insertTicketStatusHistory(
 
 // insertTicketCreatedOutboxEvent сохраняет событие ticket.created в статусе PENDING
 // через exec; UUID события совпадает в строке outbox и её JSON-полезной нагрузке.
-func (t *TicketRepoStruct) insertTicketCreatedOutboxEvent(ctx context.Context, exec Querier, ticket *models.Ticket) error {
+func (t *TicketRepoStruct) insertTicketCreatedOutboxEvent(ctx context.Context, exec Querier, ticket *models.Ticket, fromRequest bool) error {
 	eventID := uuid.New()
 
 	payload := ticketCreatedEventPayload{
@@ -1025,6 +1026,7 @@ func (t *TicketRepoStruct) insertTicketCreatedOutboxEvent(ctx context.Context, e
 		CreatedAt:    ticket.CreatedAt,
 		TicketType:   string(ticket.Type),
 		IncidentID:   optionalUUIDString(ticket.IncidentID),
+		FromRequest:  fromRequest,
 	}
 
 	payloadBytes, err := json.Marshal(payload)

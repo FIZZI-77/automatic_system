@@ -115,7 +115,7 @@ func (t *TicketRepoStruct) CreateRequest(
 			return nil, fmt.Errorf("repository: CreateRequest(): create incident: %w", err)
 		}
 
-		if err = t.recordCreatedTicket(ctx, tx, incident, "Incident created from request"); err != nil {
+		if err = t.recordCreatedTicket(ctx, tx, incident, "Incident created from request", true); err != nil {
 			return nil, fmt.Errorf("repository: CreateRequest(): record incident: %w", err)
 		}
 
@@ -143,7 +143,7 @@ func (t *TicketRepoStruct) CreateRequest(
 		return nil, fmt.Errorf("repository: CreateRequest(): create request: %w", err)
 	}
 
-	if err = t.recordCreatedTicket(ctx, tx, request, "Request created and attached to incident"); err != nil {
+	if err = t.recordCreatedTicket(ctx, tx, request, "Request created and attached to incident", false); err != nil {
 		return nil, fmt.Errorf("repository: CreateRequest(): record request: %w", err)
 	}
 
@@ -445,6 +445,7 @@ func (t *TicketRepoStruct) recordCreatedTicket(
 	exec Querier,
 	ticket *models.Ticket,
 	comment string,
+	fromRequest bool,
 ) error {
 	if err := t.insertTicketStatusHistory(
 		ctx,
@@ -459,7 +460,7 @@ func (t *TicketRepoStruct) recordCreatedTicket(
 		return err
 	}
 
-	return t.insertTicketCreatedOutboxEvent(ctx, exec, ticket)
+	return t.insertTicketCreatedOutboxEvent(ctx, exec, ticket, fromRequest)
 }
 
 // changeRequestIncident транзакционно меняет связь обращения, записывает событие

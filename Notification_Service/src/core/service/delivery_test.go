@@ -18,6 +18,7 @@ type dispatchStore struct {
 	items                   []*models.Notification
 	resolveErr, dispatchErr error
 	resolved, dispatched    bool
+	suppressDelivery        bool
 	event                   models.Event
 }
 
@@ -30,7 +31,11 @@ func (r *dispatchStore) ResolveRecipients(_ context.Context, e models.Event) ([]
 }
 func (r *dispatchStore) Dispatch(_ context.Context, e models.Event, users []uuid.UUID) ([]*models.Notification, error) {
 	r.dispatched = true
-	if !reflect.DeepEqual(e, r.event) || !reflect.DeepEqual(users, r.users) {
+	expectedUsers := r.users
+	if r.suppressDelivery {
+		expectedUsers = nil
+	}
+	if !reflect.DeepEqual(e, r.event) || !reflect.DeepEqual(users, expectedUsers) {
 		return nil, errors.New("wrong dispatch input")
 	}
 	return r.items, r.dispatchErr
@@ -79,6 +84,22 @@ func TestConsumeDelivery(t *testing.T) {
 				t.Fatalf("published = %v, want %v", p.items, r.items)
 			}
 		})
+	}
+}
+
+func TestConsumeIncidentCreatedFromRequest(t *testing.T) {
+	t.Parallel()
+	event := models.Event{
+		ID: "incident-event", Type: "ticket.created",
+		Payload: map[string]any{"incident_created_from_request": true},
+	}
+	r := &dispatchStore{event: event, users: []uuid.UUID{uuid.New()}, suppressDelivery: true}
+	p := &publisher{}
+	if err := New(r, p).Consume(t.Context(), event); err != nil {
+		t.Fatal(err)
+	}
+	if !r.resolved || !r.dispatched || len(p.items) != 0 {
+		t.Fatalf("incident event: resolved=%v saved=%v published=%d", r.resolved, r.dispatched, len(p.items))
 	}
 }
 

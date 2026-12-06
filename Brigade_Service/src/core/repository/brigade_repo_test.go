@@ -120,6 +120,13 @@ func TestBrigadeRepository_StatusLifecycleCreatesAndClosesOneShift(t *testing.T)
 		models.BrigadeStatusAvailable,
 		models.BrigadeStatusOffline,
 	} {
+		if status == models.BrigadeStatusOffline {
+			// A closing transaction can begin before the transaction that opens the shift.
+			if _, err := db.Exec(ctx, `UPDATE brigade_shifts SET started_at=now()+interval '1 minute'
+				WHERE brigade_id=$1 AND ended_at IS NULL`, brigade.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
 
 		if _, err := repo.SetBrigadeStatus(ctx, &models.SetBrigadeStatusInput{
 			BrigadeID: brigade.ID,
@@ -133,7 +140,7 @@ func TestBrigadeRepository_StatusLifecycleCreatesAndClosesOneShift(t *testing.T)
 
 	var shifts, closed uint64
 
-	if err := db.QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE ended_at IS NOT NULL)
+	if err := db.QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE ended_at >= started_at)
 		FROM brigade_shifts WHERE brigade_id=$1`, brigade.ID).Scan(&shifts, &closed); err != nil {
 		t.Fatalf("query brigade shifts: %v", err)
 	}

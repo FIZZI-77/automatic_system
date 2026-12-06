@@ -237,7 +237,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     queryPlatformPostgres(
       "brigade_db",
       `
-      UPDATE brigades SET status='AVAILABLE', dispatch_operation_id=NULL, updated_at=now() WHERE id IN ('${manualBrigadeID}','${cancelBrigadeID}');
+      UPDATE brigades SET status='AVAILABLE', dispatch_operation_id=NULL, dispatch_ticket_id=NULL, updated_at=now() WHERE id IN ('${manualBrigadeID}','${cancelBrigadeID}');
       UPDATE brigades SET status='${occupiedSeedStatus || "AVAILABLE"}', updated_at=now() WHERE id='${occupiedSeedBrigadeID}';
       DELETE FROM brigade_status_history WHERE brigade_id IN ('${manualBrigadeID}','${cancelBrigadeID}') AND changed_by_user_id='${dispatcher?.userID}';
     `,
@@ -505,5 +505,10 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     await expect.poll(() => queryClickHouse(
       `SELECT uniqExact(event_type) FROM analytics.domain_events FINAL WHERE ticket_id='${manualTicketID}' AND topic='tickets.events.v1' AND event_type IN ('ticket.created','ticket.assigned','ticket.report.created','ticket.completed')`,
     ), { timeout: 45_000 }).toBe("4");
+    await expect.poll(() => queryPlatformPostgres(
+      "brigade_db",
+      `SELECT status||'|'||(dispatch_operation_id IS NULL AND dispatch_ticket_id IS NULL)::text
+       FROM brigades WHERE id='${manualBrigadeID}'`,
+    )).toBe("AVAILABLE|true");
   });
 });

@@ -54,6 +54,7 @@ export function ProfilePage({
   const [passwordOpen, setPasswordOpen] = useState(false),
     [passwordBusy, setPasswordBusy] = useState(false),
     [passwordError, setPasswordError] = useState("");
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     const hasWorkProfile = role === "worker" || role === "dispatcher";
 
@@ -148,29 +149,38 @@ export function ProfilePage({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!profile) return;
-    const form = new FormData(event.currentTarget),
-      next = {
+    const form = new FormData(event.currentTarget);
+    const next = {
         ...profile,
-        full_name: String(form.get("full_name")),
-        phone: String(form.get("phone")) || undefined,
+        full_name: String(form.get("full_name")).trim(),
+        phone: String(form.get("phone")).trim() || undefined,
         preferred_contact_method: String(form.get("preferred_contact_method")),
-      };
-    if (!demo) {
-      const result = await api<{ user_profile: UserProfile }>(
-        config.endpoints.userProfilesUpdate,
-        {
-          id: profile.id,
-          full_name: next.full_name,
-          phone: next.phone,
-          clear_phone: !next.phone,
-          preferred_contact_method: next.preferred_contact_method,
-        },
-        "POST",
-        session.accessToken,
-      );
-      setProfile(result.user_profile);
-    } else setProfile(next);
-    onNotice("Профиль сохранён");
+    };
+    setSaving(true);
+    try {
+      if (demo) {
+        setProfile(next);
+      } else {
+        const result = await api<{ user_profile: UserProfile }>(
+          config.endpoints.userProfilesUpdate,
+          {
+            id: profile.id,
+            full_name: next.full_name,
+            phone: next.phone,
+            clear_phone: !next.phone,
+            preferred_contact_method: next.preferred_contact_method.toLowerCase(),
+          },
+          "POST",
+          session.accessToken,
+        );
+        setProfile(result.user_profile);
+      }
+      onNotice("Профиль сохранён");
+    } catch (error) {
+      onNotice(error instanceof Error ? error.message : "Не удалось сохранить профиль");
+    } finally {
+      setSaving(false);
+    }
   }
   async function changePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -293,7 +303,7 @@ export function ProfilePage({
                 >
                   <option value="EMAIL">Email</option>
                   <option value="PHONE">Телефон</option>
-                  <option value="IN_APP">В приложении</option>
+                  <option value="PUSH">Push-уведомления</option>
                 </select>
               </label>
             </div>
@@ -341,7 +351,7 @@ export function ProfilePage({
                 )}
               </dl>
             )}
-            <button className="primary">Сохранить изменения</button>
+            <button className="primary" disabled={saving}>Сохранить изменения</button>
           </form>
           <aside className="service-form security-form">
             <h3>Безопасность</h3>

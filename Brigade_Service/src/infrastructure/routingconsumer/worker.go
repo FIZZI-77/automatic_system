@@ -202,6 +202,16 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 		return errors.New("routing event misses updated_at")
 	}
 
+	var appliesToReservation bool
+	err = tx.QueryRow(ctx, `SELECT dispatch_ticket_id IS NULL OR dispatch_ticket_id=$2
+		FROM brigades WHERE id=$1 FOR UPDATE`, brigadeID, ticketID).Scan(&appliesToReservation)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !appliesToReservation) {
+		return tx.Commit(ctx)
+	}
+	if err != nil {
+		return err
+	}
+
 	tag, err := tx.Exec(ctx, `INSERT INTO brigade_route_projection(brigade_id,route_id,ticket_id,route_status,revision,source_updated_at,updated_at)
 		VALUES($1,$2,$3,$4,$5,$6,now())
 		ON CONFLICT(brigade_id) DO UPDATE SET route_id=EXCLUDED.route_id,ticket_id=EXCLUDED.ticket_id,
@@ -231,15 +241,20 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 	if target != "" {
 		var previous string
 		err = tx.QueryRow(ctx, `WITH current AS (
-			SELECT id,status FROM brigades WHERE id=$1 FOR UPDATE
+			SELECT id,status,dispatch_operation_id FROM brigades WHERE id=$1
 		), changed AS (
 			UPDATE brigades b SET status=$2,updated_at=now() FROM current c
 			WHERE b.id=c.id AND c.status<>$2
+			AND NOT EXISTS (
+				SELECT 1 FROM ticket_inbox_events t
+				WHERE t.event_type IN ('ticket.completed','ticket.canceled')
+				  AND COALESCE(t.payload->>'ticket_id',t.payload->>'id')=$3::uuid::text
+			)
 			AND (($2='ON_ROUTE' AND c.status IN ('ACTIVE','AVAILABLE','BUSY'))
 			 OR ($2='ON_SITE' AND c.status='ON_ROUTE')
-			 OR ($2='AVAILABLE' AND c.status IN ('ON_ROUTE','BUSY')))
+			 OR ($2='AVAILABLE' AND c.dispatch_operation_id IS NULL AND c.status IN ('ON_ROUTE','BUSY')))
 			RETURNING c.status
-		) SELECT status FROM changed`, brigadeID, target).Scan(&previous)
+		) SELECT status FROM changed`, brigadeID, target, ticketID).Scan(&previous)
 
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err

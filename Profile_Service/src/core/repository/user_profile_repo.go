@@ -176,7 +176,7 @@ func (u *UserProfileRepoStruct) GetUserProfileByID(ctx context.Context, in *mode
 	return &models.GetUserProfileByIDResult{UserProfile: profile}, nil
 }
 
-// GetUserProfileByUserID читает профиль по ID пользователя; отсутствие даёт ErrNotFound.
+// GetUserProfileByUserID читает профиль из primary, включая только что сохранённые изменения.
 func (u *UserProfileRepoStruct) GetUserProfileByUserID(ctx context.Context, in *models.GetUserProfileByUserIDInput) (*models.GetUserProfileByUserIDResult, error) {
 	const query = `
 		SELECT id, user_id, full_name, phone, avatar_file_id,
@@ -185,7 +185,7 @@ func (u *UserProfileRepoStruct) GetUserProfileByUserID(ctx context.Context, in *
 		WHERE user_id = $1
 	`
 
-	profile, err := scanUserProfile(u.readPool.QueryRow(ctx, query, in.UserID))
+	profile, err := scanUserProfile(u.writePool.QueryRow(ctx, query, in.UserID))
 
 	if err != nil {
 		return nil, mapDatabaseError("GetUserProfileByUserID()", err)

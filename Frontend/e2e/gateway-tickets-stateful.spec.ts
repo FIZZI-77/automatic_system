@@ -20,9 +20,10 @@ async function post(
   account: EphemeralAccount | undefined,
   path: string,
   data: unknown = {},
+  headers?: Record<string, string>,
 ) {
   const response = await request.post(`${gatewayUrl}${path}`, {
-    headers: account ? bearer(account.token) : undefined,
+    headers: { ...(account && bearer(account.token)), ...headers },
     data,
   });
   const body = await response.json().catch(() => ({}));
@@ -39,15 +40,18 @@ test.describe("Tickets API: жизненный цикл и фактически�
   const integrationIDs: string[] = [];
   const brigadeID = "30000000-0000-4000-8000-000000000004";
   let brigadeStatus = "";
+  let brigadeOperationID = "";
+  let brigadeTicketID = "";
   const locationEventIDs: string[] = [];
   const suffix = randomUUID();
 
   test.beforeAll(async ({ request }) => {
     admin = await createEphemeralAccount(request, "admin");
-    brigadeStatus = queryPlatformPostgres(
+    [brigadeStatus, brigadeOperationID, brigadeTicketID] = queryPlatformPostgres(
       "brigade_db",
-      `SELECT status FROM brigades WHERE id='${brigadeID}'`,
-    );
+      `SELECT status||'|'||COALESCE(dispatch_operation_id::text,'')||'|'||COALESCE(dispatch_ticket_id::text,'')
+       FROM brigades WHERE id='${brigadeID}'`,
+    ).split("|");
   });
   test.afterAll(() => {
     if (ticketIDs.length) {
@@ -71,7 +75,9 @@ test.describe("Tickets API: жизненный цикл и фактически�
     if (brigadeStatus)
       queryPlatformPostgres(
         "brigade_db",
-        `UPDATE brigades SET status='${brigadeStatus}',updated_at=now() WHERE id='${brigadeID}'; DELETE FROM brigade_status_history WHERE brigade_id='${brigadeID}' AND changed_by_user_id='${admin?.userID}'`,
+        `UPDATE brigades SET status='${brigadeStatus}',dispatch_operation_id=NULLIF('${brigadeOperationID}','')::uuid,
+         dispatch_ticket_id=NULLIF('${brigadeTicketID}','')::uuid,updated_at=now() WHERE id='${brigadeID}';
+         DELETE FROM brigade_status_history WHERE brigade_id='${brigadeID}' AND changed_by_user_id='${admin?.userID}'`,
       );
     if (locationEventIDs.length)
       queryPlatformPostgres(
@@ -262,7 +268,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     ).toBe(200);
   });
 
-  test("cancel переводит отдельную заявку в CANCELED, повторная отмена отклоняется", async ({
+  test("отмена заявки идемпотентна при повторе того же запроса", async ({
     request,
   }) => {
     const created = await post(request, admin, "/tickets/create", {
@@ -279,17 +285,19 @@ test.describe("Tickets API: жизненный цикл и фактически�
     expect(created.response.status(), JSON.stringify(created.body)).toBe(201);
     const ticketID = created.body.ticket.id as string;
     ticketIDs.push(ticketID);
-    expect(
-      (
-        await post(request, admin, "/tickets/cancel", {
-          ticket_id: ticketID,
-          reason: "e2e",
-        })
-      ).response.status(),
-    ).toBe(200);
+    const body = { ticket_id: ticketID, reason: "e2e" };
+    const headers = { "X-Idempotency-Key": randomUUID() };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const canceled = await post(request, admin, "/tickets/cancel", body, headers);
+      expect(canceled.response.status(), JSON.stringify(canceled.body)).toBe(200);
+      expect(canceled.body.ticket.status).toBe("CANCELED");
+    }
     expect(
       queryTicketPostgres(`SELECT status FROM tickets WHERE id='${ticketID}'`),
     ).toBe("CANCELED");
+    expect(queryTicketPostgres(
+      `SELECT count(*) FROM outbox_events WHERE aggregate_id='${ticketID}' AND event_type='ticket.canceled'`,
+    )).toBe("1");
     expect(
       (
         await post(request, admin, "/tickets/cancel", {

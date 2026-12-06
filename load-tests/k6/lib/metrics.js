@@ -13,10 +13,10 @@ export function recordOperation(operation, duration, succeeded, auxiliary = fals
   if (!auxiliary && exec.scenario) measurementStart.add(exec.scenario.startTime);
 }
 
-export function capacityProfile(operations, { p95 = 500, p99 = 1000, groups, fixtureProfile, insecureSkipTLSVerify = false } = {}) {
+export function capacityProfile(operations, { p95 = 500, p99 = 1000, groups, fixtureProfile, insecureSkipTLSVerify = false, vuBudget } = {}) {
   const scenarios = groups
-    ? groups.reduce((all, group) => Object.assign(all, arrivalScenarios(group + 'Workload', group)), {})
-    : arrivalScenarios();
+    ? groups.reduce((all, group) => Object.assign(all, arrivalScenarios(group + 'Workload', group, vuBudget)), {})
+    : arrivalScenarios('workload', '', vuBudget);
   const seconds = durationSeconds(env('K6_MEASUREMENT', '3m'), 'K6_MEASUREMENT');
   const errorRate = Number(env('ERROR_RATE_MAX', '0.001'));
   p95 = Number(env('P95_MS', String(p95)));
