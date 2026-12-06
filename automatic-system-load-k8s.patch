@@ -1,0 +1,306 @@
+diff --git a/.gitignore b/.gitignore
+index a729667..e27d725 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -104,3 +104,6 @@ repomix-output-FIZZI-77-automatic_system.git.md
+ ~$*
+ *.swp
+ *.swo
++
++# Dedicated kubeconfig and bootstrap ownership marker for the load-test cluster.
++/.tools/load-k8s/
+diff --git a/Makefile b/Makefile
+index 901535a..cdde424 100644
+--- a/Makefile
++++ b/Makefile
+@@ -66,3 +66,10 @@ deploy-local: ENV=local
+ deploy-ha deploy-infra test-ui-ha test-chaos test-k6-chaos: ENV=local-ha
+ $(TASKS):
+ 	@"$(POWERSHELL)" -NoProfile -ExecutionPolicy Bypass -File "$(ROOT)/scripts/project.ps1" -Task "$@"
++
++# Isolated Linux/kind load-test cluster; does not use the default kubeconfig.
++.PHONY: deploy-load-k8s check-load-k8s
++deploy-load-k8s:
++	@bash "$(ROOT)/k8s/scripts/deploy-load-k8s.sh" deploy
++check-load-k8s:
++	@bash "$(ROOT)/k8s/scripts/deploy-load-k8s.sh" check
+diff --git a/k8s/docs/load-test-deploy-linux.md b/k8s/docs/load-test-deploy-linux.md
+new file mode 100644
+index 0000000..badfc17
+--- /dev/null
++++ b/k8s/docs/load-test-deploy-linux.md
+@@ -0,0 +1,54 @@
++# Kubernetes local-ha on a Linux load-test machine
++
++From a clean checkout containing this Make target, run:
++
++```bash
++make deploy-load-k8s
++```
++
++Prerequisites: Linux x86_64, GNU Make, Bash, Git, Docker Engine (working for your
++user), kind, kubectl, Helm, istioctl **1.30.3**, OpenSSL, curl and flock.
++Use mutually compatible Kubernetes, kubectl and Istio versions; record tool
++versions and host resources with the benchmark. The command does not install
++host tools or change the default kubeconfig. The machine needs Internet access
++to fetch dependencies, images and the Valhalla map extract.
++
++The target creates the dedicated kind cluster `automatic-load` (one control
++plane, three workers), builds and loads the images, creates new test secrets,
++and applies the local-ha infrastructure, init jobs, Helm chart and Ticket
++distribution Job. It waits for Valhalla's StatefulSet and tests Gateway
++readiness/JWKS over local TLS through Istio.
++Gateway and Istio have ClusterIP services here; no public funnel or provider
++load balancer is created. Metrics Server, Kiali and Flux are not installed.
++
++The script only reuses a cluster created by the same checkout at the same
++commit. It never deletes clusters, volumes, or rotates existing database
++passwords. After a successful run or to diagnose a partial rollout:
++
++```bash
++make check-load-k8s
++```
++
++For authenticated smoke checks, open a local-only tunnel in another terminal:
++
++```bash
++export KUBECONFIG="$PWD/.tools/load-k8s/automatic-load/kubeconfig"
++kubectl -n istio-system port-forward --address 127.0.0.1 svc/istio-ingressgateway 8443:443
++```
++
++Use the test hostname `api.city.localhost` and trust the local certificate
++only for the test client:
++
++```bash
++export KUBECONFIG="$PWD/.tools/load-k8s/automatic-load/kubeconfig"
++kubectl -n istio-system get secret automatic-system-local-tls \
++  -o 'jsonpath={.data.tls\.crt}' | base64 -d > /tmp/automatic-load-ingress.crt
++curl --noproxy '*' --cacert /tmp/automatic-load-ingress.crt \
++  --resolve api.city.localhost:8443:127.0.0.1 \
++  https://api.city.localhost:8443/readyz
++```
++
++Seed synthetic users/tickets, then verify login, Ticket read and Dispatch
++Preview (with fresh coordinates and without a route fallback) before starting
++k6. Port-forward is a smoke-test path, not a production ingress benchmark.
++A one-VM kind cluster cannot prove resilience to losing a physical host.
+diff --git a/k8s/scripts/deploy-load-k8s.sh b/k8s/scripts/deploy-load-k8s.sh
+new file mode 100644
+index 0000000..f179d2c
+--- /dev/null
++++ b/k8s/scripts/deploy-load-k8s.sh
+@@ -0,0 +1,214 @@
++#!/usr/bin/env bash
++# Linux-only bootstrap for a private, disposable kind load-test cluster.
++set -Eeuo pipefail
++umask 077
++
++cd "$(dirname "${BASH_SOURCE[0]}")/../.."
++cluster=automatic-load
++context=kind-$cluster
++ns=automatic-system
++overlay=k8s/overlays/local-ha
++state="$PWD/.tools/load-k8s/$cluster"
++config="$state/kubeconfig"
++owner="$state/owned-kind-cluster"
++istio_version=1.30.3
++
++die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
++announce() { printf '\n==> %s\n' "$*"; }
++k() { kubectl --kubeconfig "$config" --context "$context" "$@"; }
++kn() { k -n "$ns" "$@"; }
++h() { helm --kubeconfig "$config" --kube-context "$context" "$@"; }
++need() { command -v "$1" >/dev/null || die "Missing prerequisite: $1"; }
++
++[[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'Use a Linux x86_64 host.'
++case ${1:-deploy} in
++    check)
++        need kubectl
++        [[ -s $config && -f $owner ]] || die 'This checkout has no owned load-test cluster.'
++        k get nodes
++        kn get pods,pvc,jobs
++        kn get events --sort-by=.lastTimestamp
++        exit
++        ;;
++    deploy) ;;
++    *) die 'Usage: deploy-load-k8s.sh [deploy|check]' ;;
++esac
++
++for cmd in docker kind kubectl helm istioctl openssl curl git flock sed base64; do need "$cmd"; done
++docker info >/dev/null || die 'Docker Engine is unavailable.'
++[[ $(istioctl version --remote=false --short) == "$istio_version" ]] ||
++    die "Install istioctl $istio_version (the version pinned by this project)."
++export KIND_EXPERIMENTAL_PROVIDER=docker
++revision=$(git rev-parse HEAD)
++[[ -z $(git status --porcelain --untracked-files=no) ]] || die "Commit deployment changes and use a clean checkout before deploying."
++mkdir -p "$state"
++exec 9>"$state/lock"
++flock -n 9 || die 'Another invocation is using this checkout.'
++tmp=$(mktemp -d)
++forward_pid=
++cleanup() {
++    if [[ -n $forward_pid ]]; then kill "$forward_pid" 2>/dev/null || true; wait "$forward_pid" 2>/dev/null || true; fi
++    rm -rf -- "$tmp"
++}
++trap cleanup EXIT
++trap 'rc=$?; printf "Deployment failed at line %s (exit %s). Run make check-load-k8s for diagnostics.\n" "$LINENO" "$rc" >&2; exit "$rc"' ERR
++
++announce 'Creating or reusing the isolated kind cluster'
++existing=$(kind get clusters)
++if grep -Fxq "$cluster" <<<"$existing"; then
++    [[ -f $owner && -s $config ]] || die "Cluster $cluster exists but was not created by this checkout. Not touching it."
++    [[ $(cat "$owner") == "$revision" ]] || die "This cluster was built for a different commit; use a fresh test VM or deliberately remove the old test cluster first."
++else
++    rm -f -- "$owner"
++    cat >"$tmp/kind.yaml" <<'YAML'
++kind: Cluster
++apiVersion: kind.x-k8s.io/v1alpha4
++networking:
++  apiServerAddress: "127.0.0.1"
++nodes:
++  - role: control-plane
++  - role: worker
++  - role: worker
++  - role: worker
++YAML
++    kind create cluster --name "$cluster" --config "$tmp/kind.yaml" --kubeconfig "$config" --wait 5m
++    printf '%s\n' "$revision" >"$owner"
++fi
++k wait --for=condition=Ready node --all --timeout=300s
++k get storageclass standard >/dev/null || die 'Missing StorageClass standard, required by local-ha.'
++
++announce 'Building the exact local-ha images from this checkout'
++images=()
++build() { local tag=$1; shift; docker build -t "$tag" "$@"; images+=("$tag"); }
++for entry in auth:Auth_Service ticket:Ticket_Service department:Department_Service brigade:Brigade_Service profile:Profile_Service location:Location_Service routing:Routing_Service file:File_Service frontend:Frontend transponder-simulator:Transponder_Simulator; do
++    build "automatic-system/${entry%:*}:dev" "${entry#*:}"
++done
++for entry in api-gateway:API_Gateway dispatch:Dispatch_Service sla:SLA_Service notification:Notification_Service audit:Audit_Service analytics:Analytics_Service report:Report_Service asset:Asset_Service; do
++    build "automatic-system/${entry%:*}:dev" -f "${entry#*:}/Dockerfile" .
++done
++for entry in auth:Auth_Service ticket:Ticket_Service department:Department_Service brigade:Brigade_Service profile:Profile_Service location:Location_Service routing:Routing_Service dispatch:Dispatch_Service file:File_Service sla:SLA_Service notification:Notification_Service audit:Audit_Service report:Report_Service asset:Asset_Service; do
++    build "automatic-system/automatic-system-${entry%:*}-migrator:dev" -f k8s/build/Dockerfile.migrator --build-arg MIGRATIONS_DIR=scheme "${entry#*:}"
++done
++build automatic-system/automatic-system-analytics-clickhouse-init:dev -f k8s/build/Dockerfile.clickhouse-init .
++build automatic-system-postgres-ha:dev-psy -f k8s/build/postgres-ha/Dockerfile .
++build automatic-system-postgres-citus-ha:dev-psy -f k8s/build/postgres-citus-ha/Dockerfile .
++build automatic-system-pgbouncer:dev -f k8s/build/pgbouncer/Dockerfile .
++build automatic-system-kubectl:dev-shell -f k8s/build/kubectl/Dockerfile .
++kind load docker-image --name "$cluster" "${images[@]}"
++
++announce 'Installing the Istio control plane'
++sed 's/type: LoadBalancer$/type: ClusterIP/' k8s/mesh/istio-operator.yaml >"$tmp/istio.yaml"
++istioctl --kubeconfig "$config" --context "$context" install --filename "$tmp/istio.yaml" --skip-confirmation --verify
++
++announce 'Preparing test secrets without touching existing database passwords'
++k apply -k k8s/base/namespace
++password() { openssl rand -hex 32; }
++if [[ -z $(kn get secret runtime-secrets --ignore-not-found -o name) ]]; then
++    [[ -z $(kn get pvc -o name) ]] || die 'Runtime secret missing with existing PVCs; will not regenerate DB credentials.'
++    minio=$(password)
++    {
++        for key in PLATFORM_POSTGRES_SUPERUSER_PASSWORD PLATFORM_POSTGRES_REPLICATION_PASSWORD TICKET_POSTGRES_SUPERUSER_PASSWORD TICKET_POSTGRES_REPLICATION_PASSWORD CLICKHOUSE_PASSWORD REPORT_INTERNAL_TOKEN TRANSPONDER_API_KEY; do
++            printf '%s=%s\n' "$key" "$(password)"
++        done
++        printf 'MINIO_ROOT_USER=automatic-system\nS3_ACCESS_KEY=automatic-system\nMINIO_ROOT_PASSWORD=%s\nS3_SECRET_KEY=%s\n' "$minio" "$minio"
++        printf 'SMTP_PASSWORD=\nREDIS_PASSWORD=\nREDIS_SENTINEL_PASSWORD=\n'
++        for entry in AUTH:auth_user:auth_db DEPARTMENT:department_user:department_db BRIGADE:brigade_user:brigade_db PROFILE:profile_user:profile_db LOCATION:location:location ROUTING:routing:routing DISPATCH:dispatch:dispatch FILE:file:file SLA:sla:sla NOTIFICATION:notification:notification AUDIT:audit:audit REPORT:report:report ASSET:asset:asset; do
++            IFS=: read -r key user db <<<"$entry"
++            pass=$(password)
++            printf '%s_DB_PASSWORD=%s\n' "$key" "$pass"
++            printf '%s_GOOSE_DBSTRING=postgres://%s:%s@postgres-platform-primary:5432/%s?sslmode=disable\n' "$key" "$user" "$pass" "$db"
++            case $key in
++                AUTH|DEPARTMENT|BRIGADE|PROFILE) ;;
++                *)
++                    printf '%s_DATABASE_URL=postgres://%s:%s@pgbouncer-platform-primary:6432/%s?sslmode=disable\n' "$key" "$user" "$pass" "$db"
++                    printf '%s_READ_DATABASE_URL=postgres://%s:%s@pgbouncer-platform-replicas:6432/%s?sslmode=disable\n' "$key" "$user" "$pass" "$db"
++                    ;;
++            esac
++        done
++        pass=$(password)
++        printf 'TICKET_DB_PASSWORD=%s\nTICKET_GOOSE_DBSTRING=postgres://ticket_user:%s@postgres-ticket-primary:5432/ticket_db?sslmode=disable\n' "$pass" "$pass"
++    } >"$tmp/runtime.env"
++    kn create secret generic runtime-secrets --from-env-file="$tmp/runtime.env"
++    rm -f -- "$tmp/runtime.env"
++fi
++
++private=$(kn get secret jwt-private-key --ignore-not-found -o name)
++public=$(kn get secret jwt-public-key --ignore-not-found -o name)
++if [[ -z $private && -z $public ]]; then
++    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$tmp/private.pem" 2>"$tmp/openssl.log"
++    openssl pkey -in "$tmp/private.pem" -pubout -out "$tmp/public.pem"
++    kn create secret generic jwt-private-key --from-file=private.pem="$tmp/private.pem"
++    kn create secret generic jwt-public-key --from-file=public.pem="$tmp/public.pem"
++    rm -f -- "$tmp/private.pem" "$tmp/public.pem"
++elif [[ -z $private || -z $public ]]; then
++    die 'Only one JWT secret exists; repair the pair before continuing.'
++fi
++
++announce 'Deploying data services and bootstrap jobs'
++kn apply --server-side --field-manager=automatic-system -k "$overlay"
++for name in postgres-platform coordinator-ticket-citus worker-1-ticket-citus worker-2-ticket-citus minio; do
++    kn rollout status "statefulset/$name" --timeout=15m
++done
++kn wait --for=condition=complete job/postgres-ticket-citus-bootstrap-local --timeout=15m
++kn apply -k "$overlay/support"
++for name in redis-gateway redis-notification redis-location-master redis-location-replica-1 redis-location-replica-2 redis-location-sentinel kafka-1 kafka-2 kafka-3 clickhouse; do
++    kn rollout status "statefulset/$name" --timeout=15m
++done
++kn rollout status deployment/mailhog --timeout=10m
++kn apply -k "$overlay/migrations"
++kn wait --for=condition=complete job/kafka-init --timeout=15m
++
++announce 'Running Helm migrations and deploying applications'
++# kind has no load-balancer controller by default. Also override the remote
++# Dispatch scale-test tag from values-local-ha with the image built above.
++h upgrade --install applications k8s/helm/applications --namespace "$ns" \
++    -f k8s/helm/applications/values-local-ha.yaml \
++    --set apiGateway.serviceType=ClusterIP \
++    --set dispatch.image.repository=automatic-system/dispatch \
++    --set dispatch.image.tag=dev \
++    --set dispatch.image.pullPolicy=IfNotPresent \
++    --set migrations.allowMissing=false --atomic --wait --timeout 20m
++# The separate Citus Job template refers to :dev; local-ha actually builds :dev-psy.
++if [[ -z $(kn get job postgres-ticket-citus-distribute --ignore-not-found -o name) ]]; then
++    kn set image --local -f k8s/overlays/prod/infra/postgres-ticket-citus/distribution-job.yaml \
++        distribute=automatic-system-postgres-citus-ha:dev-psy -o yaml | kn apply -f -
++fi
++kn wait --for=condition=complete job/postgres-ticket-citus-distribute --timeout=30m
++kn rollout status statefulset/valhalla --timeout=25m
++
++announce 'Configuring private local-hostname ingress (no public tunnel)'
++if [[ -z $(k -n istio-system get secret automatic-system-local-tls --ignore-not-found -o name) ]]; then
++    openssl req -x509 -nodes -newkey rsa:2048 -sha256 -days 90 \
++        -keyout "$tmp/tls.key" -out "$tmp/tls.crt" -subj /CN=city.localhost \
++        -addext subjectAltName=DNS:city.localhost,DNS:api.city.localhost 2>"$tmp/openssl.log"
++    k -n istio-system create secret tls automatic-system-local-tls --cert="$tmp/tls.crt" --key="$tmp/tls.key"
++    rm -f -- "$tmp/tls.key"
++fi
++for file in gateway.yaml routes.yaml api-gateway-local.yaml destination-rules.yaml network-policy.yaml; do
++    kn apply -f "k8s/mesh/ingress/$file"
++done
++k -n istio-system rollout status deployment/istio-ingressgateway --timeout=5m
++
++announce 'Checking Gateway readiness and JWKS through Istio'
++k -n istio-system get secret automatic-system-local-tls -o 'jsonpath={.data.tls\.crt}' |
++    base64 -d >"$tmp/ingress-ca.pem"
++# Let kubectl pick a free local port, instead of assuming 8443 is unused.
++kubectl --kubeconfig "$config" --context "$context" -n istio-system port-forward \
++    --address 127.0.0.1 svc/istio-ingressgateway :443 9>&- >"$tmp/forward.log" 2>&1 &
++forward_pid=$!
++port=
++for ((i=0; i<30; i++)); do
++    port=$(sed -nE 's/^Forwarding from 127\.0\.0\.1:([0-9]+) -> .*/\1/p' "$tmp/forward.log")
++    [[ -z $port ]] || break
++    kill -0 "$forward_pid" 2>/dev/null || { cat "$tmp/forward.log" >&2; die 'Port-forward failed.'; }
++    sleep 1
++done
++[[ -n $port ]] || die 'Port-forward did not become ready.'
++for path in /readyz /.well-known/jwks.json; do
++    curl --noproxy '*' --fail --silent --show-error --retry 5 --retry-connrefused --connect-timeout 4 --max-time 10 \
++        --header "Host: api.city.localhost" --cacert "$tmp/ingress-ca.pem" --resolve "api.city.localhost:$port:127.0.0.1" \
++        "https://api.city.localhost:$port$path" >/dev/null
++    printf 'OK %s\n' "$path"
++done
++kn get pods,pvc,jobs
++printf '\nInfra and HTTP smoke passed for %s. Still run an authenticated business smoke before k6.\n' "$revision"
