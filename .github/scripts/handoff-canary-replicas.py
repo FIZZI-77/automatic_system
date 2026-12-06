@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import time
 
 
 NAMESPACE = "automatic-system"
@@ -11,29 +12,50 @@ HANDOFF_MANAGER = "flagger-replica-handoff"
 
 def kubectl(namespace: str, *args: str, **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["kubectl", "--request-timeout=10s", "-n", namespace, *args],
+        ["kubectl", "--request-timeout=25s", "-n", namespace, *args],
         capture_output=True,
         text=True,
         **kwargs,
     )
 
 
+def is_transient(error: str) -> bool:
+    return any(message in error.lower() for message in (
+        "timeout", "timed out", "deadline exceeded", "connection refused",
+        "connection reset", "temporarily unavailable", "service unavailable",
+        "too many requests", "unexpected eof", "i/o timeout",
+    ))
+
+
+def read_deployments(namespace: str, *args: str) -> dict:
+    for attempt in range(3):
+        response = kubectl(namespace, "get", "deployments.apps", *args, "-o", "json")
+        if response.returncode == 0:
+            return json.loads(response.stdout) if response.stdout.strip() else {}
+
+        error = response.stderr.strip() or response.stdout.strip()
+        if attempt == 2 or not is_transient(error):
+            raise RuntimeError(f"kubectl get deployments.apps: {error or f'exit {response.returncode}'}")
+        print(f"Retrying deployment read: {error}", flush=True)
+        time.sleep(2 * (attempt + 1))
+
+
+def replica_owners(deployment: dict) -> set[str]:
+    return {
+        entry["manager"]
+        for entry in deployment["metadata"].get("managedFields", [])
+        if "f:replicas" in entry.get("fieldsV1", {}).get("f:spec", {})
+    }
+
+
 def handoff(namespace: str, name: str) -> None:
     for attempt in range(3):
-        response = kubectl(
-            namespace, "get", "deployment", name, "--show-managed-fields",
-            "--ignore-not-found", "-o", "json", check=True,
-        )
-        if not response.stdout.strip():
+        deployment = read_deployments(namespace, name, "--show-managed-fields", "--ignore-not-found")
+        if not deployment:
             return
 
-        deployment = json.loads(response.stdout)
         metadata = deployment["metadata"]
-        owners = {
-            entry["manager"]
-            for entry in metadata.get("managedFields", [])
-            if "f:replicas" in entry.get("fieldsV1", {}).get("f:spec", {})
-        }
+        owners = replica_owners(deployment)
         if not owners or owners - HELM_MANAGERS:
             return
 
@@ -55,18 +77,26 @@ def handoff(namespace: str, name: str) -> None:
         if result.returncode == 0:
             print(f"Preserved {name} replicas={patch['spec']['replicas']} during Helm handoff")
             return
-        if "conflict" not in result.stderr.lower() or attempt == 2:
-            raise RuntimeError(f"Replica handoff for {name} failed: {result.stderr.strip()}")
+        error = result.stderr.strip() or result.stdout.strip()
+        if attempt == 2 or ("conflict" not in error.lower() and not is_transient(error)):
+            raise RuntimeError(f"Replica handoff for {name} failed: {error or f'exit {result.returncode}'}")
+        print(f"Retrying replica handoff for {name}: {error}", flush=True)
+        time.sleep(2 * (attempt + 1))
 
 
 def main() -> None:
-    response = kubectl(NAMESPACE, "get", "canaries.flagger.app", "-o", "json", check=True)
-    for canary in json.loads(response.stdout)["items"]:
-        labels = canary["metadata"].get("labels", {})
-        target = canary["spec"]["targetRef"]
-        if labels.get("helm.toolkit.fluxcd.io/name") == "applications" and target["kind"] == "Deployment":
-            handoff(NAMESPACE, target["name"])
+    deployments = read_deployments(NAMESPACE, "--show-managed-fields")
+    for deployment in deployments["items"]:
+        metadata = deployment["metadata"]
+        name = metadata["name"]
+        release = metadata.get("labels", {}).get("helm.toolkit.fluxcd.io/name")
+        owners = replica_owners(deployment)
+        if release == "applications" and not name.endswith("-primary") and owners and owners <= HELM_MANAGERS:
+            handoff(NAMESPACE, name)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RuntimeError as error:
+        raise SystemExit(str(error)) from None
