@@ -1277,26 +1277,40 @@ jobs:
             --type merge \
             -p '{"spec":{"suspend":false}}'
 
-          for _ in $(seq 1 60); do
+          EXPECTED_REVISION="${DEPLOY_BRANCH}@sha1:${DEPLOY_REVISION}"
+          REQUESTED_AT="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          kubectl annotate gitrepository automatic-system \
+            -n flux-system \
+            reconcile.fluxcd.io/requestedAt="$REQUESTED_AT" \
+            --overwrite
+
+          SOURCE_REVISION=""
+          echo "Waiting for Flux source artifact $EXPECTED_REVISION"
+          for attempt in $(seq 1 60); do
             SOURCE_REVISION="$(kubectl get gitrepository automatic-system \
               -n flux-system \
               -o jsonpath='{.status.artifact.revision}')"
 
-            if [[ "$SOURCE_REVISION" == "${DEPLOY_BRANCH}@sha1:${DEPLOY_REVISION}" ]]; then
+            if [[ "$SOURCE_REVISION" == "$EXPECTED_REVISION" ]]; then
               break
             fi
 
+            if (( attempt % 6 == 1 )); then
+              echo "Flux source pending (${attempt}/60): artifact=${SOURCE_REVISION:-none}"
+              kubectl get gitrepository automatic-system -n flux-system -o wide || true
+            fi
             sleep 5
           done
 
-          SOURCE_REVISION="$(kubectl get gitrepository automatic-system \
-            -n flux-system \
-            -o jsonpath='{.status.artifact.revision}')"
-          test "$SOURCE_REVISION" = "${DEPLOY_BRANCH}@sha1:${DEPLOY_REVISION}"
+          if [[ "$SOURCE_REVISION" != "$EXPECTED_REVISION" ]]; then
+            echo "::error::Flux source did not fetch $EXPECTED_REVISION within 5 minutes (last artifact: ${SOURCE_REVISION:-none})"
+            kubectl get gitrepository automatic-system -n flux-system -o wide || true
+            exit 1
+          fi
 
           kubectl annotate kustomization automatic-system-local-ha \
             -n flux-system \
-            reconcile.fluxcd.io/requestedAt="$(date +%s)" \
+            reconcile.fluxcd.io/requestedAt="$REQUESTED_AT" \
             --overwrite
 
           echo "Waiting for Flux reconciliation of ${DEPLOY_REVISION}"
@@ -1304,6 +1318,9 @@ jobs:
             READY_STATUS="$(kubectl get kustomization automatic-system-local-ha \
               -n flux-system \
               -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')"
+            APPLIED_REVISION="$(kubectl get kustomization automatic-system-local-ha \
+              -n flux-system \
+              -o jsonpath='{.status.lastAppliedRevision}')"
             READY_REASON="$(kubectl get kustomization automatic-system-local-ha \
               -n flux-system \
               -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')"
@@ -1314,7 +1331,7 @@ jobs:
               -n flux-system \
               -o jsonpath='{.status.conditions[?(@.type=="Stalled")].status}')"
 
-            if [ "$READY_STATUS" = "True" ]; then
+            if [[ "$READY_STATUS" == "True" && "$APPLIED_REVISION" == "$EXPECTED_REVISION" ]]; then
               echo "Flux reconciliation completed: $READY_MESSAGE"
               break
             fi
@@ -1360,8 +1377,11 @@ jobs:
           READY_STATUS="$(kubectl get kustomization automatic-system-local-ha \
             -n flux-system \
             -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')"
-          if [ "$READY_STATUS" != "True" ]; then
-            echo "::error::Flux reconciliation did not become Ready within 40 minutes"
+          APPLIED_REVISION="$(kubectl get kustomization automatic-system-local-ha \
+            -n flux-system \
+            -o jsonpath='{.status.lastAppliedRevision}')"
+          if [[ "$READY_STATUS" != "True" || "$APPLIED_REVISION" != "$EXPECTED_REVISION" ]]; then
+            echo "::error::Flux did not become Ready for $EXPECTED_REVISION within 40 minutes (last applied: ${APPLIED_REVISION:-none})"
             exit 1
           fi
 
