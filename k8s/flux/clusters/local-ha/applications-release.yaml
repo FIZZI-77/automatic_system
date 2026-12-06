@@ -30,6 +30,7 @@ spec:
   targetNamespace: automatic-system
   timeout: 35m
   upgrade:
+    serverSideApply: enabled
     cleanupOnFail: true
     remediation:
       remediateLastFailure: true

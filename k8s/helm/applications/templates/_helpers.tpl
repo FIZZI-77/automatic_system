@@ -10,16 +10,11 @@
 {{- end -}}
 {{- end -}}
 
-{{- define "applications.replicas" -}}
+{{- define "applications.replicaSpec" -}}
 {{- $root := .root -}}
-{{- $replicas := .replicaCount -}}
-{{- if and $root.Values.canary.enabled $root.Release.IsUpgrade -}}
-{{- $deployment := lookup "apps/v1" "Deployment" $root.Release.Namespace .deployment -}}
-{{- if $deployment -}}
-{{- $replicas = dig "spec" "replicas" $replicas $deployment -}}
+{{- if or (not $root.Values.canary.enabled) $root.Release.IsInstall -}}
+replicas: {{ .replicaCount }}
 {{- end -}}
-{{- end -}}
-{{- $replicas -}}
 {{- end -}}
 
 {{- define "applications.dispatchLabels" -}}

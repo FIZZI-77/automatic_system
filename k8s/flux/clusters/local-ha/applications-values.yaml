@@ -2,46 +2,46 @@ globalImage:
   registry: ghcr.io/fizzi-77
   tag: sha-7e50eb65738b
   tags:
-    analytics: sha-273d1ed11ed9
-    api-gateway: sha-273d1ed11ed9
-    asset: sha-273d1ed11ed9
-    audit: sha-273d1ed11ed9
-    auth: sha-273d1ed11ed9
-    brigade: sha-273d1ed11ed9
-    department: sha-273d1ed11ed9
-    dispatch: sha-273d1ed11ed9
-    file: sha-273d1ed11ed9
-    frontend: sha-273d1ed11ed9
-    location: sha-273d1ed11ed9
-    notification: sha-273d1ed11ed9
-    profile: sha-273d1ed11ed9
-    report: sha-273d1ed11ed9
-    routing: sha-273d1ed11ed9
-    sla: sha-273d1ed11ed9
-    ticket: sha-273d1ed11ed9
+    analytics: sha-be59ec99eefe
+    api-gateway: sha-be59ec99eefe
+    asset: sha-be59ec99eefe
+    audit: sha-be59ec99eefe
+    auth: sha-be59ec99eefe
+    brigade: sha-be59ec99eefe
+    department: sha-be59ec99eefe
+    dispatch: sha-be59ec99eefe
+    file: sha-be59ec99eefe
+    frontend: sha-be59ec99eefe
+    location: sha-be59ec99eefe
+    notification: sha-be59ec99eefe
+    profile: sha-be59ec99eefe
+    report: sha-be59ec99eefe
+    routing: sha-be59ec99eefe
+    sla: sha-be59ec99eefe
+    ticket: sha-be59ec99eefe
   pullPolicy: Always
 
 migrations:
   registry: ghcr.io/fizzi-77
   tag: sha-7e50eb65738b
   tags:
-    asset: sha-273d1ed11ed9
-    audit: sha-273d1ed11ed9
-    auth: sha-273d1ed11ed9
-    brigade: sha-273d1ed11ed9
-    department: sha-273d1ed11ed9
-    dispatch: sha-273d1ed11ed9
-    file: sha-273d1ed11ed9
-    location: sha-273d1ed11ed9
-    notification: sha-273d1ed11ed9
-    profile: sha-273d1ed11ed9
-    report: sha-273d1ed11ed9
-    routing: sha-273d1ed11ed9
-    sla: sha-273d1ed11ed9
-    ticket: sha-273d1ed11ed9
+    asset: sha-be59ec99eefe
+    audit: sha-be59ec99eefe
+    auth: sha-be59ec99eefe
+    brigade: sha-be59ec99eefe
+    department: sha-be59ec99eefe
+    dispatch: sha-be59ec99eefe
+    file: sha-be59ec99eefe
+    location: sha-be59ec99eefe
+    notification: sha-be59ec99eefe
+    profile: sha-be59ec99eefe
+    report: sha-be59ec99eefe
+    routing: sha-be59ec99eefe
+    sla: sha-be59ec99eefe
+    ticket: sha-be59ec99eefe
   pullPolicy: Always
 
 analyticsInit:
   registry: ghcr.io/fizzi-77
-  tag: sha-273d1ed11ed9
+  tag: sha-be59ec99eefe
   pullPolicy: Always

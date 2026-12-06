@@ -50,7 +50,7 @@ metadata:
 spec:
   minReadySeconds: 3
   {{- if not .Values.applicationAutoscaling.enabled }}
-  replicas: {{ include "applications.replicas" (dict "root" $ "deployment" "department-service" "replicaCount" (index .Values.applications "department").replicaCount) }}
+{{- include "applications.replicaSpec" (dict "root" $ "replicaCount" (index .Values.applications "department").replicaCount) | nindent 2 }}
   {{- end }}
   revisionHistoryLimit: 3
   selector:

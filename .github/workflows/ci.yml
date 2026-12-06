@@ -697,6 +697,21 @@ jobs:
 
           test -s applications-helm-rendered.yaml
 
+          helm template applications k8s/helm/applications \
+            --namespace automatic-system \
+            --is-upgrade \
+            -f k8s/helm/applications/values-local-ha.yaml \
+            --set canary.enabled=true |
+            awk '
+              /^---$/ { deployment = 0 }
+              /^kind: Deployment$/ { deployment = 1; seen++ }
+              deployment && /^  replicas:/ {
+                print "Canary upgrade must leave replica counts to Flagger" > "/dev/stderr"
+                exit 1
+              }
+              END { if (!seen) exit 1 }
+            '
+
       - name: Reject mutable production application images
         if: matrix.overlay == 'prod'
         shell: bash
@@ -1116,6 +1131,10 @@ jobs:
           kubectl auth can-i get canaries.flagger.app \
             -n automatic-system
           kubectl get deployments -n automatic-system
+
+      - name: Hand off canary replica ownership
+        shell: bash
+        run: python3 .github/scripts/handoff-canary-replicas.py
 
       - name: Configure optional private GHCR pull secret
         if: ${{ env.GHCR_PULL_TOKEN != '' }}
