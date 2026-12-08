@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Ticket } from "../app/api";
+import type { Ticket } from "@/entities/ticket";
 
 const userID = "40000000-0000-4000-8000-000000000001";
 

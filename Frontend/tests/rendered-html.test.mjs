@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-async function render() {
+async function render(pathname = "/") {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
 
   return worker.fetch(
-    new Request("http://localhost/", {
+    new Request(new URL(pathname, "http://localhost"), {
       headers: { accept: "text/html" },
     }),
     {
@@ -51,11 +51,18 @@ test("page and layout use the production application shell", async () => {
     readFile(new URL("../package.json", import.meta.url), "utf8"),
   ]);
 
-  assert.match(page, /import \{ CityApp \} from "\.\/city-app"/);
+  assert.match(page, /import \{ CityApp \} from "@\/app\/ui"/);
   assert.match(page, /<CityApp \/>/);
   assert.match(layout, /<html lang="ru">/);
   assert.match(layout, /title: "Город рядом — городские службы в одном окне"/);
   assert.match(layout, /description:\s*"Заявки жителей/);
   assert.doesNotMatch(layout, /codex-preview|_sites-preview/i);
   assert.doesNotMatch(packageJson, /react-loading-skeleton/);
+});
+
+test("FSD screen modules stay outside the file-based router", async () => {
+  for (const pathname of ["/analytics", "/analytics/ui/analytics-page"]) {
+    const response = await render(pathname);
+    assert.equal(response.status, 404, pathname);
+  }
 });
