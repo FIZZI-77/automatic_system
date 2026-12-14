@@ -99,19 +99,19 @@ export function CertificationsPage({
         api<{ work_profiles: Profile[] }>(
           config.endpoints.workProfilesList,
           { limit: 100, offset: 0 },
-          "POST",
+          "GET",
           session.accessToken,
         ),
         api<{ certification_types: CertType[] }>(
           config.endpoints.certificationTypesList,
           { active: true, limit: 100, offset: 0 },
-          "POST",
+          "GET",
           session.accessToken,
         ),
         api<{ skills: Skill[] }>(
           config.endpoints.skillsList,
           { active: true, limit: 100, offset: 0 },
-          "POST",
+          "GET",
           session.accessToken,
         ),
       ]);
@@ -158,13 +158,13 @@ export function CertificationsPage({
       api<{ certifications: Certification[] }>(
         config.endpoints.workProfileCertificationsList,
         { work_profile_id: profile.work_profile.id, limit: 100, offset: 0 },
-        "POST",
+        "GET",
         session.accessToken,
       ),
       api<{ skill_grants: Grant[] }>(
         config.endpoints.workProfileSkillsList,
         { work_profile_id: profile.work_profile.id },
-        "POST",
+        "GET",
         session.accessToken,
       ),
     ]);

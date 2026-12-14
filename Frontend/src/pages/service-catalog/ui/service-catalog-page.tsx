@@ -148,19 +148,19 @@ export function ServiceCatalogPage({
         api<{ rules: SLARule[] }>(
           config.endpoints.slaRulesList,
           rulePayload,
-          "POST",
+          "GET",
           session.accessToken,
         ),
         api<{ categories: Category[] }>(
           config.endpoints.ticketCategoriesList,
           categoryPayload,
-          "POST",
+          "GET",
           session.accessToken,
         ),
         api<{ departments: CatalogDepartment[] }>(
           config.endpoints.departmentsList,
           { limit: 100, offset: 0 },
-          "POST",
+          "GET",
           session.accessToken,
         ),
       ]);
@@ -211,7 +211,7 @@ export function ServiceCatalogPage({
             ? config.endpoints.slaRulesUpdate
             : config.endpoints.slaRulesCreate,
           payload,
-          "POST",
+          old ? "PATCH" : "POST",
           session.accessToken,
         );
     } else {
@@ -234,7 +234,7 @@ export function ServiceCatalogPage({
             ? config.endpoints.ticketCategoriesUpdate
             : config.endpoints.ticketCategoriesCreate,
           payload,
-          "POST",
+          old ? "PATCH" : "POST",
           session.accessToken,
         );
     }
@@ -251,7 +251,7 @@ export function ServiceCatalogPage({
           ? config.endpoints.slaRulesDelete
           : config.endpoints.ticketCategoriesDelete,
         tab === "sla" ? { id: editing.id } : { category_id: editing.id },
-        "POST",
+        "DELETE",
         session.accessToken,
       );
     setModal(false);

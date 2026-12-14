@@ -101,7 +101,7 @@ export function TicketAssetPicker({
             asset_id: asset.id,
             updated_by: session.user?.user_id,
           },
-          "POST",
+          "PATCH",
           session.accessToken,
         );
         updated = result.ticket;
@@ -126,7 +126,7 @@ export function TicketAssetPicker({
       const result = await api<{ asset: Asset }>(
         config.endpoints.assetsResolve,
         { identifier: needle },
-        "POST",
+        "GET",
         session.accessToken,
       );
       setAssets([result.asset]);
@@ -156,7 +156,7 @@ export function TicketAssetPicker({
               radius_meters: 1000,
               limit: 100,
             },
-            "POST",
+            "GET",
             session.accessToken,
           );
           setAssets(result.assets || []);
@@ -235,7 +235,7 @@ export function TicketAssetPicker({
       const result = await api<{ asset: Asset }>(
         config.endpoints.assetsGet,
         { asset_id: id },
-        "POST",
+        "GET",
         session.accessToken,
       );
       await attach(result.asset);

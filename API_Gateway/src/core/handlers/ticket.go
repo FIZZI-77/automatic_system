@@ -108,7 +108,7 @@ func (th *TicketHandler) contextWithWorkerBrigade(ctx context.Context, c *gin.Co
 func (th *TicketHandler) ListWorkReports(c *gin.Context) {
 	var req models.ListWorkReportsRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -194,7 +194,7 @@ func (th *TicketHandler) CreateTicket(c *gin.Context) {
 func (th *TicketHandler) GetTicket(c *gin.Context) {
 	var req models.GetTicketRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -248,7 +248,7 @@ func (th *TicketHandler) enrichTicketNames(c *gin.Context, ticket *models.Ticket
 func (th *TicketHandler) ListTicket(c *gin.Context) {
 	var req models.ListTicketRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -493,7 +493,7 @@ func (th *TicketHandler) CompleteTicket(c *gin.Context) {
 func (th *TicketHandler) GetTicketStatusHistory(c *gin.Context) {
 	var req models.GetTicketStatusHistoryRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -559,7 +559,7 @@ func (th *TicketHandler) CreateCategory(c *gin.Context) {
 func (th *TicketHandler) GetCategory(c *gin.Context) {
 	var req models.GetCategoryRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -585,7 +585,7 @@ func (th *TicketHandler) GetCategory(c *gin.Context) {
 func (th *TicketHandler) ListCategories(c *gin.Context) {
 	var req models.ListCategoriesRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -648,7 +648,7 @@ func (th *TicketHandler) UpdateCategory(c *gin.Context) {
 func (th *TicketHandler) DeleteCategory(c *gin.Context) {
 	var req models.DeleteCategoryRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -773,7 +773,7 @@ func (th *TicketHandler) DetachRequest(c *gin.Context) {
 func (th *TicketHandler) ListIncidentRequests(c *gin.Context) {
 	var req models.ListIncidentRequestsRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -882,7 +882,7 @@ func (th *TicketHandler) RegisterIntegration(c *gin.Context) {
 // ListIntegrations возвращает зарегистрированные интеграции.
 func (th *TicketHandler) ListIntegrations(c *gin.Context) {
 	var req models.ListTicketIntegrationsRequest
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 

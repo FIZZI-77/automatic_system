@@ -201,7 +201,7 @@ export function OperationsPage({
       const result = await api<Record<string, Dict[]>>(
         endpoint,
         body,
-        "POST",
+        "GET",
         session.accessToken,
       );
       const normalized = (result[key] || []).map((item) =>
@@ -252,7 +252,7 @@ export function OperationsPage({
       await api(
         config.endpoints.routesStatus,
         { id: selected.id, status },
-        "POST",
+        "PATCH",
         session.accessToken,
       );
     await load();
@@ -288,7 +288,7 @@ export function OperationsPage({
           body: String(d.get("body")),
           active: true,
         },
-        "POST",
+        "PUT",
         session.accessToken,
       );
     setModal(false);

@@ -47,12 +47,12 @@ func (dh *DepartmentHandler) CreateDepartment(c *gin.Context) {
 	})
 }
 
-// GetDepartmentByID разбирает ID из JSON и запрашивает ведомство с метаданными
+// GetDepartmentByID разбирает ID из строки запроса и запрашивает ведомство с метаданными
 // пользователя и таймаутом 5 секунд; при успехе возвращает HTTP 200 с HTTP-моделью.
 func (dh *DepartmentHandler) GetDepartmentByID(c *gin.Context) {
 	var req models.GetDepartmentByIDRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -74,13 +74,13 @@ func (dh *DepartmentHandler) GetDepartmentByID(c *gin.Context) {
 	})
 }
 
-// ListDepartments проверяет JSON и даты фильтра, вызывает список ведомств
+// ListDepartments проверяет параметры и даты фильтра, вызывает список ведомств
 // с метаданными пользователя и таймаутом 5 секунд и возвращает HTTP 200
 // со страницей HTTP-моделей и общим счётчиком.
 func (dh *DepartmentHandler) ListDepartments(c *gin.Context) {
 	var req models.ListDepartmentsRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -137,12 +137,12 @@ func (dh *DepartmentHandler) UpdateDepartment(c *gin.Context) {
 	})
 }
 
-// DeleteDepartment разбирает ID из JSON и передаёт удаление сервису с метаданными
+// DeleteDepartment разбирает ID из строки запроса и передаёт удаление сервису с метаданными
 // пользователя и таймаутом 5 секунд; возвращает ведомство из результата с HTTP 200.
 func (dh *DepartmentHandler) DeleteDepartment(c *gin.Context) {
 	var req models.DeleteDepartmentRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 

@@ -116,12 +116,12 @@ func (h *RoutingHandler) CreateRoute(c *gin.Context) {
 	routingResponse(c, http.StatusCreated, err, response)
 }
 
-// GetRoute разбирает ID из JSON и запрашивает маршрут у Routing Service;
+// GetRoute разбирает ID из строки запроса и запрашивает маршрут у Routing Service;
 // при успехе возвращает HTTP 200, gRPC-ошибки переводит через routingResponse.
 func (h *RoutingHandler) GetRoute(c *gin.Context) {
 	var input models.GetRoutingRouteRequest
 
-	if !bindJSON(c, &input) {
+	if !bindQuery(c, &input) {
 		return
 	}
 
@@ -170,12 +170,12 @@ func (h *RoutingHandler) SetRouteStatus(c *gin.Context) {
 	routingResponse(c, http.StatusOK, err, response)
 }
 
-// ListRoutes сохраняет необязательные фильтры заявки, бригады и статуса из JSON
+// ListRoutes сохраняет необязательные фильтры заявки, бригады и статуса из строки запроса
 // и передаёт пагинацию сервису; при успехе возвращает HTTP 200 с его ответом.
 func (h *RoutingHandler) ListRoutes(c *gin.Context) {
 	var input models.ListRoutingRoutesRequest
 
-	if !bindJSON(c, &input) {
+	if !bindQuery(c, &input) {
 		return
 	}
 

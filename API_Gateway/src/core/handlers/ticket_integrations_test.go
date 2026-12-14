@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"gateway/models"
@@ -59,7 +60,8 @@ func TestTicketHandlerListIntegrations(t *testing.T) {
 		},
 	}
 	handler := NewTicketHandler(client, nil, nil, nil)
-	recorder, ctx := ticketRequestContext(t, "user-id", []string{"admin"}, `{"limit":25,"offset":5}`)
+	recorder, ctx := ticketRequestContext(t, "user-id", []string{"admin"}, "")
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/tickets/integrations/list?limit=25&offset=5", nil)
 
 	handler.ListIntegrations(ctx)
 

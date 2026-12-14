@@ -83,7 +83,7 @@ export function DepartmentPerformanceSection({
     api<{ departments: Array<{ id: string; name: string }> }>(
       config.endpoints.departmentsList,
       { limit: 100, offset: 0 },
-      "POST",
+      "GET",
       session.accessToken,
     )
       .then((value) => {

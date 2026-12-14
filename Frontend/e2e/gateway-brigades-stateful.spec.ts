@@ -1,6 +1,6 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { gatewayUrl } from "./support/environment";
 import {
   bearer,
   createEphemeralAccount,
@@ -12,13 +12,13 @@ import { queryPlatformPostgres } from "./support/cluster-storage";
 const departmentID = "10000000-0000-4000-8000-000000000001";
 const skillID = "40000000-0000-4000-8000-000000000001";
 
-async function post(
+async function callGateway(
   request: APIRequestContext,
   account: EphemeralAccount,
   path: string,
   data: unknown = {},
 ) {
-  const response = await request.post(`${gatewayUrl}${path}`, {
+  const response = await gatewayRequest(request, path, {
     headers: bearer(account.token),
     data,
   });
@@ -71,7 +71,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     );
     expect(
       (
-        await post(request, admin, "/brigades/create", {
+        await callGateway(request, admin, "/brigades/create", {
           department_id: "bad",
           name: "x",
         })
@@ -81,7 +81,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
       queryPlatformPostgres("brigade_db", "SELECT count(*) FROM brigades"),
     ).toBe(invalidBefore);
 
-    const created = await post(request, admin, "/brigades/create", {
+    const created = await callGateway(request, admin, "/brigades/create", {
       department_id: departmentID,
       name: `E2E brigade ${suffix}`,
       description: "created",
@@ -97,12 +97,12 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe("INACTIVE");
     expect(
       (
-        await post(request, admin, "/brigades/get", { id: brigadeID })
+        await callGateway(request, admin, "/brigades/get", { id: brigadeID })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigades/list", {
+        await callGateway(request, admin, "/brigades/list", {
           department_id: departmentID,
           limit: 20,
           offset: 0,
@@ -111,7 +111,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigades/update", {
+        await callGateway(request, admin, "/brigades/update", {
           id: brigadeID,
           name: "E2E brigade updated",
         })
@@ -133,7 +133,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
       userProfileID,
       "Auth registration должен быть спроецирован в user_profiles",
     ).not.toBe("");
-    const workProfile = await post(request, admin, "/work-profiles/create", {
+    const workProfile = await callGateway(request, admin, "/work-profiles/create", {
       user_profile_id: userProfileID,
       department_id: departmentID,
       position: "E2E technician",
@@ -145,7 +145,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     workProfileID = workProfile.body.details.work_profile.id;
     expect(
       (
-        await post(request, admin, "/work-profiles/set-status", {
+        await callGateway(request, admin, "/work-profiles/set-status", {
           id: workProfileID,
           status: "active",
           reason: "e2e",
@@ -156,7 +156,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
       .poll(
         async () =>
           (
-            await post(request, admin, "/profile-checks/can-join-brigade", {
+            await callGateway(request, admin, "/profile-checks/can-join-brigade", {
               work_profile_id: workProfileID,
               brigade_department_id: departmentID,
             })
@@ -164,7 +164,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
         { timeout: 15_000 },
       )
       .toBe(200);
-    const added = await post(request, admin, "/brigade-members/add", {
+    const added = await callGateway(request, admin, "/brigade-members/add", {
       brigade_id: brigadeID,
       user_id: memberUserID,
       profile_id: workProfileID,
@@ -180,7 +180,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe("LEAD");
     expect(
       (
-        await post(request, admin, "/brigade-members/list", {
+        await callGateway(request, admin, "/brigade-members/list", {
           brigade_id: brigadeID,
           limit: 20,
           offset: 0,
@@ -189,7 +189,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigade-members/history", {
+        await callGateway(request, admin, "/brigade-members/history", {
           brigade_id: brigadeID,
           member_id: memberID,
           limit: 20,
@@ -199,7 +199,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigades/get-by-user", {
+        await callGateway(request, admin, "/brigades/get-by-user", {
           user_id: memberUserID,
           only_active: true,
         })
@@ -207,7 +207,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigade-members/change-role", {
+        await callGateway(request, admin, "/brigade-members/change-role", {
           brigade_id: brigadeID,
           member_id: memberID,
           role: "technician",
@@ -216,7 +216,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigade-members/set-availability", {
+        await callGateway(request, admin, "/brigade-members/set-availability", {
           brigade_id: brigadeID,
           member_id: memberID,
           status: "unavailable",
@@ -232,7 +232,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe("TECHNICIAN|UNAVAILABLE");
     expect(
       (
-        await post(request, admin, "/brigade-members/status-history", {
+        await callGateway(request, admin, "/brigade-members/status-history", {
           brigade_id: brigadeID,
           member_id: memberID,
           limit: 20,
@@ -242,7 +242,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigade-members/set-availability", {
+        await callGateway(request, admin, "/brigade-members/set-availability", {
           brigade_id: brigadeID,
           member_id: memberID,
           status: "available",
@@ -253,7 +253,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
 
     expect(
       (
-        await post(request, admin, "/brigade-skills/add", {
+        await callGateway(request, admin, "/brigade-skills/add", {
           brigade_id: brigadeID,
           skill_id: skillID,
         })
@@ -267,13 +267,13 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe("1");
     expect(
       (
-        await post(request, admin, "/brigade-skills/list", {
+        await callGateway(request, admin, "/brigade-skills/list", {
           brigade_id: brigadeID,
         })
       ).response.status(),
     ).toBe(200);
 
-    const schedule = await post(request, admin, "/brigade-schedules/set", {
+    const schedule = await callGateway(request, admin, "/brigade-schedules/set", {
       brigade_id: brigadeID,
       items: Array.from({ length: 7 }, (_, index) => ({
         day_of_week: index + 1,
@@ -291,7 +291,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe("7");
     expect(
       (
-        await post(request, admin, "/brigade-schedules/list", {
+        await callGateway(request, admin, "/brigade-schedules/list", {
           brigade_id: brigadeID,
         })
       ).response.status(),
@@ -299,7 +299,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
 
     const polygon =
       '{"type":"Polygon","coordinates":[[[37.60,55.75],[37.62,55.75],[37.62,55.77],[37.60,55.77],[37.60,55.75]]]}';
-    const zone = await post(request, admin, "/brigade-zones/create", {
+    const zone = await callGateway(request, admin, "/brigade-zones/create", {
       brigade_id: brigadeID,
       department_id: departmentID,
       name: "E2E zone",
@@ -316,14 +316,14 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe("1");
     expect(
       (
-        await post(request, admin, "/brigade-zones/list", {
+        await callGateway(request, admin, "/brigade-zones/list", {
           brigade_id: brigadeID,
         })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigade-zones/covers-point", {
+        await callGateway(request, admin, "/brigade-zones/covers-point", {
           brigade_id: brigadeID,
           latitude: 55.76,
           longitude: 37.61,
@@ -332,7 +332,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigade-zones/find-by-point", {
+        await callGateway(request, admin, "/brigade-zones/find-by-point", {
           department_id: departmentID,
           latitude: 55.76,
           longitude: 37.61,
@@ -342,7 +342,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigade-zones/update", {
+        await callGateway(request, admin, "/brigade-zones/update", {
           id: zoneID,
           name: "E2E zone updated",
           priority: 20,
@@ -358,7 +358,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
 
     expect(
       (
-        await post(request, admin, "/brigades/set-status", {
+        await callGateway(request, admin, "/brigades/set-status", {
           brigade_id: brigadeID,
           status: "active",
           reason: "e2e",
@@ -367,7 +367,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigades/set-status", {
+        await callGateway(request, admin, "/brigades/set-status", {
           brigade_id: brigadeID,
           status: "available",
           reason: "e2e",
@@ -382,7 +382,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe("AVAILABLE");
     expect(
       (
-        await post(request, admin, "/brigades/status-history", {
+        await callGateway(request, admin, "/brigades/status-history", {
           brigade_id: brigadeID,
           limit: 20,
           offset: 0,
@@ -391,7 +391,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigades/available", {
+        await callGateway(request, admin, "/brigades/available", {
           department_id: departmentID,
           latitude: 55.76,
           longitude: 37.61,
@@ -402,7 +402,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigades/can-handle-ticket", {
+        await callGateway(request, admin, "/brigades/can-handle-ticket", {
           brigade_id: brigadeID,
           department_id: departmentID,
           latitude: 55.76,
@@ -414,7 +414,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
 
     expect(
       (
-        await post(request, admin, "/brigade-skills/remove", {
+        await callGateway(request, admin, "/brigade-skills/remove", {
           brigade_id: brigadeID,
           skill_id: skillID,
         })
@@ -422,12 +422,12 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigade-zones/delete", { id: zoneID })
+        await callGateway(request, admin, "/brigade-zones/delete", { id: zoneID })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigades/deactivate", {
+        await callGateway(request, admin, "/brigades/deactivate", {
           id: brigadeID,
           reason: "e2e",
         })
@@ -435,7 +435,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/brigade-members/remove", {
+        await callGateway(request, admin, "/brigade-members/remove", {
           brigade_id: brigadeID,
           member_id: memberID,
           reason: "e2e",
@@ -450,7 +450,7 @@ test.describe("Brigades API: состав, навыки, график, зоны 
     ).toBe("f");
     expect(
       (
-        await post(request, admin, "/brigades/archive", {
+        await callGateway(request, admin, "/brigades/archive", {
           id: brigadeID,
           reason: "e2e",
         })

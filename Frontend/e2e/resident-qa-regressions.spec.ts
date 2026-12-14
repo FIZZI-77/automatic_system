@@ -33,8 +33,8 @@ test("существующая отмена подтверждается пос�
     created_at: 1796540800,
     updated_at: 1796540800,
   };
-  await page.route("**/tickets/list", (route) => route.fulfill({ json: { tickets: [ticket] } }));
-  await page.route("**/tickets/get", (route) => route.fulfill({ json: { ticket } }));
+  await page.route((url) => url.pathname === "/tickets/list", (route) => route.fulfill({ json: { tickets: [ticket] } }));
+  await page.route((url) => url.pathname === "/tickets/get", (route) => route.fulfill({ json: { ticket } }));
   let cancellations = 0;
   await page.route("**/tickets/cancel", async (route) => {
     cancellations++;

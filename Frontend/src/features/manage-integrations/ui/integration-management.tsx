@@ -38,7 +38,7 @@ export function IntegrationManagement({
       const result = await api<{ integrations: Integration[] }>(
         config.endpoints.ticketIntegrationsList,
         { limit: 100, offset: 0 },
-        "POST",
+        "GET",
         session.accessToken,
       );
       setIntegrations(result.integrations || []);
@@ -97,7 +97,7 @@ export function IntegrationManagement({
       const result = await api<{ integration: Integration }>(
         config.endpoints.ticketIntegrationsSetActive,
         { integration_id: integration.id, is_active: !integration.is_active },
-        "POST",
+        "PATCH",
         session.accessToken,
       );
       setIntegrations((current) =>

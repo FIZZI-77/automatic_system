@@ -36,12 +36,12 @@ func NewNotificationHandler(c notificationv1.NotificationServiceClient, r *redis
 	}
 }
 
-// List разбирает JSON фильтра прочтения и пагинации и запрашивает уведомления
+// List разбирает параметры фильтра прочтения и пагинации и запрашивает уведомления
 // пользователя из контекста; при успехе возвращает HTTP 200 через dispatchResponse.
 func (h *NotificationHandler) List(c *gin.Context) {
 	var v models.NotificationListRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -110,12 +110,12 @@ func (h *NotificationHandler) RegisterDevice(c *gin.Context) {
 	dispatchResponse(c, http.StatusCreated, e, x)
 }
 
-// DeleteDevice разбирает ID устройства из JSON и передаёт удаление для текущего
+// DeleteDevice разбирает ID устройства из строки запроса и передаёт удаление для текущего
 // пользователя сервису; успешный ответ получает HTTP 200.
 func (h *NotificationHandler) DeleteDevice(c *gin.Context) {
 	var v models.DeleteDeviceRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -147,7 +147,7 @@ func (h *NotificationHandler) UpsertTemplate(c *gin.Context) {
 func (h *NotificationHandler) ListTemplates(c *gin.Context) {
 	var v models.ListNotificationTemplatesRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -162,12 +162,12 @@ func (h *NotificationHandler) ListTemplates(c *gin.Context) {
 	dispatchResponse(c, http.StatusOK, e, out)
 }
 
-// ListDeliveries преобразует необязательные канал и статус из JSON и передаёт
+// ListDeliveries преобразует необязательные канал и статус из строки запроса и передаёт
 // пагинацию сервису; проверку административной роли выполняет сервис.
 func (h *NotificationHandler) ListDeliveries(c *gin.Context) {
 	var v models.ListDeliveriesRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 

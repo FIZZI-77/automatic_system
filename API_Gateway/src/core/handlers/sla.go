@@ -75,12 +75,12 @@ func (h *SLAHandler) UpdateRule(c *gin.Context) {
 	dispatchResponse(c, http.StatusOK, e, x)
 }
 
-// DeleteRule разбирает ID правила из JSON и вызывает удаление в SLA Service;
+// DeleteRule разбирает ID правила из строки запроса и вызывает удаление в SLA Service;
 // ответ и ошибки переводит через dispatchResponse, успех даёт HTTP 200.
 func (h *SLAHandler) DeleteRule(c *gin.Context) {
 	var v models.SLAIDRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -90,12 +90,12 @@ func (h *SLAHandler) DeleteRule(c *gin.Context) {
 	dispatchResponse(c, http.StatusOK, e, x)
 }
 
-// GetRule разбирает ID правила из JSON и возвращает ответ SLA Service с HTTP 200;
+// GetRule разбирает ID правила из строки запроса и возвращает ответ SLA Service с HTTP 200;
 // ошибки gRPC преобразует через dispatchResponse.
 func (h *SLAHandler) GetRule(c *gin.Context) {
 	var v models.SLAIDRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -110,7 +110,7 @@ func (h *SLAHandler) GetRule(c *gin.Context) {
 func (h *SLAHandler) ListRules(c *gin.Context) {
 	var v models.ListSLARulesRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -131,12 +131,12 @@ func (h *SLAHandler) ListRules(c *gin.Context) {
 	dispatchResponse(c, http.StatusOK, e, x)
 }
 
-// GetTicketSLA разбирает ID заявки из JSON и запрашивает её SLA с метаданными
+// GetTicketSLA разбирает ID заявки из строки запроса и запрашивает её SLA с метаданными
 // пользователя; успешный ответ возвращает с HTTP 200.
 func (h *SLAHandler) GetTicketSLA(c *gin.Context) {
 	var v models.TicketIDRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -151,7 +151,7 @@ func (h *SLAHandler) GetTicketSLA(c *gin.Context) {
 func (h *SLAHandler) ListTicketSLAs(c *gin.Context) {
 	var v models.ListTicketSLAsRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -171,12 +171,12 @@ func (h *SLAHandler) ListTicketSLAs(c *gin.Context) {
 	dispatchResponse(c, http.StatusOK, e, x)
 }
 
-// ListHistory запрашивает историю SLA заявки из JSON с фиксированным лимитом 100
+// ListHistory запрашивает историю SLA заявки из строки запроса с фиксированным лимитом 100
 // и нулевым смещением; успешный ответ возвращает с HTTP 200.
 func (h *SLAHandler) ListHistory(c *gin.Context) {
 	var v models.TicketIDRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 

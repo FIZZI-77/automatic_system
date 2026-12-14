@@ -223,12 +223,12 @@ func (h *ReportHandler) Create(c *gin.Context) {
 	dispatchResponse(c, http.StatusAccepted, e, x)
 }
 
-// Get разбирает ID отчёта из JSON и запрашивает его с пользователем и ролями
+// Get разбирает ID отчёта из строки запроса и запрашивает его с пользователем и ролями
 // из контекста; успешный ответ возвращает с HTTP 200.
 func (h *ReportHandler) Get(c *gin.Context) {
 	var v models.GetReportRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -242,7 +242,7 @@ func (h *ReportHandler) Get(c *gin.Context) {
 func (h *ReportHandler) List(c *gin.Context) {
 	var v models.ListReportsRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -291,7 +291,7 @@ func (h *ReportHandler) Retry(c *gin.Context) {
 func (h *ReportHandler) Download(c *gin.Context) {
 	var v models.GetReportRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 

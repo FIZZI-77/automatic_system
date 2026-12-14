@@ -66,12 +66,12 @@ func (h *AssetHandler) Create(c *gin.Context) {
 	dispatchResponse(c, http.StatusCreated, e, x)
 }
 
-// Get разбирает ID объекта из JSON и запрашивает объект у Asset Service;
+// Get разбирает ID объекта из строки запроса и запрашивает объект у Asset Service;
 // успешный ответ возвращает с HTTP 200 через dispatchResponse.
 func (h *AssetHandler) Get(c *gin.Context) {
 	var v models.AssetIDRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -81,13 +81,13 @@ func (h *AssetHandler) Get(c *gin.Context) {
 	dispatchResponse(c, http.StatusOK, e, x)
 }
 
-// Resolve ищет идентификатор из JSON по ID, внешнему ID или серийному номеру
+// Resolve ищет идентификатор из строки запроса по ID, внешнему ID или серийному номеру
 // без учёта регистра, перебирая страницы Asset Service по 500 записей.
 // Первое совпадение возвращает с HTTP 200, отсутствие — с HTTP 404.
 func (h *AssetHandler) Resolve(c *gin.Context) {
 	var v models.ResolveAssetRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -177,7 +177,7 @@ func (h *AssetHandler) ChangeStatus(c *gin.Context) {
 func (h *AssetHandler) List(c *gin.Context) {
 	var v models.ListAssetsRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -203,12 +203,12 @@ func (h *AssetHandler) List(c *gin.Context) {
 	dispatchResponse(c, http.StatusOK, e, x)
 }
 
-// Nearby передаёт координаты, радиус в метрах, тип и лимит из JSON сервису
+// Nearby передаёт координаты, радиус в метрах, тип и лимит из строки запроса сервису
 // поиска ближайших объектов; успешный ответ возвращает с HTTP 200.
 func (h *AssetHandler) Nearby(c *gin.Context) {
 	var v models.NearbyAssetsRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -316,12 +316,12 @@ func (h *AssetHandler) Inspection(c *gin.Context) {
 	dispatchResponse(c, http.StatusCreated, e, x)
 }
 
-// Prediction разбирает ID объекта из JSON и возвращает прогноз отказа
+// Prediction разбирает ID объекта из строки запроса и возвращает прогноз отказа
 // Asset Service с HTTP 200 при успехе.
 func (h *AssetHandler) Prediction(c *gin.Context) {
 	var v models.AssetIDRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 
@@ -357,7 +357,7 @@ func (h *AssetHandler) CreatePlan(c *gin.Context) {
 func (h *AssetHandler) DuePlans(c *gin.Context) {
 	var v models.DueMaintenanceRequest
 
-	if !bindJSON(c, &v) {
+	if !bindQuery(c, &v) {
 		return
 	}
 

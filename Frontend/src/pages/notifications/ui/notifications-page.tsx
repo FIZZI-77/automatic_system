@@ -163,14 +163,14 @@ export function NotificationsPage({
           api<{ notifications: Notification[] }>(
             config.endpoints.notifications,
             { unread_only: unreadOnly, limit: 100, offset: 0 },
-            "POST",
+            "GET",
             session.accessToken,
             options,
           ),
           api<{ preferences: typeof preferences }>(
             config.endpoints.notificationPreferencesGet,
             {},
-            "POST",
+            "GET",
             session.accessToken,
             options,
           ),
@@ -211,7 +211,7 @@ export function NotificationsPage({
             const page = await api<{ notifications?: Notification[] }>(
               config.endpoints.notifications,
               { unread_only: unreadOnly, limit, offset },
-              "POST",
+              "GET",
               session.accessToken,
               { signal },
             );
@@ -307,7 +307,7 @@ export function NotificationsPage({
         await api(
           config.endpoints.notificationPreferencesUpdate,
           nextPreferences,
-          "POST",
+          "PATCH",
           session.accessToken,
         );
         setPreferences(nextPreferences);
@@ -336,7 +336,7 @@ export function NotificationsPage({
         await api(
           config.endpoints.notificationDevicesDelete,
           { device_id: savedDeviceId },
-          "POST",
+          "DELETE",
           session.accessToken,
         );
       }
@@ -351,7 +351,7 @@ export function NotificationsPage({
         await api(
           config.endpoints.notificationPreferencesUpdate,
           nextPreferences,
-          "POST",
+          "PATCH",
           session.accessToken,
         );
         setPreferences(nextPreferences);
@@ -372,7 +372,7 @@ export function NotificationsPage({
       await api(
         config.endpoints.notificationsRead,
         { notification_id: id },
-        "POST",
+        "PATCH",
         session.accessToken,
       );
     }
@@ -388,7 +388,7 @@ export function NotificationsPage({
       await api(
         config.endpoints.notificationsReadAll,
         {},
-        "POST",
+        "PATCH",
         session.accessToken,
       );
     }
@@ -416,7 +416,7 @@ export function NotificationsPage({
       await api(
         config.endpoints.notificationPreferencesUpdate,
         nextPreferences,
-        "POST",
+        "PATCH",
         session.accessToken,
       );
     }

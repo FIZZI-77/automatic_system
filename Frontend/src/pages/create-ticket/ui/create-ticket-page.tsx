@@ -45,13 +45,13 @@ export function CreateTicketPage({
       api<{ categories: Category[] }>(
         config.endpoints.ticketCategoriesList,
         { limit: 100, offset: 0, only_active: true },
-        "POST",
+        "GET",
         session.accessToken,
       ),
       api<{ departments: Department[] }>(
         config.endpoints.departmentsList,
         { limit: 100, offset: 0, status: "active" },
-        "POST",
+        "GET",
         session.accessToken,
       ),
     ])

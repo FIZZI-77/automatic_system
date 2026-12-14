@@ -1,6 +1,6 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { gatewayUrl } from "./support/environment";
 import {
   bearer,
   createEphemeralAccount,
@@ -11,13 +11,13 @@ import { queryPlatformPostgres } from "./support/cluster-storage";
 
 const departmentID = "10000000-0000-4000-8000-000000000001";
 
-async function post(
+async function callGateway(
   request: APIRequestContext,
   account: EphemeralAccount,
   path: string,
   data: unknown,
 ) {
-  return request.post(`${gatewayUrl}${path}`, {
+  return gatewayRequest(request, path, {
     headers: bearer(account.token),
     data,
   });
@@ -48,7 +48,7 @@ test.describe("Assets API: полная stateful-цепочка", () => {
   test("create/update/status/incident/repair/inspection/maintenance/recalculate пишут ожидаемые строки", async ({
     request,
   }) => {
-    const invalid = await post(request, admin, "/assets/create", {
+    const invalid = await callGateway(request, admin, "/assets/create", {
       external_id: `${externalID}-invalid`,
       department_id: departmentID,
       type: "LIGHT",
@@ -64,7 +64,7 @@ test.describe("Assets API: полная stateful-цепочка", () => {
       ),
     ).toBe("0");
 
-    const created = await post(request, admin, "/assets/create", {
+    const created = await callGateway(request, admin, "/assets/create", {
       external_id: externalID,
       department_id: departmentID,
       type: "LIGHT",
@@ -87,7 +87,7 @@ test.describe("Assets API: полная stateful-цепочка", () => {
       ),
     ).toBe(`${externalID}|E2E asset`);
 
-    const updated = await post(request, admin, "/assets/update", {
+    const updated = await callGateway(request, admin, "/assets/update", {
       asset_id: assetID,
       name: "E2E asset updated",
       criticality: 0.8,
@@ -100,7 +100,7 @@ test.describe("Assets API: полная stateful-цепочка", () => {
       ),
     ).toBe("E2E asset updated|0.8");
 
-    const status = await post(request, admin, "/assets/status", {
+    const status = await callGateway(request, admin, "/assets/status", {
       asset_id: assetID,
       status: "UNDER_REPAIR",
       reason: "e2e",
@@ -119,7 +119,7 @@ test.describe("Assets API: полная stateful-цепочка", () => {
       ),
     ).toBe("1");
 
-    const incident = await post(request, admin, "/assets/incidents", {
+    const incident = await callGateway(request, admin, "/assets/incidents", {
       asset_id: assetID,
       failure_type: "e2e_failure",
       description: "e2e",
@@ -136,7 +136,7 @@ test.describe("Assets API: полная stateful-цепочка", () => {
       ),
     ).toBe("e2e_failure");
 
-    const history = await post(request, admin, "/assets/incidents/list", {
+    const history = await callGateway(request, admin, "/assets/incidents/list", {
       asset_id: assetID,
       limit: 1,
     });
@@ -146,7 +146,7 @@ test.describe("Assets API: полная stateful-цепочка", () => {
       incidents: [{ id: incidentID, failure_type: "e2e_failure", repeated: false }],
     });
 
-    const repair = await post(request, admin, "/assets/repairs", {
+    const repair = await callGateway(request, admin, "/assets/repairs", {
       asset_id: assetID,
       incident_id: incidentID,
       description: "fixed",
@@ -167,7 +167,7 @@ test.describe("Assets API: полная stateful-цепочка", () => {
       ),
     ).toBe("ACTIVE");
 
-    const inspection = await post(request, admin, "/assets/inspections", {
+    const inspection = await callGateway(request, admin, "/assets/inspections", {
       asset_id: assetID,
       kind: "E2E",
       result: "OK",
@@ -183,7 +183,7 @@ test.describe("Assets API: полная stateful-цепочка", () => {
       ),
     ).toBe("1");
 
-    const plan = await post(request, admin, "/assets/maintenance/create", {
+    const plan = await callGateway(request, admin, "/assets/maintenance/create", {
       asset_id: assetID,
       kind: "inspection",
       interval_days: 30,
@@ -197,7 +197,7 @@ test.describe("Assets API: полная stateful-цепочка", () => {
       ),
     ).toBe("1");
 
-    const recalculate = await post(
+    const recalculate = await callGateway(
       request,
       admin,
       "/assets/risks/recalculate",
@@ -227,7 +227,7 @@ test.describe("Assets API: полная stateful-цепочка", () => {
         { due_before: "2028-01-01T00:00:00Z", limit: 20 },
       ],
     ] as const) {
-      const response = await post(request, admin, path, body);
+      const response = await callGateway(request, admin, path, body);
       expect(response.status(), `${path}: ${await response.text()}`).toBe(200);
     }
   });

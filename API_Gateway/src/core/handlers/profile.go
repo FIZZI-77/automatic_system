@@ -42,7 +42,7 @@ func (ph *ProfileHandler) CreateUserProfile(c *gin.Context) {
 func (ph *ProfileHandler) GetUserProfileByID(c *gin.Context) {
 	var req models.GetUserProfileByIDRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -54,7 +54,7 @@ func (ph *ProfileHandler) GetUserProfileByID(c *gin.Context) {
 func (ph *ProfileHandler) GetUserProfileByUserID(c *gin.Context) {
 	var req models.GetUserProfileByUserIDRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -72,7 +72,7 @@ func (ph *ProfileHandler) GetMyUserProfile(c *gin.Context) {
 func (ph *ProfileHandler) ListUserProfiles(c *gin.Context) {
 	var req models.ListUserProfilesRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -146,7 +146,7 @@ func (ph *ProfileHandler) CreateWorkProfile(c *gin.Context) {
 func (ph *ProfileHandler) GetWorkProfileByID(c *gin.Context) {
 	var req models.GetWorkProfileByIDRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -158,7 +158,7 @@ func (ph *ProfileHandler) GetWorkProfileByID(c *gin.Context) {
 func (ph *ProfileHandler) GetWorkProfileByUserID(c *gin.Context) {
 	var req models.GetWorkProfileByUserIDRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -170,7 +170,7 @@ func (ph *ProfileHandler) GetWorkProfileByUserID(c *gin.Context) {
 func (ph *ProfileHandler) ListWorkProfiles(c *gin.Context) {
 	var req models.ListWorkProfilesRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -271,7 +271,7 @@ func (ph *ProfileHandler) SetWorkProfileStatus(c *gin.Context) {
 func (ph *ProfileHandler) GetWorkProfileStatusHistory(c *gin.Context) {
 	var req models.WorkProfileStatusHistoryRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -290,7 +290,7 @@ func (ph *ProfileHandler) GetWorkProfileStatusHistory(c *gin.Context) {
 func (ph *ProfileHandler) ResolveWorkingDepartment(c *gin.Context) {
 	var req models.ResolveWorkingDepartmentRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -309,7 +309,7 @@ func (ph *ProfileHandler) ResolveWorkingDepartment(c *gin.Context) {
 func (ph *ProfileHandler) CheckProfileCanJoinBrigade(c *gin.Context) {
 	var req models.CheckProfileCanJoinBrigadeRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -372,7 +372,7 @@ func (ph *ProfileHandler) UpdateCertificationType(c *gin.Context) {
 func (ph *ProfileHandler) ListCertificationTypes(c *gin.Context) {
 	var req models.ListCertificationTypesRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -408,7 +408,7 @@ func (ph *ProfileHandler) AddCertificationTypeSkill(c *gin.Context) {
 func (ph *ProfileHandler) RemoveCertificationTypeSkill(c *gin.Context) {
 	var req models.CertificationTypeSkillRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -423,7 +423,7 @@ func (ph *ProfileHandler) RemoveCertificationTypeSkill(c *gin.Context) {
 func (ph *ProfileHandler) ListCertificationTypeSkills(c *gin.Context) {
 	var req models.ListCertificationTypeSkillsRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -535,7 +535,7 @@ func (ph *ProfileHandler) ExpireWorkProfileCertifications(c *gin.Context) {
 func (ph *ProfileHandler) ListWorkProfileCertifications(c *gin.Context) {
 	var req models.ListWorkProfileCertificationsRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -602,7 +602,7 @@ func (ph *ProfileHandler) RevokeWorkProfileSkillGrant(c *gin.Context) {
 func (ph *ProfileHandler) ListEffectiveWorkProfileSkills(c *gin.Context) {
 	var req models.ListEffectiveWorkProfileSkillsRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -626,7 +626,7 @@ func (ph *ProfileHandler) BatchListEffectiveWorkProfileSkills(c *gin.Context) {
 func (ph *ProfileHandler) CheckWorkProfileHasSkills(c *gin.Context) {
 	var req models.CheckWorkProfileHasSkillsRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 

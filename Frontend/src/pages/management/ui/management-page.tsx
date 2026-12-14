@@ -227,13 +227,13 @@ export function ManagementPage({
             api<{ departments: Department[] }>(
               config.endpoints.departmentsList,
               departmentPayload,
-              "POST",
+              "GET",
               session.accessToken,
             ),
             api<{ brigades: Brigade[] }>(
               config.endpoints.brigadesList,
               brigadePayload,
-              "POST",
+              "GET",
               session.accessToken,
             ),
             api<{
@@ -254,7 +254,7 @@ export function ManagementPage({
             }>(
               config.endpoints.workProfilesList,
               profilePayload,
-              "POST",
+              "GET",
               session.accessToken,
             ),
           ]);
@@ -273,7 +273,7 @@ export function ManagementPage({
             }>(
               config.endpoints.brigadeMembersList,
               { brigade_id: item.id, active: true, limit: 100, offset: 0 },
-              "POST",
+              "GET",
               session.accessToken,
             );
             return [item.id, result.members || []] as const;
@@ -290,7 +290,7 @@ export function ManagementPage({
             }>(
               config.endpoints.brigadeSchedulesList,
               { brigade_id: item.id, active: true },
-              "POST",
+              "GET",
               session.accessToken,
             );
             return [item.id, result.schedule || []] as const;
@@ -384,7 +384,7 @@ export function ManagementPage({
           ? config.endpoints.departmentsUpdate
           : config.endpoints.departmentsCreate,
         editing ? item : { name: item.name, description: item.description },
-        "POST",
+        editing ? "PATCH" : "POST",
         session.accessToken,
       );
       item = r.department;
@@ -421,7 +421,7 @@ export function ManagementPage({
           ? config.endpoints.brigadesUpdate
           : config.endpoints.brigadesCreate,
         payload,
-        "POST",
+        editing ? "PATCH" : "POST",
         session.accessToken,
       );
       item = { ...item, ...r.brigade };
@@ -499,7 +499,7 @@ export function ManagementPage({
         await api(
           config.endpoints.userProfilesUpdate,
           { id: item.user_profile_id, full_name: item.full_name },
-          "POST",
+          "PATCH",
           session.accessToken,
         );
       if (item.work_profile_id) {
@@ -509,7 +509,7 @@ export function ManagementPage({
             id: item.work_profile_id,
             position: item.position === "dispatcher" ? "Диспетчер" : "Рабочий",
           },
-          "POST",
+          "PATCH",
           session.accessToken,
         );
         if (item.department_id !== person.department_id)
@@ -520,7 +520,7 @@ export function ManagementPage({
               department_id: item.department_id,
               reason: "Изменено администратором",
             },
-            "POST",
+            "PATCH",
             session.accessToken,
           );
       }
@@ -534,7 +534,7 @@ export function ManagementPage({
               reason: "Перевод сотрудника",
               changed_by_user_id: session.user?.user_id,
             },
-            "POST",
+            "DELETE",
             session.accessToken,
           );
         if (item.brigade_id) {
@@ -574,7 +574,7 @@ export function ManagementPage({
             timezone: "Europe/Moscow",
           })),
         },
-        "POST",
+        "PUT",
         session.accessToken,
       );
     }
@@ -624,7 +624,7 @@ export function ManagementPage({
               reason: "Изменение состава",
               changed_by_user_id: session.user?.user_id,
             },
-            "POST",
+            "DELETE",
             session.accessToken,
           );
         else if (
@@ -642,7 +642,7 @@ export function ManagementPage({
                 role: nextRole,
                 changed_by_user_id: session.user?.user_id,
               },
-              "POST",
+              "PATCH",
               session.accessToken,
             );
         }
@@ -680,7 +680,7 @@ export function ManagementPage({
           status,
           reason: "Изменено из панели управления",
         },
-        "POST",
+        "PATCH",
         session.accessToken,
       );
     setPeople((v) => v.map((x) => (x.id === p.id ? next : x)));
@@ -697,7 +697,7 @@ export function ManagementPage({
           reason: "Изменено из панели управления",
           changed_by_user_id: session.user?.user_id,
         },
-        "POST",
+        "PATCH",
         session.accessToken,
       );
     setBrigades((v) => v.map((x) => (x.id === b.id ? { ...x, status } : x)));
@@ -718,7 +718,7 @@ export function ManagementPage({
               role: next,
               changed_by_user_id: session.user?.user_id,
             },
-            "POST",
+            "PATCH",
             session.accessToken,
           );
       }
@@ -766,7 +766,7 @@ export function ManagementPage({
       await api(
         config.endpoints.departmentsDelete,
         { id: d.id },
-        "POST",
+        "DELETE",
         session.accessToken,
       );
     setDepartments((v) => v.filter((x) => x.id !== d.id));

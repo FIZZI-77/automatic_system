@@ -12,7 +12,7 @@
 администратор или диспетчер. Изменение оценки и публикация `ticket.feedback_submitted` в outbox
 выполняются в одной транзакции. Текст комментария в аналитическое событие не
 передается. Gateway предоставляет `POST /tickets/feedback/submit` и
-`POST /tickets/feedback/get`.
+`GET /tickets/feedback/get`.
 
 Права доступа определяются ролями и принадлежностью:
 

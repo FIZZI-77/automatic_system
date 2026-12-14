@@ -102,7 +102,7 @@ export function ReportsPage({
           offset: 0,
           ...(statusFilter ? { status: statusFilter.toLowerCase() } : {}),
         },
-        "POST",
+        "GET",
         session.accessToken,
       );
       setItems(
@@ -143,13 +143,13 @@ export function ReportsPage({
       api<{ departments: Department[] }>(
         config.endpoints.departmentsList,
         { limit: 100, offset: 0 },
-        "POST",
+        "GET",
         session.accessToken,
       ),
       api<{ categories: Category[] }>(
         config.endpoints.ticketCategoriesList,
         { limit: 100, offset: 0 },
-        "POST",
+        "GET",
         session.accessToken,
       ),
     ])
@@ -319,7 +319,7 @@ export function ReportsPage({
       const result = await api<{ download_url: string }>(
         config.endpoints.reportsDownload,
         { report_id: item.id },
-        "POST",
+        "GET",
         session.accessToken,
       );
       window.open(result.download_url, "_blank", "noopener,noreferrer");
@@ -344,7 +344,7 @@ export function ReportsPage({
       const result = await api<{ download_url: string }>(
         config.endpoints.filesDownload,
         { file_id: fileId },
-        "POST",
+        "GET",
         session.accessToken,
       );
       window.open(result.download_url, "_blank", "noopener,noreferrer");

@@ -118,25 +118,25 @@ export function QualificationsPage({
           api<{ skills: Skill[] }>(
             config.endpoints.skillsList,
             { limit: 100, offset: 0 },
-            "POST",
+            "GET",
             session.accessToken,
           ),
           api<{ certification_types: CertType[] }>(
             config.endpoints.certificationTypesList,
             { limit: 100, offset: 0 },
-            "POST",
+            "GET",
             session.accessToken,
           ),
           api<{ work_profiles: WorkProfile[] }>(
             config.endpoints.workProfilesList,
             { limit: 100, offset: 0 },
-            "POST",
+            "GET",
             session.accessToken,
           ),
           api<{ brigades: BrigadeRecord[] }>(
             config.endpoints.brigadesList,
             { limit: 100, offset: 0 },
-            "POST",
+            "GET",
             session.accessToken,
           ),
         ]);
@@ -182,13 +182,13 @@ export function QualificationsPage({
       api<{ skill_grants: Dict[] }>(
         config.endpoints.workProfileSkillsList,
         { work_profile_id: person.work_profile.id },
-        "POST",
+        "GET",
         session.accessToken,
       ),
       api<{ certifications: Dict[] }>(
         config.endpoints.workProfileCertificationsList,
         { work_profile_id: person.work_profile.id, limit: 100, offset: 0 },
-        "POST",
+        "GET",
         session.accessToken,
       ),
     ]);
@@ -218,7 +218,7 @@ export function QualificationsPage({
       const result = await api<{ skills: Dict[] }>(
         config.endpoints.brigadeSkillsList,
         { brigade_id: brigade.id, active: true },
-        "POST",
+        "GET",
         session.accessToken,
       );
       setBrigadeSkills(result.skills || []);
@@ -248,7 +248,7 @@ export function QualificationsPage({
             ? config.endpoints.skillsUpdate
             : config.endpoints.skillsCreate,
           editing ? { id: editing.id, ...payload } : payload,
-          "POST",
+          editing ? "PATCH" : "POST",
           session.accessToken,
         );
     } else if (tab === "certs") {
@@ -265,7 +265,7 @@ export function QualificationsPage({
             ? config.endpoints.certificationTypesUpdate
             : config.endpoints.certificationTypesCreate,
           editing ? { id: editing.id, ...payload } : payload,
-          "POST",
+          editing ? "PATCH" : "POST",
           session.accessToken,
         );
     } else if (tab === "brigades" && selectedBrigade) {
@@ -345,7 +345,7 @@ export function QualificationsPage({
       await api(
         config.endpoints.brigadeSkillsRemove,
         { brigade_id: selectedBrigade.id, skill_id: skillId },
-        "POST",
+        "DELETE",
         session.accessToken,
       );
       await loadBrigadeSkills(selectedBrigade);

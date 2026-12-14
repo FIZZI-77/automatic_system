@@ -157,7 +157,7 @@ export function SLAPage({
           ? { breached: slaFilters.breached === "true" }
           : {}),
       },
-      "POST",
+      "GET",
       session.accessToken,
     )
       .then((result) => {
@@ -211,13 +211,13 @@ export function SLAPage({
         api<Record<string, unknown>>(
           config.endpoints.slaTicketGet,
           { ticket_id: row.ticket_id },
-          "POST",
+          "GET",
           session.accessToken,
         ),
         api<{ history: Record<string, unknown>[] }>(
           config.endpoints.slaHistory,
           { ticket_id: row.ticket_id },
-          "POST",
+          "GET",
           session.accessToken,
         ),
       ]);

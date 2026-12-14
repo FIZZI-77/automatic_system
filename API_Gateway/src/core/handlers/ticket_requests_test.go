@@ -232,12 +232,8 @@ func TestTicketHandlerListIncidentRequestsAggregatesAllPages(t *testing.T) {
 		},
 	}
 	handler := NewTicketHandler(client, nil, nil, nil)
-	recorder, ctx := ticketRequestContext(
-		t,
-		userID,
-		[]string{"admin"},
-		`{"incident_id":"`+incidentID+`","limit":1,"offset":1}`,
-	)
+	recorder, ctx := ticketRequestContext(t, userID, []string{"admin"}, "")
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/tickets/requests/list?incident_id="+incidentID+"&limit=1&offset=1", nil)
 
 	handler.ListIncidentRequests(ctx)
 

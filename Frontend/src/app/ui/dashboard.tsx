@@ -131,7 +131,7 @@ export function DashboardV2({
             }>(
               config.endpoints.workingDepartment,
               { user_id: session.user?.user_id },
-              "POST",
+              "GET",
               session.accessToken,
             );
             if (!resolved.can_operate || !resolved.department_id)
@@ -179,7 +179,7 @@ export function DashboardV2({
               sort_by: "created_at",
               sort_order: "desc",
             },
-            "POST",
+            "GET",
             session.accessToken,
           );
           if (active) {
@@ -203,13 +203,13 @@ export function DashboardV2({
                 sort_by: "created_at",
                 sort_order: "desc",
               },
-              "POST",
+              "GET",
               session.accessToken,
             ),
             api<{ brigade: BrigadeRecord }>(
               config.endpoints.brigadeByUser,
               { user_id: session.user?.user_id, only_active: true },
-              "POST",
+              "GET",
               session.accessToken,
             ).catch(() => undefined),
           ]);
@@ -244,7 +244,7 @@ export function DashboardV2({
                   offset: 0,
                   order: "desc",
                 },
-                "POST",
+                "GET",
                 session.accessToken,
               ).catch(() => ({ positions: [] })),
             ]);
@@ -304,13 +304,13 @@ export function DashboardV2({
                 sort_order: "desc",
                 ...departmentFilter,
               },
-              "POST",
+              "GET",
               session.accessToken,
             ),
             api<{ brigades: BrigadeRecord[] }>(
               config.endpoints.brigadesList,
               { limit: 100, offset: 0, ...departmentFilter },
-              "POST",
+              "GET",
               session.accessToken,
             ).catch(() => ({ brigades: [] })),
             api<{ avg_response_seconds: number }>(
@@ -366,7 +366,7 @@ export function DashboardV2({
                       offset: 0,
                       order: "desc",
                     },
-                    "POST",
+                    "GET",
                     session.accessToken,
                   );
                   return result.positions || [];
@@ -406,7 +406,7 @@ export function DashboardV2({
               }>(
                 config.endpoints.brigadeZonesList,
                 { brigade_id: brigade.id, active: true },
-                "POST",
+                "GET",
                 session.accessToken,
               );
               return result.zones || [];
@@ -481,7 +481,7 @@ export function DashboardV2({
       opened: async (signal) => {
         const previous = latest;
         const { notifications } = await api<{ notifications?: Incoming[] }>(
-          config.endpoints.notifications, { unread_only: true, limit: 1 }, "POST",
+          config.endpoints.notifications, { unread_only: true, limit: 1 }, "GET",
           session.accessToken, { signal },
         );
         if (signal.aborted) return;

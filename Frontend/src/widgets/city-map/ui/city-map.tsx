@@ -408,7 +408,7 @@ export function CityMap({
     api<{ departments: Department[] }>(
       config.endpoints.departmentsList,
       { limit: 100, offset: 0 },
-      "POST",
+      "GET",
       session.accessToken,
     )
       .then((payload) => {
@@ -507,7 +507,7 @@ export function CityMap({
         type: assetTypes[selectedInfrastructure.category],
         limit: 20,
       },
-      "POST",
+      "GET",
       session.accessToken,
     )
       .then((result) => {
@@ -569,7 +569,7 @@ export function CityMap({
         }>(
           config.endpoints.workingDepartment,
           { user_id: session.user?.user_id },
-          "POST",
+          "GET",
           session.accessToken,
         );
         if (resolved.can_operate) departmentId = resolved.department_id;
@@ -630,7 +630,7 @@ export function CityMap({
         ? api<{ routes: Array<{ encoded_polyline: string }> }>(
             config.endpoints.routesList,
             { ticket_id: routePair.destination.id, limit: 10, offset: 0 },
-            "POST",
+            "GET",
             session.accessToken,
           )
             .then(

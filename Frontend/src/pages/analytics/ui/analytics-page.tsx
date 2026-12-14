@@ -458,7 +458,7 @@ export function AnalyticsPage({
           api<ProjectionHealth>(
             config.endpoints.analyticsProjectionHealth,
             {},
-            "POST",
+            "GET",
             session.accessToken,
           ),
           api<{ items: DispatchOperation[] }>(
@@ -580,13 +580,13 @@ export function AnalyticsPage({
       api<{ departments: Array<{ id: string; name: string }> }>(
         config.endpoints.departmentsList,
         { limit: 100, offset: 0 },
-        "POST",
+        "GET",
         session.accessToken,
       ),
       api<{ categories: Array<{ id: string; name: string }> }>(
         config.endpoints.ticketCategoriesList,
         { limit: 100, offset: 0 },
-        "POST",
+        "GET",
         session.accessToken,
       ),
     ])

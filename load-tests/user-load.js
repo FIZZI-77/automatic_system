@@ -110,8 +110,8 @@ export default function () {
   const responses = http.batch([
     ["GET", `${baseUrl}/health`, null, { tags: { operation: "health" } }],
     ["GET", `${baseUrl}/auth/me`, null, { headers: jsonHeaders(current.token), tags: { operation: "auth_me" } }],
-    ["POST", `${baseUrl}/departments/list`, JSON.stringify({ limit: 20, offset: 0 }), { headers: jsonHeaders(current.token), tags: { operation: "departments_list" } }],
-    ["POST", `${baseUrl}/ticket-categories/list`, JSON.stringify({ limit: 20, offset: 0 }), { headers: jsonHeaders(current.token), tags: { operation: "categories_list" } }],
+    ["GET", `${baseUrl}/departments/list?limit=20&offset=0`, null, { headers: jsonHeaders(current.token), tags: { operation: "departments_list" } }],
+    ["GET", `${baseUrl}/ticket-categories/list?limit=20&offset=0`, null, { headers: jsonHeaders(current.token), tags: { operation: "categories_list" } }],
   ]);
 
   check(responses[0], { "health ok": (r) => r.status === 200 });

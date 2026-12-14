@@ -201,7 +201,7 @@ export function BrigadeZones({
           ? config.endpoints.brigadeZonesUpdate
           : config.endpoints.brigadeZonesCreate,
         editingId ? { id: editingId, ...payload } : payload,
-        "POST",
+        editingId ? "PATCH" : "POST",
         session.accessToken,
       );
       record.id = result.zone?.id || record.id;
@@ -225,7 +225,7 @@ export function BrigadeZones({
       await api(
         config.endpoints.brigadeZonesDelete,
         { id: zone.id },
-        "POST",
+        "DELETE",
         session.accessToken,
       );
     onDeleted(zone.id);

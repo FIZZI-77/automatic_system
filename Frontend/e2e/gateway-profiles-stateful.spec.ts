@@ -1,3 +1,4 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { gatewayUrl } from "./support/environment";
@@ -48,8 +49,8 @@ test.describe("Profiles API: профили, сертификации и skill g
   test("все profile mutations сохраняют и изменяют ожидаемые строки", async ({
     request,
   }) => {
-    const post = async (path: string, data: unknown = {}) => {
-      const response = await request.post(`${gatewayUrl}${path}`, {
+    const callGateway = async (path: string, data: unknown = {}) => {
+      const response = await gatewayRequest(request, path, {
         headers: bearer(admin.token),
         data,
       });
@@ -70,13 +71,13 @@ test.describe("Profiles API: профили, сертификации и skill g
     );
     expect(
       (
-        await post("/user-profiles/create", { full_name: "missing user" })
+        await callGateway("/user-profiles/create", { full_name: "missing user" })
       ).response.status(),
     ).toBe(400);
     expect(
       queryPlatformPostgres("profile_db", "SELECT count(*) FROM user_profiles"),
     ).toBe(profilesBefore);
-    const createdProfile = await post("/user-profiles/create", {
+    const createdProfile = await callGateway("/user-profiles/create", {
       user_id: admin.userID,
       full_name: "E2E explicit profile",
       preferred_contact_method: "email",
@@ -95,7 +96,7 @@ test.describe("Profiles API: профили, сертификации и skill g
     expect(userProfileID).not.toBe("");
     expect(
       (
-        await post("/user-profiles/get-by-user", { user_id: admin.userID })
+        await callGateway("/user-profiles/get-by-user", { user_id: admin.userID })
       ).response.status(),
     ).toBe(200);
     expect(
@@ -107,7 +108,7 @@ test.describe("Profiles API: профили, сертификации и skill g
     ).toBe(200);
     expect(
       (
-        await post("/user-profiles/update", {
+        await callGateway("/user-profiles/update", {
           id: userProfileID,
           full_name: "E2E Profile Updated",
           preferred_contact_method: "push",
@@ -121,7 +122,7 @@ test.describe("Profiles API: профили, сертификации и skill g
       ),
     ).toBe("E2E Profile Updated");
 
-    const work = await post("/work-profiles/create", {
+    const work = await callGateway("/work-profiles/create", {
       user_profile_id: userProfileID,
       department_id: dep1,
       employee_number: `E2E-${suffix}`,
@@ -131,12 +132,12 @@ test.describe("Profiles API: профили, сертификации и skill g
     workProfileID = work.body.details.work_profile.id;
     expect(
       (
-        await post("/work-profiles/get-by-user", { user_id: admin.userID })
+        await callGateway("/work-profiles/get-by-user", { user_id: admin.userID })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post("/work-profiles/update", {
+        await callGateway("/work-profiles/update", {
           id: workProfileID,
           position: "E2E senior worker",
         })
@@ -144,7 +145,7 @@ test.describe("Profiles API: профили, сертификации и skill g
     ).toBe(200);
     expect(
       (
-        await post("/work-profiles/set-status", {
+        await callGateway("/work-profiles/set-status", {
           id: workProfileID,
           status: "active",
           reason: "e2e",
@@ -153,14 +154,14 @@ test.describe("Profiles API: профили, сертификации и skill g
     ).toBe(200);
     expect(
       (
-        await post("/profile-checks/resolve-working-department", {
+        await callGateway("/profile-checks/resolve-working-department", {
           user_id: admin.userID,
         })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post("/work-profiles/change-department", {
+        await callGateway("/work-profiles/change-department", {
           id: workProfileID,
           department_id: dep2,
           reason: "e2e",
@@ -175,7 +176,7 @@ test.describe("Profiles API: профили, сертификации и skill g
     ).toBe(dep2);
     expect(
       (
-        await post("/work-profiles/status-history", {
+        await callGateway("/work-profiles/status-history", {
           work_profile_id: workProfileID,
           limit: 20,
           offset: 0,
@@ -183,7 +184,7 @@ test.describe("Profiles API: профили, сертификации и skill g
       ).response.status(),
     ).toBe(200);
 
-    const ct = await post("/certification-types/create", {
+    const ct = await callGateway("/certification-types/create", {
       code: `E2E_${suffix}`,
       name: "E2E certification",
       default_validity_days: 365,
@@ -193,7 +194,7 @@ test.describe("Profiles API: профили, сертификации и skill g
     certificationTypeID = ct.body.certification_type.id;
     expect(
       (
-        await post("/certification-types/update", {
+        await callGateway("/certification-types/update", {
           id: certificationTypeID,
           name: "E2E certification updated",
         })
@@ -201,7 +202,7 @@ test.describe("Profiles API: профили, сертификации и skill g
     ).toBe(200);
     expect(
       (
-        await post("/certification-type-skills/add", {
+        await callGateway("/certification-type-skills/add", {
           certification_type_id: certificationTypeID,
           skill_id: skillID,
           proficiency_level: "expert",
@@ -216,7 +217,7 @@ test.describe("Profiles API: профили, сертификации и skill g
     ).toBe("1");
 
     const upload = async (number: string) =>
-      post("/work-profile-certifications/upload", {
+      callGateway("/work-profile-certifications/upload", {
         work_profile_id: workProfileID,
         certification_type_id: certificationTypeID,
         certificate_number: number,
@@ -229,12 +230,12 @@ test.describe("Profiles API: профили, сертификации и skill g
     const verifiedID = verified.body.certification.id;
     expect(
       (
-        await post("/work-profile-certifications/verify", { id: verifiedID })
+        await callGateway("/work-profile-certifications/verify", { id: verifiedID })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post("/work-profile-certifications/revoke", {
+        await callGateway("/work-profile-certifications/revoke", {
           id: verifiedID,
           reason: "e2e",
         })
@@ -244,7 +245,7 @@ test.describe("Profiles API: профили, сертификации и skill g
     expect(rejected.response.status()).toBe(201);
     expect(
       (
-        await post("/work-profile-certifications/reject", {
+        await callGateway("/work-profile-certifications/reject", {
           id: rejected.body.certification.id,
           rejection_reason: "e2e",
         })
@@ -252,11 +253,11 @@ test.describe("Profiles API: профили, сертификации и skill g
     ).toBe(200);
     expect(
       (
-        await post("/work-profile-certifications/expire", { limit: 20 })
+        await callGateway("/work-profile-certifications/expire", { limit: 20 })
       ).response.status(),
     ).toBe(200);
 
-    const grant = await post("/work-profile-skills/grant-manual", {
+    const grant = await callGateway("/work-profile-skills/grant-manual", {
       work_profile_id: workProfileID,
       skill_id: skillID,
       proficiency_level: "expert",
@@ -265,7 +266,7 @@ test.describe("Profiles API: профили, сертификации и skill g
     expect(grant.response.status(), JSON.stringify(grant.body)).toBe(201);
     expect(
       (
-        await post("/work-profile-skills/revoke", {
+        await callGateway("/work-profile-skills/revoke", {
           id: grant.body.skill_grant.id,
           reason: "e2e",
         })
@@ -273,7 +274,7 @@ test.describe("Profiles API: профили, сертификации и skill g
     ).toBe(200);
     expect(
       (
-        await post("/certification-type-skills/remove", {
+        await callGateway("/certification-type-skills/remove", {
           certification_type_id: certificationTypeID,
           skill_id: skillID,
         })
@@ -281,7 +282,7 @@ test.describe("Profiles API: профили, сертификации и skill g
     ).toBe(200);
     expect(
       (
-        await post("/work-profiles/deactivate", {
+        await callGateway("/work-profiles/deactivate", {
           id: workProfileID,
           reason: "e2e",
         })

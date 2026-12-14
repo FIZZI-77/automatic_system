@@ -51,25 +51,35 @@ func TestGenerateFromGatewayCode(t *testing.T) {
 	}
 
 	withoutBody := map[string]bool{
-		"/analytics/projections/health":  true,
-		"/auth/logout":                   true,
-		"/auth/logout-all":               true,
-		"/notifications/preferences/get": true,
-		"/notifications/read-all":        true,
+		"/auth/logout":            true,
+		"/auth/logout-all":        true,
+		"/notifications/read-all": true,
 	}
 	for path, methods := range doc.Paths {
-		post, ok := methods["post"]
-
-		if !ok {
-			continue
+		for method, raw := range methods {
+			operation := raw.(map[string]any)
+			query := method == "get" || method == "delete"
+			if (operation["requestBody"] == nil) != (query || withoutBody[path]) {
+				t.Errorf("%s %s has incorrect JSON request body", method, path)
+			}
+			if !query && operation["parameters"] != nil {
+				t.Errorf("unexpected query parameters on %s %s", method, path)
+			}
 		}
-
-		operation := post.(map[string]any)
-
-		if (operation["requestBody"] == nil) != withoutBody[path] {
-			t.Errorf("%s has incorrect JSON request body", path)
+	}
+	for path, method := range map[string]string{
+		"/tickets/get": "get", "/tickets/list": "get", "/departments/delete": "delete",
+		"/tickets/update": "patch", "/brigade-schedules/set": "put", "/tickets/create": "post",
+	} {
+		if doc.Paths[path][method] == nil {
+			t.Fatalf("expected %s %s", method, path)
 		}
-
+	}
+	get := doc.Paths["/tickets/get"]["get"].(map[string]any)
+	id := get["parameters"].([]any)[0].(map[string]any)
+	if id["name"] != "ticket_id" || id["in"] != "query" || id["required"] != true ||
+		id["schema"].(map[string]any)["format"] != "uuid" {
+		t.Fatalf("incorrect ticket_id parameter: %v", id)
 	}
 	sla := doc.Paths["/sla/rules/create"]["post"].(map[string]any)
 	requestBody := sla["requestBody"].(map[string]any)

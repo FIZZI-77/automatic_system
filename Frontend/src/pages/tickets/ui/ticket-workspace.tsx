@@ -142,7 +142,7 @@ export function TicketWorkspace({
               limit, offset, sort_by: "created_at", sort_order: "desc",
               ...(departmentID ? { department_id: departmentID } : {}),
             },
-            "POST",
+            "GET",
             session.accessToken,
             { signal: controller.signal },
           );
@@ -241,7 +241,7 @@ export function TicketWorkspace({
       const result = await api<{ ticket: Ticket }>(
         config.endpoints.ticketsGet,
         { ticket_id: ticket.id },
-        "POST",
+        "GET",
         session.accessToken,
       );
       setSelected((current) =>
@@ -259,7 +259,7 @@ export function TicketWorkspace({
     const result = await api<IncidentComposition>(
       config.endpoints.ticketRequestsList,
       { incident_id: incidentID, limit: 100, offset: 0 },
-      "POST",
+      "GET",
       session.accessToken,
     );
 
@@ -277,7 +277,7 @@ export function TicketWorkspace({
     api<IncidentComposition>(
       config.endpoints.ticketRequestsList,
       { incident_id: selectedIncidentID, limit: 100, offset: 0 },
-      "POST",
+      "GET",
       session.accessToken,
     )
       .then((result) => {
@@ -304,7 +304,7 @@ export function TicketWorkspace({
     const ids = compositionDepartments.split(",");
     void Promise.allSettled(ids.map(async (id) => {
       const { department } = await api<{ department: { name: string } }>(
-        config.endpoints.departmentsGet, { id }, "POST", session.accessToken, { signal: controller.signal },
+        config.endpoints.departmentsGet, { id }, "GET", session.accessToken, { signal: controller.signal },
       );
       return [id, department.name] as const;
     })).then((results) => {
@@ -445,7 +445,7 @@ export function TicketWorkspace({
         const response = await api<{ files: StoredFile[] }>(
           config.endpoints.filesList,
           { resource_type: "work_report", resource_id: report.id },
-          "POST",
+          "GET",
           session.accessToken,
         );
         return [report.id, response.files || []] as const;
@@ -457,7 +457,7 @@ export function TicketWorkspace({
       reportPoll = setTimeout(async () => {
         try {
           const result = await api<{ reports: WorkReport[] }>(
-            config.endpoints.ticketReportsList, { ticket_id: ticketID }, "POST", session.accessToken,
+            config.endpoints.ticketReportsList, { ticket_id: ticketID }, "GET", session.accessToken,
           );
           if (!active) return;
           const updated = result.reports || [];
@@ -475,13 +475,13 @@ export function TicketWorkspace({
           api<{ reports: WorkReport[] }>(
             config.endpoints.ticketReportsList,
             { ticket_id: selected.id },
-            "POST",
+            "GET",
             session.accessToken,
           ),
           api<{ history: TicketHistory[] }>(
             config.endpoints.ticketsHistory,
             { ticket_id: selected.id, limit: 100, offset: 0 },
-            "POST",
+            "GET",
             session.accessToken,
           ),
         ]);
@@ -516,7 +516,7 @@ export function TicketWorkspace({
     api<TicketFeedback>(
       config.endpoints.ticketFeedbackGet,
       { ticket_id: selected.id },
-      "POST",
+      "GET",
       session.accessToken,
     )
       .then((value) => {
@@ -585,7 +585,7 @@ export function TicketWorkspace({
     api<{ candidates: DispatchCandidate[] }>(
       config.endpoints.dispatchPreview,
       { ticket_id: selected.id, limit: 100 },
-      "POST",
+      "GET",
       session.accessToken,
     )
       .then((result) => {
@@ -623,7 +623,7 @@ export function TicketWorkspace({
             changed_by: session.user?.user_id,
             comment: "Изменено из рабочего окна",
           },
-          "POST",
+          "PATCH",
           session.accessToken,
         );
         updated = result.ticket;
@@ -840,7 +840,7 @@ export function TicketWorkspace({
           const current = await api<{ ticket: Ticket }>(
             config.endpoints.ticketsGet,
             { ticket_id: selected.id },
-            "POST",
+            "GET",
             session.accessToken,
             { signal: AbortSignal.timeout(6000) },
           ).catch(() => undefined);
@@ -901,7 +901,7 @@ export function TicketWorkspace({
         const result = await api<{ ticket: Ticket }>(
           config.endpoints.ticketsUpdate,
           payload,
-          "POST",
+          "PATCH",
           session.accessToken,
         );
         updated = result.ticket;
@@ -928,7 +928,7 @@ export function TicketWorkspace({
       const result = await api<{ download_url: string }>(
         config.endpoints.filesDownload,
         { file_id: file.id },
-        "POST",
+        "GET",
         session.accessToken,
       );
       window.open(result.download_url, "_blank", "noopener,noreferrer");
@@ -945,7 +945,7 @@ export function TicketWorkspace({
       await api(
         config.endpoints.filesDelete,
         { file_id: file.id },
-        "POST",
+        "DELETE",
         session.accessToken,
       );
       setReportFiles((current) => ({

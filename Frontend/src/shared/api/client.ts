@@ -1,4 +1,5 @@
 import { config } from "@/shared/config";
+import { withQuery } from "./query";
 import type { Session } from "./types";
 
 const SESSION_KEY = "city-services-session";
@@ -133,17 +134,19 @@ export async function api<T>(
     token && stored?.accessToken && token !== "demo"
       ? stored.accessToken
       : token;
-  const send = () => fetch(`${config.apiBase}${path}`, {
+  const query = method === "GET" || method === "DELETE";
+  const url = config.apiBase + (query ? withQuery(path, body) : path);
+  const send = () => fetch(url, {
     method,
     signal: options?.signal,
     headers: {
-      "Content-Type": "application/json",
+      ...(!query ? { "Content-Type": "application/json" } : {}),
       ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {}),
       ...(options?.idempotencyKey
         ? { "X-Idempotency-Key": options.idempotencyKey }
         : {}),
     },
-    body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
+    body: query ? undefined : JSON.stringify(body ?? {}),
   });
   let response = await send();
   if (

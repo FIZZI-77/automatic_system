@@ -109,7 +109,7 @@ func (h *FileHandler) LinkFile(c *gin.Context) {
 func (h *FileHandler) GetDownloadURL(c *gin.Context) {
 	var req models.FileIDRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -139,7 +139,7 @@ func (h *FileHandler) GetDownloadURL(c *gin.Context) {
 func (h *FileHandler) ListResourceFiles(c *gin.Context) {
 	var req models.ListResourceFilesRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -170,7 +170,7 @@ func (h *FileHandler) ListResourceFiles(c *gin.Context) {
 func (h *FileHandler) DeleteFile(c *gin.Context) {
 	var req models.FileIDRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 

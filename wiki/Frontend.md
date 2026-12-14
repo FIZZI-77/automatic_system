@@ -19,7 +19,7 @@
   существующему инциденту. При неопределённом результате сохранения повтор с
   теми же данными использует тот же ключ идемпотентности.
 - Диспетчер и администратор могут открыть историю инцидентов в карточке
-  объекта. Список запрашивается через `POST /assets/incidents/list`.
+  объекта. Список запрашивается через `GET /assets/incidents/list`.
   [Создание обращения](https://github.com/FIZZI-77/automatic_system/blob/test/Frontend/app/create-ticket-page.tsx) · [Карточка объекта](https://github.com/FIZZI-77/automatic_system/blob/test/Frontend/app/assets-page.tsx)
 
 ## Зависимости

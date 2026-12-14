@@ -246,7 +246,7 @@ export function AuditPage({
           : {}),
         ...(auditFilters.to ? { to: `${auditFilters.to}T23:59:59Z` } : {}),
       },
-      "POST",
+      "GET",
       session.accessToken,
     )
       .then((result) => {
@@ -279,7 +279,7 @@ export function AuditPage({
       const result = await api<Record<string, unknown>>(
           config.endpoints.auditGet,
           { id: item.id },
-          "POST",
+          "GET",
           session.accessToken,
         ),
         entry = (

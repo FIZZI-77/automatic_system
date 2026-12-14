@@ -34,10 +34,10 @@ export function workload(fixtures) {
   if (selector < 6) {
     const body = { limit: 50, sort_by: 'created_at', sort_order: 'desc' };
     if (departmentID) body.department_id = departmentID;
-    request('POST', '/tickets/list', body, headers);
+    request('GET', '/tickets/list', body, headers);
   } else if (selector < 9) {
-    request('POST', '/tickets/get', { ticket_id: ticketID }, headers);
+    request('GET', '/tickets/get', { ticket_id: ticketID }, headers);
   } else {
-    request('POST', '/tickets/status-history', { ticket_id: ticketID, limit: 50 }, headers);
+    request('GET', '/tickets/status-history', { ticket_id: ticketID, limit: 50 }, headers);
   }
 }

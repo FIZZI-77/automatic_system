@@ -29,7 +29,7 @@ func NewDispatchHandler(client dispatchv1.DispatchServiceClient, profile profile
 func (h *DispatchHandler) Preview(c *gin.Context) {
 	var in models.PreviewDispatchRequest
 
-	if !bindJSON(c, &in) {
+	if !bindQuery(c, &in) {
 		return
 	}
 
@@ -127,12 +127,12 @@ func (h *DispatchHandler) Auto(c *gin.Context) {
 	dispatchResponse(c, http.StatusCreated, err, out)
 }
 
-// Get разбирает ID операции из JSON, проверяет рабочий профиль и запрашивает
+// Get разбирает ID операции из строки запроса, проверяет рабочий профиль и запрашивает
 // операцию у Dispatch Service; при успехе возвращает HTTP 200.
 func (h *DispatchHandler) Get(c *gin.Context) {
 	var in models.GetDispatchRequest
 
-	if !bindJSON(c, &in) {
+	if !bindQuery(c, &in) {
 		return
 	}
 
@@ -144,12 +144,12 @@ func (h *DispatchHandler) Get(c *gin.Context) {
 	dispatchResponse(c, http.StatusOK, err, out)
 }
 
-// List преобразует необязательные фильтры и пагинацию из JSON, проверяет рабочий
+// List преобразует необязательные фильтры и пагинацию из строки запроса, проверяет рабочий
 // профиль и возвращает ответ ListDispatches с HTTP 200 через dispatchResponse.
 func (h *DispatchHandler) List(c *gin.Context) {
 	var in models.ListDispatchesRequest
 
-	if !bindJSON(c, &in) {
+	if !bindQuery(c, &in) {
 		return
 	}
 

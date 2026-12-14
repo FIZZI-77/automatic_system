@@ -1,3 +1,4 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -50,7 +51,7 @@ function requestFor(
   return request.fetch(`${gatewayUrl}${operation.path}`, {
     method: operation.method.toUpperCase(),
     headers,
-    data: operation.method === "get" ? undefined : {},
+    data: ["get", "delete"].includes(operation.method) ? undefined : {},
   });
 }
 
@@ -129,7 +130,7 @@ test.describe("Полный security sweep маршрутов API Gateway", () =
     ] as const;
 
     for (const [route, data] of cases) {
-      const response = await request.post(`${gatewayUrl}${route}`, { data });
+      const response = await gatewayRequest(request, route, { data });
       expect(
         [400, 401, 403, 422],
         `${route}: ${response.status()} ${await response.text()}`,

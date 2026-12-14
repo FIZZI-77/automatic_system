@@ -85,13 +85,13 @@ export default function (user) {
 
   if (includeBusiness) {
     requests.push(
-      ["POST", `${baseUrl}/tickets/list`, JSON.stringify({ limit: 20, offset: 0 }), { headers }],
-      ["POST", `${baseUrl}/departments/list`, JSON.stringify({ limit: 20, offset: 0 }), { headers }],
-      ["POST", `${baseUrl}/ticket-categories/list`, JSON.stringify({ limit: 20, offset: 0 }), { headers }],
+      ["GET", `${baseUrl}/tickets/list?limit=20&offset=0`, null, { headers }],
+      ["GET", `${baseUrl}/departments/list?limit=20&offset=0`, null, { headers }],
+      ["GET", `${baseUrl}/ticket-categories/list?limit=20&offset=0`, null, { headers }],
     );
     if (includeRestricted) {
       requests.push(
-        ["POST", `${baseUrl}/brigades/list`, JSON.stringify({ limit: 20, offset: 0 }), { headers }],
+        ["GET", `${baseUrl}/brigades/list?limit=20&offset=0`, null, { headers }],
       );
     }
   }

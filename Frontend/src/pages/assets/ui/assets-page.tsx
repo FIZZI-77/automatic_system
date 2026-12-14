@@ -217,7 +217,7 @@ export function AssetsPage({
     void api<{ incidents: AssetIncident[]; total: number }>(
       config.endpoints.assetsIncidentsList,
       { asset_id: assetID, limit: 20, offset: historyOffset },
-      "POST",
+      "GET",
       session.accessToken,
       { signal: controller.signal },
     ).then((history) => {
@@ -278,7 +278,7 @@ export function AssetsPage({
             Object.entries(assetFilters).filter(([, value]) => value),
           ),
         },
-        "POST",
+        "GET",
         session.accessToken,
       );
       setAssets(
@@ -342,7 +342,7 @@ export function AssetsPage({
       await api(
         config.endpoints.assetsUpdate,
         payload,
-        "POST",
+        "PATCH",
         session.accessToken,
       );
     const next = {
@@ -364,7 +364,7 @@ export function AssetsPage({
       await api(
         config.endpoints.assetsStatus,
         { asset_id: selected.id, status, reason: "Изменено из реестра" },
-        "POST",
+        "PATCH",
         session.accessToken,
       );
     setAssets((items) =>
@@ -465,7 +465,7 @@ export function AssetsPage({
         : await api<Dict>(
             config.endpoints.assetsPrediction,
             { asset_id: selected.id },
-            "POST",
+            "GET",
             session.accessToken,
           ),
     );
@@ -494,7 +494,7 @@ export function AssetsPage({
             radius_meters: 5000,
             limit: 100,
           },
-          "POST",
+          "GET",
           session.accessToken,
         );
     setDetailsKind("other");
@@ -511,7 +511,7 @@ export function AssetsPage({
             limit: 100,
             offset: 0,
           },
-          "POST",
+          "GET",
           session.accessToken,
         );
     setDetailsKind("other");

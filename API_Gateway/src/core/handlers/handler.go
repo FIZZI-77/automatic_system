@@ -2,16 +2,36 @@ package handlers
 
 import (
 	"context"
+	"gateway/models"
 	"gateway/src/core/middleware"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+// bindQuery использует те же имена полей и правила валидации, что и JSON-модели.
+// Массивы передаются повторением параметра в URL.
+func bindQuery(c *gin.Context, req any) bool {
+	values, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err == nil {
+		err = binding.MapFormWithTag(req, values, "json")
+	}
+	if err == nil {
+		err = binding.Validator.ValidateStruct(req)
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse{Error: err.Error()})
+		return false
+	}
+	return true
+}
 
 // handleGRPCError переводит gRPC-коды в HTTP-статусы и локализованный JSON ошибки,
 // скрывая исходный текст. Конфликты состояния дают 409, таймаут сервиса — 504,
@@ -245,23 +265,23 @@ func (h *Handler) InitRouters() *gin.Engine {
 		privateTickets.POST("/requests/create", h.ticketHandler.CreateRequest)
 		privateTickets.POST("/requests/attach", h.ticketHandler.AttachRequest)
 		privateTickets.POST("/requests/detach", h.ticketHandler.DetachRequest)
-		privateTickets.POST("/requests/list", h.ticketHandler.ListIncidentRequests)
+		privateTickets.GET("/requests/list", h.ticketHandler.ListIncidentRequests)
 		privateTickets.POST("/integrations/register", h.ticketHandler.RegisterIntegration)
-		privateTickets.POST("/integrations/list", h.ticketHandler.ListIntegrations)
-		privateTickets.POST("/integrations/set-active", h.ticketHandler.SetIntegrationActive)
+		privateTickets.GET("/integrations/list", h.ticketHandler.ListIntegrations)
+		privateTickets.PATCH("/integrations/set-active", h.ticketHandler.SetIntegrationActive)
 		privateTickets.POST("/integrations/rotate-secret", h.ticketHandler.RotateIntegrationSecret)
-		privateTickets.POST("/get", h.ticketHandler.GetTicket)
-		privateTickets.POST("/list", h.ticketHandler.ListTicket)
-		privateTickets.POST("/update", h.ticketHandler.UpdateTicket)
+		privateTickets.GET("/get", h.ticketHandler.GetTicket)
+		privateTickets.GET("/list", h.ticketHandler.ListTicket)
+		privateTickets.PATCH("/update", h.ticketHandler.UpdateTicket)
 		privateTickets.POST("/assign-brigade", h.ticketHandler.AssignBrigade)
-		privateTickets.POST("/change-status", h.ticketHandler.ChangeTicketStatus)
+		privateTickets.PATCH("/change-status", h.ticketHandler.ChangeTicketStatus)
 		privateTickets.POST("/cancel", h.ticketHandler.CancelTicket)
 		privateTickets.POST("/complete", h.ticketHandler.CompleteTicket)
-		privateTickets.POST("/status-history", h.ticketHandler.GetTicketStatusHistory)
+		privateTickets.GET("/status-history", h.ticketHandler.GetTicketStatusHistory)
 		privateTickets.POST("/reports/create", h.ticketHandler.CreateWorkReport)
-		privateTickets.POST("/reports/list", h.ticketHandler.ListWorkReports)
+		privateTickets.GET("/reports/list", h.ticketHandler.ListWorkReports)
 		privateTickets.POST("/feedback/submit", h.ticketHandler.SubmitFeedback)
-		privateTickets.POST("/feedback/get", h.ticketHandler.GetFeedback)
+		privateTickets.GET("/feedback/get", h.ticketHandler.GetFeedback)
 	}
 
 	publicTicketIntegrations := router.Group("/integrations/tickets")
@@ -275,42 +295,42 @@ func (h *Handler) InitRouters() *gin.Engine {
 		privateFiles.POST("/uploads/create", h.fileHandler.CreateUpload)
 		privateFiles.POST("/uploads/confirm", h.fileHandler.ConfirmUpload)
 		privateFiles.POST("/link", h.fileHandler.LinkFile)
-		privateFiles.POST("/download-url", h.fileHandler.GetDownloadURL)
-		privateFiles.POST("/list", h.fileHandler.ListResourceFiles)
-		privateFiles.POST("/delete", h.fileHandler.DeleteFile)
+		privateFiles.GET("/download-url", h.fileHandler.GetDownloadURL)
+		privateFiles.GET("/list", h.fileHandler.ListResourceFiles)
+		privateFiles.DELETE("/delete", h.fileHandler.DeleteFile)
 	}
 	privateSLA := router.Group("/sla")
 	privateSLA.Use(h.authMiddleware.Handle())
 	{
 		privateSLA.POST("/rules/create", h.slaHandler.CreateRule)
-		privateSLA.POST("/rules/update", h.slaHandler.UpdateRule)
-		privateSLA.POST("/rules/delete", h.slaHandler.DeleteRule)
-		privateSLA.POST("/rules/get", h.slaHandler.GetRule)
-		privateSLA.POST("/rules/list", h.slaHandler.ListRules)
-		privateSLA.POST("/tickets/get", h.slaHandler.GetTicketSLA)
-		privateSLA.POST("/tickets/list", h.slaHandler.ListTicketSLAs)
-		privateSLA.POST("/history/list", h.slaHandler.ListHistory)
+		privateSLA.PATCH("/rules/update", h.slaHandler.UpdateRule)
+		privateSLA.DELETE("/rules/delete", h.slaHandler.DeleteRule)
+		privateSLA.GET("/rules/get", h.slaHandler.GetRule)
+		privateSLA.GET("/rules/list", h.slaHandler.ListRules)
+		privateSLA.GET("/tickets/get", h.slaHandler.GetTicketSLA)
+		privateSLA.GET("/tickets/list", h.slaHandler.ListTicketSLAs)
+		privateSLA.GET("/history/list", h.slaHandler.ListHistory)
 	}
 	router.GET("/notifications/ws", h.authMiddleware.HandleWebSocket(), h.notificationHandler.WebSocket)
 	privateNotifications := router.Group("/notifications")
 	privateNotifications.Use(h.authMiddleware.Handle())
 	{
-		privateNotifications.POST("/list", h.notificationHandler.List)
-		privateNotifications.POST("/read", h.notificationHandler.MarkRead)
-		privateNotifications.POST("/read-all", h.notificationHandler.MarkAllRead)
-		privateNotifications.POST("/preferences/get", h.notificationHandler.GetPreferences)
-		privateNotifications.POST("/preferences/update", h.notificationHandler.UpdatePreferences)
+		privateNotifications.GET("/list", h.notificationHandler.List)
+		privateNotifications.PATCH("/read", h.notificationHandler.MarkRead)
+		privateNotifications.PATCH("/read-all", h.notificationHandler.MarkAllRead)
+		privateNotifications.GET("/preferences/get", h.notificationHandler.GetPreferences)
+		privateNotifications.PATCH("/preferences/update", h.notificationHandler.UpdatePreferences)
 		privateNotifications.POST("/devices/register", h.notificationHandler.RegisterDevice)
-		privateNotifications.POST("/devices/delete", h.notificationHandler.DeleteDevice)
-		privateNotifications.POST("/templates/upsert", h.notificationHandler.UpsertTemplate)
-		privateNotifications.POST("/templates/list", h.notificationHandler.ListTemplates)
-		privateNotifications.POST("/deliveries/list", h.notificationHandler.ListDeliveries)
+		privateNotifications.DELETE("/devices/delete", h.notificationHandler.DeleteDevice)
+		privateNotifications.PUT("/templates/upsert", h.notificationHandler.UpsertTemplate)
+		privateNotifications.GET("/templates/list", h.notificationHandler.ListTemplates)
+		privateNotifications.GET("/deliveries/list", h.notificationHandler.ListDeliveries)
 	}
 	privateAudit := router.Group("/audit")
 	privateAudit.Use(h.authMiddleware.Handle())
 	{
-		privateAudit.POST("/get", h.auditHandler.Get)
-		privateAudit.POST("/list", h.auditHandler.List)
+		privateAudit.GET("/get", h.auditHandler.Get)
+		privateAudit.GET("/list", h.auditHandler.List)
 	}
 	privateAnalytics := router.Group("/analytics")
 	privateAnalytics.Use(h.authMiddleware.Handle())
@@ -327,7 +347,7 @@ func (h *Handler) InitRouters() *gin.Engine {
 		privateAnalytics.POST("/dispatch/funnel", h.analyticsHandler.AssignmentFunnel)
 		privateAnalytics.POST("/dispatch/effectiveness", h.analyticsHandler.DispatchEffectiveness)
 		privateAnalytics.POST("/operations/insights", h.analyticsHandler.OperationalInsights)
-		privateAnalytics.POST("/projections/health", h.analyticsHandler.ProjectionHealth)
+		privateAnalytics.GET("/projections/health", h.analyticsHandler.ProjectionHealth)
 		privateAnalytics.POST("/dispatch/operations", h.analyticsHandler.DispatchOperations)
 		privateAnalytics.POST("/brigades/performance", h.analyticsHandler.BrigadePerformance)
 		privateAnalytics.POST("/departments/performance", h.analyticsHandler.DepartmentPerformance)
@@ -337,29 +357,29 @@ func (h *Handler) InitRouters() *gin.Engine {
 	{
 		privateReports.POST("/create", h.reportHandler.Create)
 		privateReports.POST("/completion/create", h.reportHandler.CreateCompletion)
-		privateReports.POST("/get", h.reportHandler.Get)
-		privateReports.POST("/list", h.reportHandler.List)
+		privateReports.GET("/get", h.reportHandler.Get)
+		privateReports.GET("/list", h.reportHandler.List)
 		privateReports.POST("/cancel", h.reportHandler.Cancel)
 		privateReports.POST("/retry", h.reportHandler.Retry)
-		privateReports.POST("/download-url", h.reportHandler.Download)
+		privateReports.GET("/download-url", h.reportHandler.Download)
 	}
 	privateAssets := router.Group("/assets")
 	privateAssets.Use(h.authMiddleware.Handle())
 	{
 		privateAssets.POST("/create", h.assetHandler.Create)
-		privateAssets.POST("/get", h.assetHandler.Get)
-		privateAssets.POST("/resolve", h.assetHandler.Resolve)
-		privateAssets.POST("/update", h.assetHandler.Update)
-		privateAssets.POST("/list", h.assetHandler.List)
-		privateAssets.POST("/status", h.assetHandler.ChangeStatus)
-		privateAssets.POST("/nearby", h.assetHandler.Nearby)
+		privateAssets.GET("/get", h.assetHandler.Get)
+		privateAssets.GET("/resolve", h.assetHandler.Resolve)
+		privateAssets.PATCH("/update", h.assetHandler.Update)
+		privateAssets.GET("/list", h.assetHandler.List)
+		privateAssets.PATCH("/status", h.assetHandler.ChangeStatus)
+		privateAssets.GET("/nearby", h.assetHandler.Nearby)
 		privateAssets.POST("/incidents", h.assetHandler.Incident)
-		privateAssets.POST("/incidents/list", h.assetHandler.ListIncidents)
+		privateAssets.GET("/incidents/list", h.assetHandler.ListIncidents)
 		privateAssets.POST("/repairs", h.assetHandler.Repair)
 		privateAssets.POST("/inspections", h.assetHandler.Inspection)
-		privateAssets.POST("/prediction", h.assetHandler.Prediction)
+		privateAssets.GET("/prediction", h.assetHandler.Prediction)
 		privateAssets.POST("/maintenance/create", h.assetHandler.CreatePlan)
-		privateAssets.POST("/maintenance/due", h.assetHandler.DuePlans)
+		privateAssets.GET("/maintenance/due", h.assetHandler.DuePlans)
 		privateAssets.POST("/risks/recalculate", h.assetHandler.Recalculate)
 	}
 
@@ -367,103 +387,103 @@ func (h *Handler) InitRouters() *gin.Engine {
 	privateCategories.Use(h.authMiddleware.Handle())
 	{
 		privateCategories.POST("/create", h.ticketHandler.CreateCategory)
-		privateCategories.POST("/get", h.ticketHandler.GetCategory)
-		privateCategories.POST("/list", h.ticketHandler.ListCategories)
-		privateCategories.POST("/update", h.ticketHandler.UpdateCategory)
-		privateCategories.POST("/delete", h.ticketHandler.DeleteCategory)
+		privateCategories.GET("/get", h.ticketHandler.GetCategory)
+		privateCategories.GET("/list", h.ticketHandler.ListCategories)
+		privateCategories.PATCH("/update", h.ticketHandler.UpdateCategory)
+		privateCategories.DELETE("/delete", h.ticketHandler.DeleteCategory)
 	}
 
 	privateDepartments := router.Group("/departments")
 	privateDepartments.Use(h.authMiddleware.Handle())
 	{
 		privateDepartments.POST("/create", h.departmentHandler.CreateDepartment)
-		privateDepartments.POST("/get", h.departmentHandler.GetDepartmentByID)
-		privateDepartments.POST("/list", h.departmentHandler.ListDepartments)
-		privateDepartments.POST("/update", h.departmentHandler.UpdateDepartment)
-		privateDepartments.POST("/delete", h.departmentHandler.DeleteDepartment)
+		privateDepartments.GET("/get", h.departmentHandler.GetDepartmentByID)
+		privateDepartments.GET("/list", h.departmentHandler.ListDepartments)
+		privateDepartments.PATCH("/update", h.departmentHandler.UpdateDepartment)
+		privateDepartments.DELETE("/delete", h.departmentHandler.DeleteDepartment)
 	}
 
 	privateBrigades := router.Group("/brigades")
 	privateBrigades.Use(h.authMiddleware.Handle())
 	{
 		privateBrigades.POST("/create", h.brigadeHandler.CreateBrigade)
-		privateBrigades.POST("/get", h.brigadeHandler.GetBrigadeByID)
-		privateBrigades.POST("/list", h.brigadeHandler.ListBrigades)
-		privateBrigades.POST("/update", h.brigadeHandler.UpdateBrigade)
+		privateBrigades.GET("/get", h.brigadeHandler.GetBrigadeByID)
+		privateBrigades.GET("/list", h.brigadeHandler.ListBrigades)
+		privateBrigades.PATCH("/update", h.brigadeHandler.UpdateBrigade)
 		privateBrigades.POST("/deactivate", h.brigadeHandler.DeactivateBrigade)
 		privateBrigades.POST("/archive", h.brigadeHandler.ArchiveBrigade)
-		privateBrigades.POST("/set-status", h.brigadeHandler.SetBrigadeStatus)
-		privateBrigades.POST("/status-history", h.brigadeHandler.GetBrigadeStatusHistory)
-		privateBrigades.POST("/get-by-user", h.brigadeHandler.GetBrigadeByUserID)
-		privateBrigades.POST("/available", h.brigadeHandler.GetAvailableBrigades)
-		privateBrigades.POST("/can-handle-ticket", h.brigadeHandler.CheckBrigadeCanHandleTicket)
+		privateBrigades.PATCH("/set-status", h.brigadeHandler.SetBrigadeStatus)
+		privateBrigades.GET("/status-history", h.brigadeHandler.GetBrigadeStatusHistory)
+		privateBrigades.GET("/get-by-user", h.brigadeHandler.GetBrigadeByUserID)
+		privateBrigades.GET("/available", h.brigadeHandler.GetAvailableBrigades)
+		privateBrigades.GET("/can-handle-ticket", h.brigadeHandler.CheckBrigadeCanHandleTicket)
 	}
 
 	privateBrigadeMembers := router.Group("/brigade-members")
 	privateBrigadeMembers.Use(h.authMiddleware.Handle())
 	{
 		privateBrigadeMembers.POST("/add", h.brigadeHandler.AddBrigadeMember)
-		privateBrigadeMembers.POST("/remove", h.brigadeHandler.RemoveBrigadeMember)
-		privateBrigadeMembers.POST("/change-role", h.brigadeHandler.ChangeBrigadeMemberRole)
-		privateBrigadeMembers.POST("/set-availability", h.brigadeHandler.SetBrigadeMemberAvailability)
-		privateBrigadeMembers.POST("/list", h.brigadeHandler.ListBrigadeMembers)
-		privateBrigadeMembers.POST("/history", h.brigadeHandler.GetBrigadeMemberHistory)
-		privateBrigadeMembers.POST("/status-history", h.brigadeHandler.GetBrigadeMemberStatusHistory)
+		privateBrigadeMembers.DELETE("/remove", h.brigadeHandler.RemoveBrigadeMember)
+		privateBrigadeMembers.PATCH("/change-role", h.brigadeHandler.ChangeBrigadeMemberRole)
+		privateBrigadeMembers.PATCH("/set-availability", h.brigadeHandler.SetBrigadeMemberAvailability)
+		privateBrigadeMembers.GET("/list", h.brigadeHandler.ListBrigadeMembers)
+		privateBrigadeMembers.GET("/history", h.brigadeHandler.GetBrigadeMemberHistory)
+		privateBrigadeMembers.GET("/status-history", h.brigadeHandler.GetBrigadeMemberStatusHistory)
 	}
 
 	privateSkills := router.Group("/skills")
 	privateSkills.Use(h.authMiddleware.Handle())
 	{
 		privateSkills.POST("/create", h.brigadeHandler.CreateSkill)
-		privateSkills.POST("/update", h.brigadeHandler.UpdateSkill)
+		privateSkills.PATCH("/update", h.brigadeHandler.UpdateSkill)
 		privateSkills.POST("/deactivate", h.brigadeHandler.DeactivateSkill)
-		privateSkills.POST("/list", h.brigadeHandler.ListSkills)
+		privateSkills.GET("/list", h.brigadeHandler.ListSkills)
 	}
 
 	privateBrigadeSkills := router.Group("/brigade-skills")
 	privateBrigadeSkills.Use(h.authMiddleware.Handle())
 	{
 		privateBrigadeSkills.POST("/add", h.brigadeHandler.AddBrigadeSkill)
-		privateBrigadeSkills.POST("/remove", h.brigadeHandler.RemoveBrigadeSkill)
-		privateBrigadeSkills.POST("/list", h.brigadeHandler.ListBrigadeSkills)
+		privateBrigadeSkills.DELETE("/remove", h.brigadeHandler.RemoveBrigadeSkill)
+		privateBrigadeSkills.GET("/list", h.brigadeHandler.ListBrigadeSkills)
 	}
 
 	privateBrigadeSchedules := router.Group("/brigade-schedules")
 	privateBrigadeSchedules.Use(h.authMiddleware.Handle())
 	{
-		privateBrigadeSchedules.POST("/set", h.brigadeHandler.SetBrigadeSchedule)
-		privateBrigadeSchedules.POST("/list", h.brigadeHandler.ListBrigadeSchedule)
+		privateBrigadeSchedules.PUT("/set", h.brigadeHandler.SetBrigadeSchedule)
+		privateBrigadeSchedules.GET("/list", h.brigadeHandler.ListBrigadeSchedule)
 	}
 
 	privateBrigadeZones := router.Group("/brigade-zones")
 	privateBrigadeZones.Use(h.authMiddleware.Handle())
 	{
 		privateBrigadeZones.POST("/create", h.brigadeHandler.CreateBrigadeZone)
-		privateBrigadeZones.POST("/update", h.brigadeHandler.UpdateBrigadeZone)
-		privateBrigadeZones.POST("/delete", h.brigadeHandler.DeleteBrigadeZone)
-		privateBrigadeZones.POST("/list", h.brigadeHandler.ListBrigadeZones)
-		privateBrigadeZones.POST("/covers-point", h.brigadeHandler.CheckBrigadeCoversPoint)
-		privateBrigadeZones.POST("/find-by-point", h.brigadeHandler.FindBrigadesByPoint)
+		privateBrigadeZones.PATCH("/update", h.brigadeHandler.UpdateBrigadeZone)
+		privateBrigadeZones.DELETE("/delete", h.brigadeHandler.DeleteBrigadeZone)
+		privateBrigadeZones.GET("/list", h.brigadeHandler.ListBrigadeZones)
+		privateBrigadeZones.GET("/covers-point", h.brigadeHandler.CheckBrigadeCoversPoint)
+		privateBrigadeZones.GET("/find-by-point", h.brigadeHandler.FindBrigadesByPoint)
 	}
 
 	privateLocations := router.Group("/locations")
 	privateLocations.Use(h.authMiddleware.Handle())
 	{
 		privateLocations.POST("/record", h.locationHandler.RecordPosition)
-		privateLocations.POST("/current", h.locationHandler.GetCurrentLocation)
+		privateLocations.GET("/current", h.locationHandler.GetCurrentLocation)
 		privateLocations.POST("/current-batch", h.locationHandler.GetCurrentLocations)
-		privateLocations.POST("/history", h.locationHandler.ListPositionHistory)
-		privateLocations.POST("/nearby", h.locationHandler.FindNearbyBrigades)
+		privateLocations.GET("/history", h.locationHandler.ListPositionHistory)
+		privateLocations.GET("/nearby", h.locationHandler.FindNearbyBrigades)
 	}
 
 	privateGeoZones := router.Group("/geo-zones")
 	privateGeoZones.Use(h.authMiddleware.Handle())
 	{
 		privateGeoZones.POST("/create", h.locationHandler.CreateGeoZone)
-		privateGeoZones.POST("/update", h.locationHandler.UpdateGeoZone)
-		privateGeoZones.POST("/delete", h.locationHandler.DeleteGeoZone)
-		privateGeoZones.POST("/list", h.locationHandler.ListGeoZones)
-		privateGeoZones.POST("/check-point", h.locationHandler.CheckPointInZones)
+		privateGeoZones.PATCH("/update", h.locationHandler.UpdateGeoZone)
+		privateGeoZones.DELETE("/delete", h.locationHandler.DeleteGeoZone)
+		privateGeoZones.GET("/list", h.locationHandler.ListGeoZones)
+		privateGeoZones.GET("/check-point", h.locationHandler.CheckPointInZones)
 	}
 
 	privateRoutes := router.Group("/routing")
@@ -482,21 +502,21 @@ func (h *Handler) InitRouters() *gin.Engine {
 		privateRoutes.POST("/matrix", h.routingHandler.BuildMatrix)
 		privateRoutes.POST("/rank-candidates", h.routingHandler.RankCandidates)
 		privateRoutes.POST("/create", h.routingHandler.CreateRoute)
-		privateRoutes.POST("/get", h.routingHandler.GetRoute)
+		privateRoutes.GET("/get", h.routingHandler.GetRoute)
 		privateRoutes.POST("/recalculate", h.routingHandler.RecalculateRoute)
-		privateRoutes.POST("/set-status", h.routingHandler.SetRouteStatus)
-		privateRoutes.POST("/list", h.routingHandler.ListRoutes)
+		privateRoutes.PATCH("/set-status", h.routingHandler.SetRouteStatus)
+		privateRoutes.GET("/list", h.routingHandler.ListRoutes)
 	}
 
 	privateDispatch := router.Group("/dispatch")
 	privateDispatch.Use(h.authMiddleware.Handle())
 	{
-		privateDispatch.POST("/preview", h.dispatchHandler.Preview)
+		privateDispatch.GET("/preview", h.dispatchHandler.Preview)
 		privateDispatch.POST("/reserve", h.dispatchHandler.Reserve)
 		privateDispatch.POST("/confirm", h.dispatchHandler.Confirm)
 		privateDispatch.POST("/auto", h.dispatchHandler.Auto)
-		privateDispatch.POST("/get", h.dispatchHandler.Get)
-		privateDispatch.POST("/list", h.dispatchHandler.List)
+		privateDispatch.GET("/get", h.dispatchHandler.Get)
+		privateDispatch.GET("/list", h.dispatchHandler.List)
 		privateDispatch.POST("/cancel", h.dispatchHandler.Cancel)
 	}
 
@@ -504,48 +524,48 @@ func (h *Handler) InitRouters() *gin.Engine {
 	privateUserProfiles.Use(h.authMiddleware.Handle())
 	{
 		privateUserProfiles.POST("/create", h.profileHandler.CreateUserProfile)
-		privateUserProfiles.POST("/get", h.profileHandler.GetUserProfileByID)
-		privateUserProfiles.POST("/get-by-user", h.profileHandler.GetUserProfileByUserID)
+		privateUserProfiles.GET("/get", h.profileHandler.GetUserProfileByID)
+		privateUserProfiles.GET("/get-by-user", h.profileHandler.GetUserProfileByUserID)
 		privateUserProfiles.GET("/me", h.profileHandler.GetMyUserProfile)
-		privateUserProfiles.POST("/list", h.profileHandler.ListUserProfiles)
-		privateUserProfiles.POST("/update", h.profileHandler.UpdateUserProfile)
+		privateUserProfiles.GET("/list", h.profileHandler.ListUserProfiles)
+		privateUserProfiles.PATCH("/update", h.profileHandler.UpdateUserProfile)
 	}
 
 	privateWorkProfiles := router.Group("/work-profiles")
 	privateWorkProfiles.Use(h.authMiddleware.Handle())
 	{
 		privateWorkProfiles.POST("/create", h.profileHandler.CreateWorkProfile)
-		privateWorkProfiles.POST("/get", h.profileHandler.GetWorkProfileByID)
-		privateWorkProfiles.POST("/get-by-user", h.profileHandler.GetWorkProfileByUserID)
-		privateWorkProfiles.POST("/list", h.profileHandler.ListWorkProfiles)
-		privateWorkProfiles.POST("/update", h.profileHandler.UpdateWorkProfile)
+		privateWorkProfiles.GET("/get", h.profileHandler.GetWorkProfileByID)
+		privateWorkProfiles.GET("/get-by-user", h.profileHandler.GetWorkProfileByUserID)
+		privateWorkProfiles.GET("/list", h.profileHandler.ListWorkProfiles)
+		privateWorkProfiles.PATCH("/update", h.profileHandler.UpdateWorkProfile)
 		privateWorkProfiles.POST("/deactivate", h.profileHandler.DeactivateWorkProfile)
-		privateWorkProfiles.POST("/change-department", h.profileHandler.ChangeWorkProfileDepartment)
-		privateWorkProfiles.POST("/set-status", h.profileHandler.SetWorkProfileStatus)
-		privateWorkProfiles.POST("/status-history", h.profileHandler.GetWorkProfileStatusHistory)
+		privateWorkProfiles.PATCH("/change-department", h.profileHandler.ChangeWorkProfileDepartment)
+		privateWorkProfiles.PATCH("/set-status", h.profileHandler.SetWorkProfileStatus)
+		privateWorkProfiles.GET("/status-history", h.profileHandler.GetWorkProfileStatusHistory)
 	}
 
 	privateProfileChecks := router.Group("/profile-checks")
 	privateProfileChecks.Use(h.authMiddleware.Handle())
 	{
-		privateProfileChecks.POST("/resolve-working-department", h.profileHandler.ResolveWorkingDepartment)
-		privateProfileChecks.POST("/can-join-brigade", h.profileHandler.CheckProfileCanJoinBrigade)
+		privateProfileChecks.GET("/resolve-working-department", h.profileHandler.ResolveWorkingDepartment)
+		privateProfileChecks.GET("/can-join-brigade", h.profileHandler.CheckProfileCanJoinBrigade)
 	}
 
 	privateCertificationTypes := router.Group("/certification-types")
 	privateCertificationTypes.Use(h.authMiddleware.Handle())
 	{
 		privateCertificationTypes.POST("/create", h.profileHandler.CreateCertificationType)
-		privateCertificationTypes.POST("/update", h.profileHandler.UpdateCertificationType)
-		privateCertificationTypes.POST("/list", h.profileHandler.ListCertificationTypes)
+		privateCertificationTypes.PATCH("/update", h.profileHandler.UpdateCertificationType)
+		privateCertificationTypes.GET("/list", h.profileHandler.ListCertificationTypes)
 	}
 
 	privateCertificationTypeSkills := router.Group("/certification-type-skills")
 	privateCertificationTypeSkills.Use(h.authMiddleware.Handle())
 	{
 		privateCertificationTypeSkills.POST("/add", h.profileHandler.AddCertificationTypeSkill)
-		privateCertificationTypeSkills.POST("/remove", h.profileHandler.RemoveCertificationTypeSkill)
-		privateCertificationTypeSkills.POST("/list", h.profileHandler.ListCertificationTypeSkills)
+		privateCertificationTypeSkills.DELETE("/remove", h.profileHandler.RemoveCertificationTypeSkill)
+		privateCertificationTypeSkills.GET("/list", h.profileHandler.ListCertificationTypeSkills)
 	}
 
 	privateWorkProfileCertifications := router.Group("/work-profile-certifications")
@@ -556,7 +576,7 @@ func (h *Handler) InitRouters() *gin.Engine {
 		privateWorkProfileCertifications.POST("/reject", h.profileHandler.RejectWorkProfileCertification)
 		privateWorkProfileCertifications.POST("/revoke", h.profileHandler.RevokeWorkProfileCertification)
 		privateWorkProfileCertifications.POST("/expire", h.profileHandler.ExpireWorkProfileCertifications)
-		privateWorkProfileCertifications.POST("/list", h.profileHandler.ListWorkProfileCertifications)
+		privateWorkProfileCertifications.GET("/list", h.profileHandler.ListWorkProfileCertifications)
 	}
 
 	privateWorkProfileSkills := router.Group("/work-profile-skills")
@@ -564,9 +584,9 @@ func (h *Handler) InitRouters() *gin.Engine {
 	{
 		privateWorkProfileSkills.POST("/grant-manual", h.profileHandler.GrantManualWorkProfileSkill)
 		privateWorkProfileSkills.POST("/revoke", h.profileHandler.RevokeWorkProfileSkillGrant)
-		privateWorkProfileSkills.POST("/list-effective", h.profileHandler.ListEffectiveWorkProfileSkills)
+		privateWorkProfileSkills.GET("/list-effective", h.profileHandler.ListEffectiveWorkProfileSkills)
 		privateWorkProfileSkills.POST("/batch-list-effective", h.profileHandler.BatchListEffectiveWorkProfileSkills)
-		privateWorkProfileSkills.POST("/has-skills", h.profileHandler.CheckWorkProfileHasSkills)
+		privateWorkProfileSkills.GET("/has-skills", h.profileHandler.CheckWorkProfileHasSkills)
 	}
 
 	return router

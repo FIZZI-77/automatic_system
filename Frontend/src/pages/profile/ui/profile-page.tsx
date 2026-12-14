@@ -105,7 +105,7 @@ export function ProfilePage({
         }>(
           config.endpoints.workProfileByUser,
           { user_id: session.user?.user_id },
-          "POST",
+          "GET",
           session.accessToken,
         );
         const details = workResult.details;
@@ -117,13 +117,13 @@ export function ProfilePage({
           api<{ department: Department }>(
             config.endpoints.departmentsGet,
             { id: nextWork.department_id },
-            "POST",
+            "GET",
             session.accessToken,
           ),
           api<{ brigade: WorkerBrigade; member: WorkerMembership }>(
             config.endpoints.brigadeByUser,
             { user_id: session.user?.user_id, only_active: true },
-            "POST",
+            "GET",
             session.accessToken,
           ).catch(() => undefined),
         ]);
@@ -136,7 +136,7 @@ export function ProfilePage({
         const scheduleResult = await api<{ schedule: ScheduleItem[] }>(
           config.endpoints.brigadeSchedulesList,
           { brigade_id: brigadeResult.brigade.id, active: true },
-          "POST",
+          "GET",
           session.accessToken,
         ).catch(() => ({ schedule: [] }));
         setSchedule(scheduleResult.schedule || []);
@@ -173,7 +173,7 @@ export function ProfilePage({
             clear_phone: !next.phone,
             preferred_contact_method: next.preferred_contact_method.toLowerCase(),
           },
-          "POST",
+          "PATCH",
           session.accessToken,
         );
         setProfile(result.user_profile);

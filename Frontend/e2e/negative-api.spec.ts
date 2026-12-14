@@ -1,3 +1,4 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test } from "@playwright/test";
 import { apiLogin, bearer } from "./support/auth";
 import { accounts, gatewayUrl, getDemoPassword } from "./support/environment";
@@ -13,14 +14,14 @@ test.describe("Негативные сценарии API", () => {
       "/tickets/requests/detach",
       "/tickets/requests/list",
     ]) {
-      const withoutToken = await request.post(`${gatewayUrl}${path}`, {
+      const withoutToken = await gatewayRequest(request, path, {
         data: {},
       });
       expect([401, 403], `${path} without token`).toContain(
         withoutToken.status(),
       );
 
-      const malformedToken = await request.post(`${gatewayUrl}${path}`, {
+      const malformedToken = await gatewayRequest(request, path, {
         headers: bearer("not-a-jwt"),
         data: {},
       });
@@ -45,7 +46,7 @@ test.describe("Негативные сценарии API", () => {
     ] as const;
 
     for (const [path, data] of cases) {
-      const response = await request.post(`${gatewayUrl}${path}`, {
+      const response = await gatewayRequest(request, path, {
         headers: bearer(token),
         data,
       });

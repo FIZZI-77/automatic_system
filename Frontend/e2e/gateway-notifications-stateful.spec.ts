@@ -1,3 +1,4 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { gatewayUrl } from "./support/environment";
@@ -55,28 +56,28 @@ test.describe("Notifications API и WebSocket", () => {
   test("list/read/read-all/preferences/devices/templates/deliveries и live message", async ({
     request,
   }) => {
-    const post = async (path: string, data: unknown = {}) => {
-      const response = await request.post(`${gatewayUrl}${path}`, {
+    const callGateway = async (path: string, data: unknown = {}) => {
+      const response = await gatewayRequest(request, path, {
         headers: bearer(admin.token),
         data,
       });
       const body = await response.json().catch(() => ({}));
       return { response, body };
     };
-    const listed = await post("/notifications/list", {
+    const listed = await callGateway("/notifications/list", {
       unread_only: true,
       limit: 20,
       offset: 0,
     });
     expect(listed.response.status()).toBe(200);
     expect(listed.body.notifications.length).toBeGreaterThanOrEqual(2);
-    const missing = await post("/notifications/read", {
+    const missing = await callGateway("/notifications/read", {
       notification_id: randomUUID(),
     });
     expect(missing.response.status()).toBe(404);
     expect(
       (
-        await post("/notifications/read", {
+        await callGateway("/notifications/read", {
           notification_id: notificationIDs[0],
         })
       ).response.status(),
@@ -87,7 +88,7 @@ test.describe("Notifications API и WebSocket", () => {
         `SELECT read FROM notifications WHERE id='${notificationIDs[0]}'`,
       ),
     ).toBe("t");
-    expect((await post("/notifications/read-all", {})).response.status()).toBe(
+    expect((await callGateway("/notifications/read-all", {})).response.status()).toBe(
       200,
     );
     expect(
@@ -97,9 +98,9 @@ test.describe("Notifications API и WebSocket", () => {
       ),
     ).toBe("0");
     expect(
-      (await post("/notifications/preferences/get", {})).response.status(),
+      (await callGateway("/notifications/preferences/get", {})).response.status(),
     ).toBe(200);
-    const preferences = await post("/notifications/preferences/update", {
+    const preferences = await callGateway("/notifications/preferences/update", {
       in_app_enabled: true,
       push_enabled: false,
       email_enabled: true,
@@ -123,7 +124,7 @@ test.describe("Notifications API и WebSocket", () => {
     );
     expect([400, 409, 500]).toContain(
       (
-        await post("/notifications/devices/register", {
+        await callGateway("/notifications/devices/register", {
           token: `bad-${randomUUID()}`,
           platform: "desktop",
         })
@@ -135,7 +136,7 @@ test.describe("Notifications API и WebSocket", () => {
         `SELECT count(*) FROM devices WHERE user_id='${admin.userID}'`,
       ),
     ).toBe(beforeDevices);
-    const device = await post("/notifications/devices/register", {
+    const device = await callGateway("/notifications/devices/register", {
       token: `e2e-${randomUUID()}`,
       platform: "web",
     });
@@ -149,7 +150,7 @@ test.describe("Notifications API и WebSocket", () => {
     ).toBe("t");
     expect(
       (
-        await post("/notifications/devices/delete", { device_id: deviceID })
+        await callGateway("/notifications/devices/delete", { device_id: deviceID })
       ).response.status(),
     ).toBe(200);
     expect(
@@ -158,7 +159,7 @@ test.describe("Notifications API и WebSocket", () => {
         `SELECT active FROM devices WHERE id='${deviceID}'`,
       ),
     ).toBe("f");
-    const template = await post("/notifications/templates/upsert", {
+    const template = await callGateway("/notifications/templates/upsert", {
       event_type: eventType,
       channel: "email",
       subject: "E2E",
@@ -175,7 +176,7 @@ test.describe("Notifications API и WebSocket", () => {
     ).toBe("EMAIL|true");
     expect(
       (
-        await post("/notifications/templates/list", {
+        await callGateway("/notifications/templates/list", {
           event_type: eventType,
           channel: "email",
           limit: 20,
@@ -183,7 +184,7 @@ test.describe("Notifications API и WebSocket", () => {
         })
       ).response.status(),
     ).toBe(200);
-    const deliveries = await post("/notifications/deliveries/list", {
+    const deliveries = await callGateway("/notifications/deliveries/list", {
       status: "sent",
       channel: "email",
       limit: 20,
