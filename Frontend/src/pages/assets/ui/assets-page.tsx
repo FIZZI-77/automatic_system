@@ -53,16 +53,9 @@ function AssetPredictionCard({ data }: { data: Dict }) {
         ? riskLevels[rawLevel] || "UNKNOWN"
         : text(rawLevel, "UNKNOWN").replace("RISK_LEVEL_", "");
   const score = Math.max(
-      0,
-      Math.min(100, Number(predictionValue(data, "risk_score") || 0)),
-    ),
-    probability = Math.max(
-      0,
-      Math.min(
-        100,
-        Number(predictionValue(data, "failure_probability_90d") || 0),
-      ),
-    );
+    0,
+    Math.min(100, Number(predictionValue(data, "risk_score") || 0)),
+  );
   const factors = Array.isArray(predictionValue(data, "factors"))
     ? (predictionValue(data, "factors") as unknown[])
     : [];
@@ -80,22 +73,22 @@ function AssetPredictionCard({ data }: { data: Dict }) {
     <section className={`asset-prediction ${level.toLowerCase()}`}>
       <div className="prediction-heading">
         <div>
-          <span>Прогноз состояния</span>
+          <span>Приоритет осмотра</span>
           <h3>{predictionRiskNames[level] || level} риск</h3>
         </div>
         <strong>
-          {Math.round(probability)}
-          <small>%</small>
+          {score.toLocaleString("ru-RU")}
+          <small> из 100</small>
         </strong>
       </div>
-      <p>Вероятность неисправности в течение ближайших 90 дней</p>
-      <div className="prediction-meter">
-        <i style={{ width: `${probability}%` }} />
+      <p>Чем выше балл, тем раньше стоит осмотреть объект. Это не вероятность поломки.</p>
+      <div className="prediction-meter" aria-hidden="true">
+        <i style={{ width: `${score}%` }} />
       </div>
       <div className="prediction-facts">
         <div>
-          <span>Оценка риска</span>
-          <b>{score.toFixed(1)} из 100</b>
+          <span>Какие инциденты учтены</span>
+          <b>За последние 90 дней</b>
         </div>
         <div>
           <span>Рассчитано</span>
@@ -115,7 +108,7 @@ function AssetPredictionCard({ data }: { data: Dict }) {
         </b>
       </div>
       <div className="prediction-factors">
-        <span>Что повлияло на прогноз</span>
+        <span>Какие факторы отмечены</span>
         {factors.length ? (
           <ul>
             {factors.map((factor, index) => (
@@ -125,7 +118,7 @@ function AssetPredictionCard({ data }: { data: Dict }) {
             ))}
           </ul>
         ) : (
-          <p>Существенных факторов риска не обнаружено.</p>
+          <p>Отдельных факторов не отмечено.</p>
         )}
       </div>
     </section>
@@ -456,7 +449,6 @@ export function AssetsPage({
               asset_id: selected.id,
               risk_score: 28.4,
               risk_level: "LOW",
-              failure_probability_90d: 18.7,
               factors: ["inspection is overdue"],
               recommended_action: "normal scheduled maintenance",
               calculated_at: { seconds: Math.floor(Date.now() / 1000) },
@@ -727,7 +719,7 @@ export function AssetsPage({
               <button onClick={() => setModal("inspection")}>Осмотр</button>
               <button onClick={() => setModal("repair")}>Ремонт</button>
               <button onClick={() => setModal("maintenance")}>ТО</button>
-              <button onClick={() => void predict()}>Прогноз</button>
+              <button onClick={() => void predict()}>Оценка риска</button>
             </div>
             {details &&
               (detailsKind === "prediction" ? (

@@ -16,6 +16,7 @@ import (
 	ticketv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/ticket/v1"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -658,7 +659,8 @@ func (s *Service) reserveExisting(ctx context.Context, op *models.Operation, bri
 // getNewTicket получает заявку через Ticket Service и требует статус NEW.
 // Отсутствие заявки даёт ErrNotFound, другой статус — ErrConflict.
 func (s *Service) getNewTicket(ctx context.Context, id uuid.UUID) (*ticketv1.Ticket, error) {
-	response, err := s.deps.Tickets.GetTicket(ctx, &ticketv1.GetTicketRequest{TicketId: id.String()})
+	var md metadata.MD
+	response, err := s.deps.Tickets.GetTicket(ctx, &ticketv1.GetTicketRequest{TicketId: id.String()}, grpc.Header(&md))
 
 	if err != nil {
 
@@ -673,6 +675,11 @@ func (s *Service) getNewTicket(ctx context.Context, id uuid.UUID) (*ticketv1.Tic
 		return nil, models.ErrNotFound
 	}
 
+	// Ticket enforces the rule again under row lock; do not reserve a crew first.
+	kind := md.Get("x-ticket-dispatch-kinds")
+	if len(kind) == 1 && (kind[0] == "R" || kind[0] == "S") {
+		return nil, fmt.Errorf("%w: not an assignable work item", models.ErrConflict)
+	}
 	if response.GetTicket().GetStatus() != ticketv1.TicketStatus_TICKET_STATUS_NEW {
 		return nil, fmt.Errorf("%w: ticket is not NEW", models.ErrConflict)
 	}

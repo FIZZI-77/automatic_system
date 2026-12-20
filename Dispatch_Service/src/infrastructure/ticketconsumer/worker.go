@@ -44,10 +44,11 @@ type Worker struct {
 }
 
 type ticketCreated struct {
-	EventID   string `json:"event_id"`
-	EventType string `json:"event_type"`
-	TicketID  string `json:"ticket_id"`
-	Priority  string `json:"priority"`
+	EventID          string `json:"event_id"`
+	EventType        string `json:"event_type"`
+	TicketID         string `json:"ticket_id"`
+	Priority         string `json:"priority"`
+	DispatchRequired *bool  `json:"dispatch_required"`
 }
 
 func New(dispatch AutoDispatcher, config Config, logger *zap.Logger) (*Worker, error) {
@@ -169,6 +170,15 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 	eventType := first(event.EventType, header(message.Headers, "event_type"))
 
 	if !strings.EqualFold(eventType, "ticket.created") || !strings.EqualFold(event.Priority, "EMERGENCY") {
+		return nil
+	}
+	if event.DispatchRequired == nil {
+		if w.logger != nil {
+			w.logger.Warn("legacy emergency has no dispatch decision; review manually", zap.String("ticket_id", event.TicketID))
+		}
+		return nil
+	}
+	if !*event.DispatchRequired {
 		return nil
 	}
 

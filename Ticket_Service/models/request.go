@@ -29,8 +29,22 @@ func (t TicketType) IsValid() bool {
 	}
 }
 
+// DispatchKind distinguishes a resident's observation from an assignable unit of work.
+type DispatchKind string
+
+const (
+	DispatchLegacy       DispatchKind = "LEGACY"
+	DispatchReport       DispatchKind = "REPORT"
+	DispatchWorkPart     DispatchKind = "WORK_PART"
+	DispatchIncidentWork DispatchKind = "INCIDENT_WORK"
+	DispatchSummary      DispatchKind = "SUMMARY"
+)
+
 // CreateRequestInput задаёт входные данные операции.
 type CreateRequestInput struct {
+	// Intake provenance comes from the authenticated handler, not the request body.
+	ReportOnly   bool   `json:"-"`
+	IntakeKind   string `json:"intake_kind,omitempty"`
 	DepartmentID uuid.UUID
 	CategoryID   uuid.UUID
 	UserID       uuid.UUID
@@ -46,6 +60,26 @@ type CreateRequestInput struct {
 
 	ExternalSystemID *uuid.UUID
 	ExternalID       *string
+}
+
+// ResolveDispatchKinds assigns roles at intake; a repeated observation never creates a job implicitly.
+func (in *CreateRequestInput) ResolveDispatchKinds(existing *Ticket) (DispatchKind, DispatchKind, error) {
+	if in.IntakeKind == "WORK_PART" && in.ReportOnly {
+		return "", "", ErrPermissionDenied
+	}
+	if existing != nil {
+		if in.IntakeKind != "WORK_PART" {
+			return existing.DispatchKind, DispatchReport, nil
+		}
+		if existing.DispatchKind != DispatchSummary {
+			return "", "", ErrInvalidTicketRelation
+		}
+		return DispatchSummary, DispatchWorkPart, nil
+	}
+	if in.ReportOnly || in.IntakeKind == "REPORT" {
+		return DispatchIncidentWork, DispatchReport, nil
+	}
+	return DispatchSummary, DispatchWorkPart, nil
 }
 
 // CreateRequestResult содержит результат операции.

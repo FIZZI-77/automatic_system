@@ -12,9 +12,35 @@ import (
 	profilev1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/profile/v1"
 	ticketv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/ticket/v1"
 	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// Consume optional Ticket response metadata until the shared protobuf has dispatch_kind.
+func mapDispatchKinds(tickets []*ticketv1.Ticket, md metadata.MD) []*models.Ticket {
+	out := make([]*models.Ticket, 0, len(tickets))
+	encoded := md.Get("x-ticket-dispatch-kinds")
+	for i, item := range tickets {
+		t := FromProtoTicket(item)
+		if t != nil && len(encoded) == 1 && len(encoded[0]) == len(tickets) {
+			switch encoded[0][i] {
+			case 'R':
+				t.DispatchKind = "REPORT"
+			case 'W':
+				t.DispatchKind = "WORK_PART"
+			case 'I':
+				t.DispatchKind = "INCIDENT_WORK"
+			case 'S':
+				t.DispatchKind = "SUMMARY"
+			case 'L':
+				t.DispatchKind = "LEGACY"
+			}
+		}
+		out = append(out, t)
+	}
+	return out
+}
 
 type TicketHandler struct {
 	ticketClient   ticketv1.TicketServiceClient
@@ -206,16 +232,17 @@ func (th *TicketHandler) GetTicket(c *gin.Context) {
 		return
 	}
 
+	var md metadata.MD
 	res, err := th.ticketClient.GetTicket(ctx, &ticketv1.GetTicketRequest{
 		TicketId: req.TicketID,
-	})
+	}, grpc.Header(&md))
 
 	if err != nil {
 		handleGRPCError(c, err)
 		return
 	}
 
-	ticket := FromProtoTicket(res.GetTicket())
+	ticket := mapDispatchKinds([]*ticketv1.Ticket{res.GetTicket()}, md)[0]
 	th.enrichTicketNames(c, ticket)
 	c.JSON(http.StatusOK, &models.GetTicketResponse{Ticket: ticket})
 }
@@ -265,17 +292,15 @@ func (th *TicketHandler) ListTicket(c *gin.Context) {
 		return
 	}
 
-	res, err := th.ticketClient.ListTickets(ctx, protoReq)
+	var md metadata.MD
+	res, err := th.ticketClient.ListTickets(ctx, protoReq, grpc.Header(&md))
 
 	if err != nil {
 		handleGRPCError(c, err)
 		return
 	}
 
-	tickets := make([]*models.Ticket, 0, len(res.GetTickets()))
-	for _, ticket := range res.GetTickets() {
-		tickets = append(tickets, FromProtoTicket(ticket))
-	}
+	tickets := mapDispatchKinds(res.GetTickets(), md)
 
 	c.JSON(http.StatusOK, &models.ListTicketResponse{
 		Tickets: tickets,
@@ -681,8 +706,20 @@ func (th *TicketHandler) CreateRequest(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
 	defer cancel()
 
-	ctx = ticketActorContext(ctx, c)
+	if req.IntakeKind == "WORK_PART" && actorHasRole(c, "dispatcher") && !actorHasRole(c, "admin") {
+		var ok bool
+		ctx, ok = th.contextWithWorkerBrigade(ctx, c)
+		if !ok {
+			return
+		}
+	} else {
+		ctx = ticketActorContext(ctx, c)
+	}
 
+	if req.IntakeKind != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, "x-ticket-intake-kind", req.IntakeKind)
+	}
+	var md metadata.MD
 	response, err := th.ticketClient.CreateRequest(ctx, &ticketv1.CreateRequestRequest{
 		DepartmentId: req.DepartmentID,
 		CategoryId:   req.CategoryID,
@@ -694,16 +731,17 @@ func (th *TicketHandler) CreateRequest(c *gin.Context) {
 		Latitude:     req.Latitude,
 		Longitude:    req.Longitude,
 		AssetId:      req.AssetID,
-	})
+	}, grpc.Header(&md))
 
 	if err != nil {
 		handleGRPCError(c, err)
 		return
 	}
 
+	mapped := mapDispatchKinds([]*ticketv1.Ticket{response.GetRequest(), response.GetIncident()}, md)
 	c.JSON(http.StatusCreated, &models.CreateRequestResponse{
-		Request:          FromProtoTicket(response.GetRequest()),
-		Incident:         FromProtoTicket(response.GetIncident()),
+		Request:          mapped[0],
+		Incident:         mapped[1],
 		DuplicateMatched: response.GetDuplicateMatched(),
 	})
 }
@@ -786,35 +824,38 @@ func (th *TicketHandler) ListIncidentRequests(c *gin.Context) {
 		return
 	}
 
+	var md metadata.MD
 	response, err := th.ticketClient.ListIncidentRequests(ctx, &ticketv1.ListIncidentRequestsRequest{
 		IncidentId: req.IncidentID,
 		Limit:      int32OrZero(req.Limit),
 		Offset:     int32OrZero(req.Offset),
-	})
+	}, grpc.Header(&md))
 
 	if err != nil {
 		handleGRPCError(c, err)
 		return
 	}
 
-	allRequests := response.GetRequests()
+	requests := mapDispatchKinds(response.GetRequests(), md)
+	allRequests := requests
 
 	if response.GetTotal() > int64(len(allRequests)) || int32OrZero(req.Offset) > 0 {
-		allRequests = make([]*ticketv1.Ticket, 0, int(response.GetTotal()))
+		allRequests = make([]*models.Ticket, 0, int(response.GetTotal()))
 
 		for offset := int32(0); int64(offset) < response.GetTotal(); offset += 100 {
+			var pageMD metadata.MD
 			page, pageErr := th.ticketClient.ListIncidentRequests(ctx, &ticketv1.ListIncidentRequestsRequest{
 				IncidentId: req.IncidentID,
 				Limit:      100,
 				Offset:     offset,
-			})
+			}, grpc.Header(&pageMD))
 
 			if pageErr != nil {
 				handleGRPCError(c, pageErr)
 				return
 			}
 
-			allRequests = append(allRequests, page.GetRequests()...)
+			allRequests = append(allRequests, mapDispatchKinds(page.GetRequests(), pageMD)...)
 
 			if len(page.GetRequests()) < 100 {
 				break
@@ -822,21 +863,20 @@ func (th *TicketHandler) ListIncidentRequests(c *gin.Context) {
 		}
 	}
 
-	requests := make([]*models.Ticket, 0, len(response.GetRequests()))
 	departments := make(map[string]struct{})
-	var completed int64
+	var completed, reportTotal, workTotal int64
 
-	for _, request := range allRequests {
-		mapped := FromProtoTicket(request)
+	for _, mapped := range allRequests {
+		if mapped.DispatchKind == "REPORT" {
+			reportTotal++
+			continue
+		}
+		workTotal++
 		departments[mapped.DepartmentID] = struct{}{}
 
 		if mapped.Status == "DONE" {
 			completed++
 		}
-	}
-
-	for _, request := range response.GetRequests() {
-		requests = append(requests, FromProtoTicket(request))
 	}
 
 	c.JSON(http.StatusOK, &models.ListIncidentRequestsResponse{
@@ -845,7 +885,9 @@ func (th *TicketHandler) ListIncidentRequests(c *gin.Context) {
 		Completed:         completed,
 		DepartmentCount:   len(departments),
 		IsComposite:       len(departments) > 1,
-		AllPartsCompleted: response.GetTotal() > 0 && completed == response.GetTotal(),
+		AllPartsCompleted: workTotal > 0 && completed == workTotal,
+		WorkTotal:         workTotal,
+		ReportTotal:       reportTotal,
 	})
 }
 

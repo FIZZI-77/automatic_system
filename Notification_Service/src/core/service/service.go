@@ -70,7 +70,9 @@ func (s *Service) Consume(c context.Context, e models.Event) error {
 		return err
 	}
 
-	if e.Type == "ticket.created" && e.Payload["incident_created_from_request"] == true {
+	// Terminal outcomes for this kind are delivered per non-withdrawn report instead.
+	terminal := e.Payload["status"] == "DONE" || e.Payload["status"] == "CANCELED"
+	if (e.Type == "ticket.created" && e.Payload["incident_created_from_request"] == true) || (terminal && e.Payload["dispatch_kind"] == "INCIDENT_WORK") {
 		users = nil
 	}
 	items, err := s.repo.Dispatch(c, e, users)
@@ -97,6 +99,7 @@ func isUserFacingEvent(eventType string) bool {
 	case "ticket.created",
 		"ticket.assigned",
 		"ticket.status_changed",
+		"ticket.report_settled",
 		"ticket.completed",
 		"ticket.canceled",
 		"ticket.completion_report.generated.v1",

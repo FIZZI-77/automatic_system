@@ -10235,6 +10235,13 @@
             "maxLength": 3000,
             "type": "string"
           },
+          "intake_kind": {
+            "enum": [
+              "REPORT",
+              "WORK_PART"
+            ],
+            "type": "string"
+          },
           "latitude": {
             "type": "number"
           },
@@ -11876,6 +11883,9 @@
           "is_composite": {
             "type": "boolean"
           },
+          "report_total": {
+            "type": "integer"
+          },
           "requests": {
             "items": {
               "$ref": "#/components/schemas/Ticket"
@@ -11883,6 +11893,9 @@
             "type": "array"
           },
           "total": {
+            "type": "integer"
+          },
+          "work_total": {
             "type": "integer"
           }
         },
@@ -13514,6 +13527,9 @@
             "type": "string"
           },
           "description": {
+            "type": "string"
+          },
+          "dispatch_kind": {
             "type": "string"
           },
           "external_id": {

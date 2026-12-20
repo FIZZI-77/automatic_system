@@ -27,11 +27,13 @@ func TestApplyStartsEmergencyAutoDispatch(t *testing.T) {
 	eventID := uuid.New()
 	ticketID := uuid.New()
 	actorID := uuid.New()
+	required := true
 	payload, err := json.Marshal(ticketCreated{
-		EventID:   eventID.String(),
-		EventType: "ticket.created",
-		TicketID:  ticketID.String(),
-		Priority:  "EMERGENCY",
+		EventID:          eventID.String(),
+		EventType:        "ticket.created",
+		TicketID:         ticketID.String(),
+		Priority:         "EMERGENCY",
+		DispatchRequired: &required,
 	})
 
 	if err != nil {
@@ -70,13 +72,35 @@ func TestApplyIgnoresNonEmergencyEvents(t *testing.T) {
 func TestApplyReturnsDispatchError(t *testing.T) {
 	t.Parallel()
 	wantErr := errors.New("dispatch unavailable")
-	payload := []byte(`{"event_id":"` + uuid.NewString() + `","event_type":"ticket.created","ticket_id":"` + uuid.NewString() + `","priority":"EMERGENCY"}`)
+	payload := []byte(`{"event_id":"` + uuid.NewString() + `","event_type":"ticket.created","ticket_id":"` + uuid.NewString() + `","priority":"EMERGENCY","dispatch_required":true}`)
 	worker := &Worker{dispatch: &fakeDispatcher{err: wantErr}, config: Config{ActorID: uuid.New()}}
 
 	if err := worker.apply(context.Background(), kafka.Message{Value: payload}); !errors.Is(err, wantErr) {
 		t.Errorf("Worker.apply(emergency) error = %v, want %v", err, wantErr)
 	}
 
+}
+
+func TestEmergencyDispatchRequiresExplicitWorkDecision(t *testing.T) {
+	for _, test := range []struct {
+		name, extra string
+		want        bool
+	}{
+		{"canonical work", `,"ticket_type":"INCIDENT","dispatch_required":true`, true},
+		{"report", `,"ticket_type":"REQUEST","dispatch_required":false`, false},
+		{"summary", `,"ticket_type":"INCIDENT","dispatch_required":false`, false},
+		{"explicit job", `,"ticket_type":"REQUEST","dispatch_required":true`, true},
+		{"legacy ambiguous", "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d := new(fakeDispatcher)
+			w := Worker{dispatch: d}
+			payload := []byte(`{"priority":"EMERGENCY","event_type":"ticket.created","event_id":"` + uuid.NewString() + `","ticket_id":"` + uuid.NewString() + `"` + test.extra + `}`)
+			if err := w.apply(t.Context(), kafka.Message{Value: payload}); err != nil || (d.input != nil) != test.want {
+				t.Fatalf("apply: called=%v, err=%v, want %v", d.input != nil, err, test.want)
+			}
+		})
+	}
 }
 
 func TestRetryHeadersReplaceAttemptAndBoundError(t *testing.T) {

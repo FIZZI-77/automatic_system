@@ -13,7 +13,18 @@ import (
 	ticketv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/ticket/v1"
 	"github.com/gin-gonic/gin"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
+
+func TestDispatchKindsAcrossMixedServerVersions(t *testing.T) {
+	rows := []*ticketv1.Ticket{{Id: "first"}, {Id: "second"}}
+	for _, tc := range []struct{ header, wantA, wantB string }{{"RI", "REPORT", "INCIDENT_WORK"}, {"SW", "SUMMARY", "WORK_PART"}, {"LL", "LEGACY", "LEGACY"}, {"", "", ""}, {"R", "", ""}} {
+		got := mapDispatchKinds(rows, metadata.Pairs("x-ticket-dispatch-kinds", tc.header))
+		if got[0].DispatchKind != tc.wantA || got[1].DispatchKind != tc.wantB {
+			t.Errorf("kinds %q: %q, %q", tc.header, got[0].DispatchKind, got[1].DispatchKind)
+		}
+	}
+}
 
 type ticketRequestsClient struct {
 	ticketv1.TicketServiceClient

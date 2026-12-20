@@ -239,8 +239,8 @@ func (s *AssetServiceStruct) Recalculate(c context.Context, d *uuid.UUID, p bool
 
 // calculate вычисляет и сохраняет риск по фиксированной формуле критичности,
 // возраста, инцидентов, просрочки осмотра и последней оценки состояния.
-// Балл ограничивает 0–100, уровни задаёт порогами 35/60/75; вероятность в процентах
-// получает как 100·(1−exp(−балл/55)) с округлением до десятых.
+// Балл ограничивает 0–100, уровни задаёт порогами 35/60/75. Поле Probability для
+// совместимости содержит преобразование балла, а не калиброванную вероятность.
 func (s *AssetServiceStruct) calculate(c context.Context, id uuid.UUID, now time.Time) (*models.Prediction, error) {
 	f, e := s.repo.RiskFacts(c, id, now)
 

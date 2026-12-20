@@ -79,6 +79,7 @@ export function CreateTicketPage({
     setBusy(true);
     try {
       const payload = {
+        intake_kind: "REPORT",
         department_id: String(form.get("department_id")),
         category_id: String(form.get("category_id")),
         title: String(form.get("title")),

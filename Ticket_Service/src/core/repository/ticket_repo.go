@@ -37,23 +37,25 @@ func NewTicketRepository(writePool *pgxpool.Pool, readPool *pgxpool.Pool) *Ticke
 var ErrNotFound = models.ErrNotFound
 
 type ticketCreatedEventPayload struct {
-	EventID      string    `json:"event_id"`
-	EventType    string    `json:"event_type"`
-	TicketID     string    `json:"ticket_id"`
-	DepartmentID string    `json:"department_id"`
-	CategoryID   string    `json:"category_id"`
-	Title        string    `json:"title"`
-	UserID       string    `json:"user_id"`
-	Priority     string    `json:"priority"`
-	Status       string    `json:"status"`
-	Address      string    `json:"address"`
-	Latitude     float64   `json:"latitude"`
-	Longitude    float64   `json:"longitude"`
-	AssetID      *string   `json:"asset_id,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	TicketType   string    `json:"ticket_type"`
-	IncidentID   *string   `json:"incident_id,omitempty"`
-	FromRequest  bool      `json:"incident_created_from_request,omitempty"`
+	EventID          string              `json:"event_id"`
+	EventType        string              `json:"event_type"`
+	TicketID         string              `json:"ticket_id"`
+	DepartmentID     string              `json:"department_id"`
+	CategoryID       string              `json:"category_id"`
+	Title            string              `json:"title"`
+	UserID           string              `json:"user_id"`
+	Priority         string              `json:"priority"`
+	Status           string              `json:"status"`
+	Address          string              `json:"address"`
+	Latitude         float64             `json:"latitude"`
+	Longitude        float64             `json:"longitude"`
+	AssetID          *string             `json:"asset_id,omitempty"`
+	CreatedAt        time.Time           `json:"created_at"`
+	TicketType       string              `json:"ticket_type"`
+	IncidentID       *string             `json:"incident_id,omitempty"`
+	FromRequest      bool                `json:"incident_created_from_request,omitempty"`
+	DispatchRequired bool                `json:"dispatch_required"`
+	DispatchKind     models.DispatchKind `json:"dispatch_kind,omitempty"`
 }
 
 // CreateTicket создаёт заявку NEW в активной категории вместе с историей и outbox
@@ -405,6 +407,9 @@ func (t *TicketRepoStruct) ChangeTicketStatus(ctx context.Context, in *models.Ch
 		return nil, fmt.Errorf("repository: ChangeTicketStatus(): lock ticket: %w", err)
 	}
 
+	if err = t.lockWorkflowIncident(ctx, tx, in.TicketID); err != nil {
+		return nil, fmt.Errorf("repository: ChangeTicketStatus(): lock incident: %w", err)
+	}
 	ticket, err := t.changeTicketStatus(ctx, tx, in)
 
 	if err != nil {
@@ -428,6 +433,9 @@ func (t *TicketRepoStruct) changeTicketStatus(ctx context.Context, q Querier, in
 		return nil, fmt.Errorf("repository: ChangeTicketStatus(): get ticket: %w", err)
 	}
 
+	if (oldTicket.DispatchKind == models.DispatchReport || oldTicket.DispatchKind == models.DispatchSummary) && in.NewStatus != models.TicketStatusCanceled {
+		return nil, models.ErrInvalidStatusTransition
+	}
 	if err = validateStatusTransition(oldTicket.Status, in.NewStatus); err != nil {
 		return nil, fmt.Errorf("repository: ChangeTicketStatus(): %w", err)
 	}
@@ -486,6 +494,9 @@ func (t *TicketRepoStruct) changeTicketStatus(ctx context.Context, q Querier, in
 		return nil, fmt.Errorf("repository: ChangeTicketStatus(): insert outbox event: %w", err)
 	}
 
+	if err = t.settleIncidentReports(ctx, q, ticket, in.ChangedBy); err != nil {
+		return nil, fmt.Errorf("settle incident reports: %w", err)
+	}
 	if in.NewStatus == models.TicketStatusDone && ticket.Type == models.TicketTypeRequest && ticket.IncidentID != nil {
 
 		if err = t.reconcileIncidentCompletion(ctx, q, *ticket.IncidentID, in.ChangedBy); err != nil {
@@ -531,6 +542,9 @@ func (t *TicketRepoStruct) assignBrigade(ctx context.Context, q Querier, in *mod
 		return nil, fmt.Errorf("repository: AssignBrigade(): get ticket: %w", err)
 	}
 
+	if oldTicket.DispatchKind == models.DispatchReport || oldTicket.DispatchKind == models.DispatchSummary {
+		return nil, models.ErrInvalidStatusTransition
+	}
 	if err = validateStatusTransition(oldTicket.Status, models.TicketStatusAssigned); err != nil {
 		return nil, fmt.Errorf("repository: AssignBrigade(): %w", err)
 	}
@@ -614,6 +628,9 @@ func (t *TicketRepoStruct) CancelTicket(ctx context.Context, in *models.CancelTi
 		return nil, fmt.Errorf("repository: CancelTicket(): lock ticket: %w", err)
 	}
 
+	if err = t.lockWorkflowIncident(ctx, tx, in.TicketID); err != nil {
+		return nil, fmt.Errorf("repository: CancelTicket(): lock incident: %w", err)
+	}
 	ticket, err := t.cancelTicket(ctx, tx, in)
 
 	if err != nil {
@@ -679,6 +696,9 @@ func (t *TicketRepoStruct) cancelTicket(ctx context.Context, q Querier, in *mode
 	if err = t.insertOutboxEvent(ctx, q, "ticket", ticket.ID, "ticket.canceled", ticket); err != nil {
 		return nil, fmt.Errorf("repository: CancelTicket(): insert outbox event: %w", err)
 	}
+	if err = t.settleIncidentReports(ctx, q, ticket, in.CanceledBy); err != nil {
+		return nil, fmt.Errorf("settle incident reports: %w", err)
+	}
 
 	return ticket, nil
 }
@@ -698,6 +718,9 @@ func (t *TicketRepoStruct) CompleteTicket(ctx context.Context, in *models.Comple
 		return nil, fmt.Errorf("repository: CompleteTicket(): lock ticket: %w", err)
 	}
 
+	if err = t.lockWorkflowIncident(ctx, tx, in.TicketID); err != nil {
+		return nil, fmt.Errorf("repository: CompleteTicket(): lock incident: %w", err)
+	}
 	ticket, err := t.completeTicket(ctx, tx, in)
 
 	if err != nil {
@@ -721,6 +744,9 @@ func (t *TicketRepoStruct) completeTicket(ctx context.Context, q Querier, in *mo
 		return nil, fmt.Errorf("repository: CompleteTicket(): get ticket: %w", err)
 	}
 
+	if oldTicket.DispatchKind == models.DispatchReport {
+		return nil, models.ErrInvalidStatusTransition
+	}
 	if err = validateStatusTransition(oldTicket.Status, models.TicketStatusDone); err != nil {
 		return nil, fmt.Errorf("repository: CompleteTicket(): %w", err)
 	}
@@ -771,6 +797,9 @@ func (t *TicketRepoStruct) completeTicket(ctx context.Context, q Querier, in *mo
 
 	if err = t.insertOutboxEvent(ctx, q, "ticket", ticket.ID, "ticket.completed", ticket); err != nil {
 		return nil, fmt.Errorf("repository: CompleteTicket(): insert outbox event: %w", err)
+	}
+	if err = t.settleIncidentReports(ctx, q, ticket, in.CompletedBy); err != nil {
+		return nil, fmt.Errorf("settle incident reports: %w", err)
 	}
 
 	if ticket.Type == models.TicketTypeRequest && ticket.IncidentID != nil {
@@ -1010,23 +1039,25 @@ func (t *TicketRepoStruct) insertTicketCreatedOutboxEvent(ctx context.Context, e
 	eventID := uuid.New()
 
 	payload := ticketCreatedEventPayload{
-		EventID:      eventID.String(),
-		EventType:    "ticket.created",
-		TicketID:     ticket.ID.String(),
-		DepartmentID: ticket.DepartmentID.String(),
-		CategoryID:   ticket.CategoryID.String(),
-		Title:        ticket.Title,
-		UserID:       ticket.UserID.String(),
-		Priority:     string(ticket.Priority),
-		Status:       string(ticket.Status),
-		Address:      ticket.Address,
-		Latitude:     ticket.Latitude,
-		Longitude:    ticket.Longitude,
-		AssetID:      optionalUUIDString(ticket.AssetID),
-		CreatedAt:    ticket.CreatedAt,
-		TicketType:   string(ticket.Type),
-		IncidentID:   optionalUUIDString(ticket.IncidentID),
-		FromRequest:  fromRequest,
+		EventID:          eventID.String(),
+		EventType:        "ticket.created",
+		TicketID:         ticket.ID.String(),
+		DepartmentID:     ticket.DepartmentID.String(),
+		CategoryID:       ticket.CategoryID.String(),
+		Title:            ticket.Title,
+		UserID:           ticket.UserID.String(),
+		Priority:         string(ticket.Priority),
+		Status:           string(ticket.Status),
+		Address:          ticket.Address,
+		Latitude:         ticket.Latitude,
+		Longitude:        ticket.Longitude,
+		AssetID:          optionalUUIDString(ticket.AssetID),
+		CreatedAt:        ticket.CreatedAt,
+		TicketType:       string(ticket.Type),
+		IncidentID:       optionalUUIDString(ticket.IncidentID),
+		FromRequest:      fromRequest,
+		DispatchKind:     ticket.DispatchKind,
+		DispatchRequired: ticket.DispatchKind == models.DispatchIncidentWork || ticket.DispatchKind == models.DispatchWorkPart || ((ticket.DispatchKind == models.DispatchLegacy || ticket.DispatchKind == "") && !fromRequest),
 	}
 
 	payloadBytes, err := json.Marshal(payload)

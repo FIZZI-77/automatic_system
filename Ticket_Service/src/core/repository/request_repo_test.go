@@ -353,6 +353,70 @@ func TestTicketRepo_CreateRequest_ReusesExternalRequest(t *testing.T) {
 	}
 }
 
+func TestReportCancellationDoesNotCancelWorkAndOnlyOneDispatchIsRequested(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+	ctx := t.Context()
+	repo := NewRepository(DBPools{Write: db, Read: db})
+	dept := uuid.New()
+	category := createTestCategory(t, repo)
+	firstIn := newRequestInput(dept, category.ID, 55.75, 37.61)
+	firstIn.ReportOnly, firstIn.Priority = true, models.TicketPriorityEmergency
+	first := createRequestForTest(t, repo, firstIn)
+	secondIn := newRequestInput(dept, category.ID, 55.75, 37.61)
+	secondIn.ReportOnly, secondIn.Priority = true, models.TicketPriorityEmergency
+	second := createRequestForTest(t, repo, secondIn)
+	if first.Incident.ID != second.Incident.ID || first.Request.DispatchKind != models.DispatchReport || second.Request.DispatchKind != models.DispatchReport || first.Incident.DispatchKind != models.DispatchIncidentWork {
+		t.Fatalf("unexpected report/work roles: %+v %+v", first, second)
+	}
+	var n int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM outbox_events WHERE event_type='ticket.created' AND payload->>'dispatch_required'='true' AND aggregate_id IN ($1,$2,$3)`, first.Incident.ID, first.Request.ID, second.Request.ID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("work dispatch events = %d, err=%v; want 1", n, err)
+	}
+	crew := uuid.New()
+	if _, err := repo.AssignBrigade(ctx, &models.AssignBrigadeInput{TicketID: second.Request.ID, BrigadeID: crew, AssignedBy: secondIn.UserID}); !errors.Is(err, models.ErrInvalidStatusTransition) {
+		t.Fatalf("assigning report: %v", err)
+	}
+	if _, err := repo.CancelTicket(ctx, &models.CancelTicketInput{TicketID: first.Request.ID, CanceledBy: firstIn.UserID, Reason: "withdrawn"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AssignBrigade(ctx, &models.AssignBrigadeInput{TicketID: first.Incident.ID, BrigadeID: crew, AssignedBy: firstIn.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ChangeTicketStatus(ctx, &models.ChangeTicketStatusInput{TicketID: first.Incident.ID, NewStatus: models.TicketStatusInProgress, ChangedBy: firstIn.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CompleteTicket(ctx, &models.CompleteTicketInput{TicketID: first.Incident.ID, CompletedBy: firstIn.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[uuid.UUID]models.TicketStatus{first.Request.ID: models.TicketStatusCanceled, second.Request.ID: models.TicketStatusDone, first.Incident.ID: models.TicketStatusDone} {
+		got, err := repo.GetTicketByID(ctx, id)
+		if err != nil || got.Status != want {
+			t.Fatalf("ticket %s=%+v (%v), want %s", id, got, err, want)
+		}
+	}
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM outbox_events WHERE event_type='ticket.report_settled' AND aggregate_id=$1 AND payload->>'user_id'=$2`, second.Request.ID, secondIn.UserID.String()).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("notify remaining reporter = %d (%v)", n, err)
+	}
+}
+
+func TestKnownAssetsWithinRadiusDoNotMerge(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewRepository(DBPools{Write: db, Read: db})
+	cat := createTestCategory(t, repo)
+	in := newRequestInput(uuid.New(), cat.ID, 55.75, 37.61)
+	firstAsset, secondAsset := uuid.New(), uuid.New()
+	in.AssetID = &firstAsset
+	first := createRequestForTest(t, repo, in)
+	in.AssetID = &secondAsset
+	second := createRequestForTest(t, repo, in)
+	again := createRequestForTest(t, repo, in)
+	if first.Incident.ID == second.Incident.ID || second.DuplicateMatched || again.Incident.ID != second.Incident.ID {
+		t.Fatalf("known assets matched incorrectly: %v %v %v", first.Incident.ID, second.Incident.ID, again.Incident.ID)
+	}
+}
+
 func newRequestInput(
 	departmentID uuid.UUID,
 	categoryID uuid.UUID,

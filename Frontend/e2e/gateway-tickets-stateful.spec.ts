@@ -416,6 +416,22 @@ test.describe("Tickets API: жизненный цикл и фактически�
       expect(second.incident.id).toBe(first.incident.id);
       expect(second.request.id).not.toBe(first.request.id);
       expect([first.request.user_id, second.request.user_id]).toEqual([firstUser.userID, secondUser.userID]);
+      const doStep = async (account: EphemeralAccount, route: string, body: Record<string, unknown>, expected: number) => {
+        const result = await callGateway(request, account, route, body);
+        expect(result.response.status(), JSON.stringify(result.body)).toBe(expected);
+        return result.body;
+      };
+      // A resident can withdraw a report, never the canonical repair.
+      await doStep(firstUser, "/tickets/cancel", {ticket_id:first.incident.id,reason:"withdraw"},403);
+      await doStep(firstUser, "/tickets/cancel", {ticket_id:first.request.id,reason:"withdraw"},200);
+      await doStep(admin, "/tickets/change-status", {ticket_id:second.request.id,new_status:"assigned"},409);
+      const detail=await doStep(admin, "/tickets/get", {ticket_id:first.incident.id},200);
+      expect(detail.ticket.dispatch_kind).toBe("INCIDENT_WORK");
+      await doStep(admin,"/tickets/change-status",{ticket_id:first.incident.id,new_status:"assigned"},200);
+      await doStep(admin,"/tickets/change-status",{ticket_id:first.incident.id,new_status:"in_progress"},200);
+      await doStep(admin,"/tickets/complete",{ticket_id:first.incident.id},200);
+      expect((await doStep(firstUser,"/tickets/get",{ticket_id:first.request.id},200)).ticket.status).toBe("CANCELED");
+      expect((await doStep(secondUser,"/tickets/get",{ticket_id:second.request.id},200)).ticket.status).toBe("DONE");
     } finally {
       try {
         if (secondUser) deleteEphemeralAccount(secondUser);
@@ -425,7 +441,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     }
   });
 
-  test("duplicate requests завершают общий incident только после выполнения всех частей", async ({
+  test("диспетчер явно создаёт две работы: инцидент ждёт выполнения обеих", async ({
     request,
   }) => {
     const latitude = -65.4321;
@@ -436,6 +452,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
         category_id: categoryID,
         title,
         description: "e2e incident aggregation",
+        intake_kind: "WORK_PART",
         priority: "HIGH",
         address: "E2E isolated location",
         latitude,
@@ -480,7 +497,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
       ).toBe(200);
     };
 
-    await moveToInProgress(incidentID);
+    // SUMMARY is an aggregate; only work items have an assigned/in-progress state.
     await moveToInProgress(requestIDs[0]);
     await moveToInProgress(requestIDs[1]);
 
@@ -503,7 +520,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     const afterFirst = await callGateway(request, admin, "/tickets/get", {
       ticket_id: incidentID,
     });
-    expect(afterFirst.body.ticket.status).toBe("IN_PROGRESS");
+    expect(afterFirst.body.ticket.status).toBe("NEW");
 
     expect(
       (

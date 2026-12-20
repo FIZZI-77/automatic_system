@@ -65,6 +65,7 @@ func TestConsumeDelivery(t *testing.T) {
 		{name: "dispatch failure", eventType: "ticket.created", dispatchErr: failure, wantErr: failure, resolve: true, dispatch: true},
 		{name: "publish all new notifications", eventType: "ticket.created", resolve: true, dispatch: true, live: true, count: 2},
 		{name: "publish failure does not stop other recipients", eventType: "ticket.created", publishErr: failure, resolve: true, dispatch: true, live: true, count: 2},
+		{name: "linked report settled", eventType: "ticket.report_settled", resolve: true, dispatch: true},
 		{name: "live channel disabled", eventType: "ticket.completed", resolve: true, dispatch: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

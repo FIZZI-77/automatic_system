@@ -484,7 +484,7 @@ func (s *TicketServiceStruct) CancelTicket(ctx context.Context, in *models.Cance
 		return nil, fmt.Errorf("service: CancelTicket(): get ticket: %w", err)
 	}
 
-	if !canManageTicket(currentTicket, in.ActorDepartmentID, in.ActorRoles) && currentTicket.UserID != in.CanceledBy {
+	if !canManageTicket(currentTicket, in.ActorDepartmentID, in.ActorRoles) && (currentTicket.UserID != in.CanceledBy || currentTicket.DispatchKind == models.DispatchIncidentWork || currentTicket.DispatchKind == models.DispatchSummary || currentTicket.DispatchKind == models.DispatchWorkPart) {
 		return nil, fmt.Errorf("service: CancelTicket(): %w", models.ErrPermissionDenied)
 	}
 

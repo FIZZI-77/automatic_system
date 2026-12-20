@@ -138,6 +138,7 @@ test.describe("Контракты API, используемые фронтенд
       category_id: categoryID,
       title: `E2E составной инцидент A ${suffix}`,
       description: "Работа первого департамента",
+      intake_kind: "WORK_PART",
       priority: "HIGH",
       address: "Москва, Тверская улица, 1",
       latitude: 55.757393,
@@ -154,6 +155,7 @@ test.describe("Контракты API, используемые фронтенд
         category_id: categoryID,
         title: `E2E составной инцидент B ${suffix}`,
         description: "Работа департамента диспетчера",
+        intake_kind: "WORK_PART",
         priority: "HIGH",
         address: "Москва, Петровка, 2",
         latitude: 55.761393,
@@ -266,8 +268,7 @@ test.describe("Контракты API, используемые фронтенд
         `${ticketID} -> ${newStatus}: ${JSON.stringify(result.body)}`,
       ).toBeTruthy();
     };
-    await transition(incidentID, "assigned");
-    await transition(incidentID, "in_progress");
+    // The parent is an aggregate and has no separate assignment.
 
     const prematureCompletion = await request.post(
       `${gatewayUrl}/tickets/complete`,
@@ -303,7 +304,7 @@ test.describe("Контракты API, используемые фронтенд
     const activeIncident = await callGateway(request, "/tickets/get", adminToken, {
       ticket_id: incidentID,
     });
-    expect(activeIncident.body.ticket.status).toBe("IN_PROGRESS");
+    expect(activeIncident.body.ticket.status).toBe("NEW");
 
     const secondCompletion = await callGateway(
       request,

@@ -41,12 +41,14 @@ func TestDepartmentPerformanceInClickHouse(t *testing.T) {
 	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
 
 	events := []models.Event{
-		analyticsEvent(ticketID, "ticket.created", start, map[string]any{"ticket_id": ticketID, "department_id": departmentID, "status": "NEW"}),
+		analyticsEvent(ticketID, "ticket.created", start, map[string]any{"ticket_id": ticketID, "department_id": departmentID, "status": "NEW", "ticket_type": "INCIDENT", "dispatch_kind": "INCIDENT_WORK", "dispatch_required": true}),
 		analyticsEvent(ticketID, "ticket.assigned", start.Add(time.Minute), map[string]any{"ticket_id": ticketID, "department_id": departmentID, "status": "ASSIGNED"}),
 		analyticsEvent(ticketID, "ticket.completed", start.Add(10*time.Minute), map[string]any{"ticket_id": ticketID, "department_id": departmentID, "status": "DONE"}),
 		analyticsEvent(ticketID, "ticket.feedback_submitted", start.Add(11*time.Minute), map[string]any{"ticket_id": ticketID, "department_id": departmentID, "rating": 4, "problem_resolved": false}),
-		analyticsEvent(openTicketID, "ticket.created", start.Add(2*time.Minute), map[string]any{"ticket_id": openTicketID, "department_id": departmentID, "status": "NEW"}),
-		analyticsEvent(otherTicketID, "ticket.created", start.Add(3*time.Minute), map[string]any{"ticket_id": otherTicketID, "department_id": otherDepartmentID, "status": "NEW"}),
+		analyticsEvent(openTicketID, "ticket.created", start.Add(2*time.Minute), map[string]any{"ticket_id": openTicketID, "department_id": departmentID, "status": "NEW", "ticket_type": "REQUEST", "dispatch_kind": "REPORT", "dispatch_required": false}),
+		// A linked report can be rated after its incident closes with no independent work-completion event.
+		analyticsEvent(openTicketID, "ticket.feedback_submitted", start.Add(12*time.Minute), map[string]any{"ticket_id": openTicketID, "department_id": departmentID, "rating": 2, "problem_resolved": false}),
+		analyticsEvent(otherTicketID, "ticket.created", start.Add(3*time.Minute), map[string]any{"ticket_id": otherTicketID, "department_id": otherDepartmentID, "status": "NEW", "ticket_type": "INCIDENT"}),
 		{ID: uuid.NewString(), Type: "sla.RESPONSE_RECORDED", Topic: "sla.events.v1", Timestamp: start.Add(time.Minute), Version: 1, ProjectionEligible: true, Payload: map[string]any{
 			"ticket_id": ticketID, "response_deadline": start.Add(2 * time.Minute).Format(time.RFC3339Nano),
 			"responded_at": start.Add(time.Minute).Format(time.RFC3339Nano), "response_breached": false,
@@ -85,7 +87,7 @@ func TestDepartmentPerformanceInClickHouse(t *testing.T) {
 
 	}
 
-	if department.Created != 2 || department.FeedbackCount != 1 || department.AverageRating != 4 || department.ResolvedFeedbackRate != 0 {
+	if department.Created != 2 || department.FeedbackCount != 2 || department.AverageRating != 3 || department.FeedbackResponseRate != 100 || report.Organization.FeedbackResponseRate != 100 || department.ResolvedFeedbackRate != 0 {
 		t.Fatalf("unexpected feedback metrics: %+v", department)
 	}
 
@@ -95,6 +97,39 @@ func TestDepartmentPerformanceInClickHouse(t *testing.T) {
 
 	if department.ResponseSLASampleCount != 1 || department.ResponseSLABreaches != 0 || department.ResolutionSLABreaches != 1 {
 		t.Fatalf("unexpected SLA counts: %+v", department)
+	}
+
+	query, err := os.ReadFile("../../../tools/business-volume.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := clickhouse.Parameters{"from_utc": from.UTC().Format(time.RFC3339Nano), "to_utc": to.UTC().Format(time.RFC3339Nano)}
+	rows, err := db.Query(clickhouse.Context(ctx, clickhouse.WithParameters(params)), string(query))
+	if err != nil {
+		t.Fatalf("business-volume query: %v", err)
+	}
+	defer rows.Close()
+	wantVolume := map[string][5]uint64{
+		departmentID: {2, 1, 1, 1, 0}, otherDepartmentID: {1, 0, 1, 0, 1},
+	}
+	for rows.Next() {
+		var d string
+		var counts [5]uint64
+		if err := rows.Scan(&d, &counts[0], &counts[1], &counts[2], &counts[3], &counts[4]); err != nil {
+			t.Fatal(err)
+		}
+		if want, ok := wantVolume[d]; ok {
+			if counts != want {
+				t.Errorf("business volume for %s = %v, want %v", d, counts, want)
+			}
+			delete(wantVolume, d)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(wantVolume) != 0 {
+		t.Fatalf("business volume missing departments: %v", wantVolume)
 	}
 
 	if math.Abs(department.AverageResponseSLADeviationSeconds+60) > 1 || math.Abs(department.AverageResolutionSLADeviationSeconds-120) > 1 {

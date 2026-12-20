@@ -4,10 +4,14 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, type Session } from "@/shared/api";
 import { config } from "@/shared/config";
+import { enumLabel } from "@/shared/lib/format";
 import type { Role } from "@/entities/user";
 import type { Ticket } from "@/entities/ticket";
 import { loadBrigades } from "@/entities/brigade";
 import { TicketAssetPicker } from "@/features/link-ticket-asset";
+
+const dispatchStatuses = ["UNKNOWN", "PENDING", "RESERVED", "CONFIRMING", "ASSIGNED", "FAILED", "CANCELLED", "EXPIRED"];
+type DispatchAttempt = { ticket_id: string; status: string | number; failure_reason?: string; requested_by?: string };
 
 const statusNames: Record<string, string> = {
   NEW: "Новая",
@@ -60,6 +64,8 @@ type TicketFeedback = {
 type IncidentComposition = {
   requests: Ticket[];
   total: number;
+  work_total?: number;
+  report_total?: number;
   completed: number;
   department_count: number;
   is_composite: boolean;
@@ -90,6 +96,8 @@ export function TicketWorkspace({
   const [busy, setBusy] = useState(false);
   const cancelSubmission = useRef<{ ticketID: string; reason: string; key: string }>(undefined);
   const [candidates, setCandidates] = useState<DispatchCandidate[]>([]);
+  const [lastFailure, setLastFailure] = useState<DispatchAttempt>();
+  const [attemptRevision, setAttemptRevision] = useState(0);
   const [history, setHistory] = useState<TicketHistory[]>([]);
   const [feedback, setFeedback] = useState<TicketFeedback>();
   const [rating, setRating] = useState(0);
@@ -119,8 +127,12 @@ export function TicketWorkspace({
   );
   const selectedIncidentID =
     selected?.ticket_type === "INCIDENT" ? selected.id : selected?.incident_id;
-  const isRequestBackedIncident =
-    selected?.ticket_type === "INCIDENT" && Boolean(composition?.total);
+  const isReport = selected?.dispatch_kind === "REPORT";
+  const isRequestBackedIncident = selected?.dispatch_kind === "SUMMARY" || (
+    selected?.ticket_type === "INCIDENT" && selected.dispatch_kind !== "INCIDENT_WORK" &&
+    Boolean(composition?.work_total ?? composition?.total)
+  );
+  const workTotal = composition?.work_total ?? composition?.total ?? 0;
   const departmentID = role === "dispatcher" ? session.user?.department_id : undefined;
   const sourceTickets = registry ?? tickets;
 
@@ -345,8 +357,9 @@ export function TicketWorkspace({
       );
 
       if (selected.id === requestID) {
-        setSelected(result.request);
-        onUpdate(result.request);
+        const updated = { ...selected, ...result.request };
+        setSelected(updated);
+        onUpdate(updated);
       }
 
       await loadComposition(incidentID);
@@ -388,8 +401,9 @@ export function TicketWorkspace({
         session.accessToken,
       );
 
-      setSelected(result.request);
-      onUpdate(result.request);
+      const updated = { ...selected, ...result.request };
+      setSelected(updated);
+      onUpdate(updated);
       setComposition(undefined);
       form.reset();
       onNotice("Заявка исключена из состава инцидента");
@@ -574,7 +588,7 @@ export function TicketWorkspace({
   useEffect(() => {
     if (
       !selected ||
-      selected.status !== "NEW" ||
+      selected.status !== "NEW" || isReport || isRequestBackedIncident ||
       !["admin", "dispatcher"].includes(role) ||
       demo
     ) {
@@ -607,7 +621,7 @@ export function TicketWorkspace({
     return () => {
       active = false;
     };
-  }, [demo, onNotice, role, selected, session.accessToken]);
+  }, [demo, isReport, isRequestBackedIncident, onNotice, role, selected, session.accessToken]);
 
   async function status(next: string) {
     if (!selected) return;
@@ -626,7 +640,7 @@ export function TicketWorkspace({
           "PATCH",
           session.accessToken,
         );
-        updated = result.ticket;
+        updated = { ...result.ticket, dispatch_kind: result.ticket.dispatch_kind ?? selected.dispatch_kind };
       }
       setSelected(updated);
       onUpdate(updated);
@@ -688,11 +702,26 @@ export function TicketWorkspace({
     }
   }
 
+  // A failed operation is not a failed/assigned ticket; show the recorded attempt on reopen.
+  useEffect(() => {
+    setLastFailure(undefined);
+    if (!selected || selected.status !== "NEW" || isReport || isRequestBackedIncident ||
+        demo || !["admin", "dispatcher"].includes(role)) return;
+    const controller = new AbortController();
+    api<{operations?: DispatchAttempt[]}>(config.endpoints.dispatchList, {ticket_id:selected.id, limit:1},
+      "GET", session.accessToken, {signal:controller.signal})
+      .then(({operations}) => {
+        const last = operations?.[0];
+        if (!controller.signal.aborted && last?.ticket_id === selected.id && enumLabel(last.status, dispatchStatuses) === "FAILED") setLastFailure(last);
+      }).catch(() => { /* Optional context must not block opening or assigning a ticket. */ });
+    return () => controller.abort();
+  }, [selected, session.accessToken, demo, role, isReport, isRequestBackedIncident, attemptRevision]);
+
   async function autoAssign() {
     if (!selected || demo) return;
     setBusy(true);
     try {
-      const result = await api<{ operation: { brigade_id: string } }>(
+      const result = await api<{ operation: { brigade_id?: string; status: string | number; failure_reason?: string } }>(
         config.endpoints.dispatchAuto,
         {
           ticket_id: selected.id,
@@ -702,6 +731,10 @@ export function TicketWorkspace({
         "POST",
         session.accessToken,
       );
+      if (enumLabel(result.operation.status, dispatchStatuses) !== "ASSIGNED" || !result.operation.brigade_id) {
+        onNotice(result.operation.failure_reason || "Назначение не подтверждено; заявка остаётся без бригады.");
+        return;
+      }
       const updated: Ticket = {
         ...selected,
         brigade_id: result.operation.brigade_id,
@@ -717,6 +750,7 @@ export function TicketWorkspace({
           : "Не удалось выполнить автоназначение",
       );
     } finally {
+      setAttemptRevision((value) => value + 1);
       setBusy(false);
     }
   }
@@ -783,8 +817,9 @@ export function TicketWorkspace({
           "POST",
           session.accessToken,
         );
-        setSelected(result.ticket);
-        onUpdate(result.ticket);
+        const updated = { ...result.ticket, dispatch_kind: result.ticket.dispatch_kind ?? selected.dispatch_kind };
+        setSelected(updated);
+        onUpdate(updated);
       } else {
         const updated: DemoTicket = {
           ...selected,
@@ -831,7 +866,7 @@ export function TicketWorkspace({
             session.accessToken,
             { idempotencyKey: cancelSubmission.current.key },
           );
-          updated = result.ticket;
+          updated = { ...result.ticket, dispatch_kind: result.ticket.dispatch_kind ?? selected.dispatch_kind };
         } catch (error) {
           const ambiguous = error instanceof TypeError ||
             (error instanceof ApiError && [502, 503, 504].includes(error.status));
@@ -904,7 +939,7 @@ export function TicketWorkspace({
           "PATCH",
           session.accessToken,
         );
-        updated = result.ticket;
+        updated = { ...result.ticket, dispatch_kind: result.ticket.dispatch_kind ?? selected.dispatch_kind };
       }
       setSelected(updated);
       onUpdate(updated);
@@ -1249,7 +1284,8 @@ export function TicketWorkspace({
                 <dt>Тип</dt>
                 <dd>
                   {role === "user"
-                    ? "Заявка"
+                    ? (isReport ? "Сообщение жителя" : "Заявка")
+                    : isReport ? "Сообщение об инциденте (не отдельная работа)"
                     : selected.ticket_type === "REQUEST"
                     ? "Часть инцидента"
                     : selected.ticket_type === "INCIDENT"
@@ -1271,7 +1307,7 @@ export function TicketWorkspace({
                     ? selected.accepted_by_name ||
                       brigades.find((brigade) => brigade.id === selected.brigade_id)?.name ||
                       "Бригада назначена"
-                    : "Ожидает назначения"}
+                    : isReport ? "Выезд назначается по инциденту" : "Ожидает назначения"}
                 </dd>
               </div>
             </dl>
@@ -1285,15 +1321,15 @@ export function TicketWorkspace({
                         : "Состав инцидента"}
                     </span>
                     <h3>
-                      Выполнено {composition.completed} из {composition.total}
+                      {workTotal > 0 ? `Выполнено работ: ${composition.completed} из ${workTotal}` : "Отдельных дочерних работ нет"}. Сообщений: {composition.report_total ?? 0}
                     </h3>
                   </div>
-                  <strong>{composition.department_count} деп.</strong>
+                  {workTotal > 0 && <strong>{composition.department_count} деп.</strong>}
                 </div>
                 <div className="incident-progress">
                   <span
                     style={{
-                      width: `${composition.total ? Math.round((composition.completed / composition.total) * 100) : 0}%`,
+                      width: `${workTotal ? Math.round((composition.completed / workTotal) * 100) : 0}%`,
                     }}
                   />
                 </div>
@@ -1306,6 +1342,7 @@ export function TicketWorkspace({
                     >
                       <span>
                         <b>{part.title}</b>
+                        {part.dispatch_kind === "REPORT" && <small>Сообщение, не работа</small>}
                         <small>{departmentNames[part.department_id] || "Департамент недоступен"}</small>
                       </span>
                       <em className={`status ${part.status.toLowerCase()}`}>
@@ -1365,7 +1402,7 @@ export function TicketWorkspace({
                     {relationBusy ? "Сохраняем…" : "Добавить в инцидент"}
                   </button>
                 </form>
-                {selected.ticket_type === "REQUEST" && selected.incident_id && (
+                {selected.ticket_type === "REQUEST" && selected.incident_id && !isReport && (
                   <form onSubmit={detachRequest}>
                     <label>
                       Причина исключения
@@ -1388,12 +1425,19 @@ export function TicketWorkspace({
                 )}
               </section>
             )}
+            {lastFailure?.ticket_id === selected.id && (
+              <aside aria-label="Последняя попытка назначения">
+                <strong>Бригада не назначена</strong>
+                <p>{lastFailure.failure_reason === "no reachable brigade" ? "Не нашлось доступной бригады, которая может доехать." : lastFailure.failure_reason || "Причина не указана."}</p>
+                {lastFailure.requested_by && <small>Инициатор попытки: {lastFailure.requested_by === session.user?.user_id ? "вы" : lastFailure.requested_by}</small>}
+              </aside>
+            )}
             <div className="ticket-modal-actions">
               <button className="ghost" onClick={() => onMap(selected.id)}>
                 Показать на карте
               </button>
               {["admin", "dispatcher"].includes(role) &&
-                !isRequestBackedIncident && (
+                !isRequestBackedIncident && !isReport && (
                   <label>
                     Назначить бригаду
                     <select
@@ -1442,7 +1486,7 @@ export function TicketWorkspace({
                 )}
             </div>
             {selected.status === "ASSIGNED" &&
-              !isRequestBackedIncident &&
+              !isRequestBackedIncident && !isReport &&
               ["admin", "dispatcher", "worker"].includes(role) && (
                 <button
                   className="primary full-action"
@@ -1465,7 +1509,7 @@ export function TicketWorkspace({
               />
             )}
             {!["DONE", "CANCELED"].includes(selected.status) &&
-              !isRequestBackedIncident &&
+              !isRequestBackedIncident && !(role === "user" && ["WORK_PART", "INCIDENT_WORK"].includes(selected.dispatch_kind ?? "")) &&
               ["admin", "dispatcher", "user"].includes(role) && (
                 <form className="ticket-cancel-form" onSubmit={cancel}>
                   <label>
@@ -1489,7 +1533,7 @@ export function TicketWorkspace({
               </p>
             )}
             {selected.status === "IN_PROGRESS" &&
-              !isRequestBackedIncident &&
+              !isRequestBackedIncident && !isReport &&
               ["admin", "dispatcher", "worker"].includes(role) && (
                 <form className="completion-form" onSubmit={complete}>
                   <h3>Отчёт о выполнении</h3>

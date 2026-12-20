@@ -32,7 +32,7 @@ func (t *TicketRepoStruct) SubmitTicketFeedback(ctx context.Context, in *models.
 	defer tx.Rollback(ctx)
 
 	var departmentID, categoryID, ownerID uuid.UUID
-	var status string
+	var status, dispatchKind string
 	err = tx.QueryRow(ctx, `SELECT department_id FROM tickets WHERE id=$1`, in.TicketID).Scan(&departmentID)
 
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -43,7 +43,7 @@ func (t *TicketRepoStruct) SubmitTicketFeedback(ctx context.Context, in *models.
 		return nil, err
 	}
 
-	err = tx.QueryRow(ctx, `SELECT category_id,user_id,status FROM tickets WHERE department_id=$1 AND id=$2 FOR UPDATE`, departmentID, in.TicketID).Scan(&categoryID, &ownerID, &status)
+	err = tx.QueryRow(ctx, `SELECT category_id,user_id,status,dispatch_kind FROM tickets WHERE department_id=$1 AND id=$2 FOR UPDATE`, departmentID, in.TicketID).Scan(&categoryID, &ownerID, &status, &dispatchKind)
 
 	if err != nil {
 		return nil, err
@@ -75,7 +75,7 @@ func (t *TicketRepoStruct) SubmitTicketFeedback(ctx context.Context, in *models.
 	payload, err := json.Marshal(map[string]any{
 		"event_id": eventID, "event_type": "ticket.feedback_submitted", "ticket_id": in.TicketID,
 		"department_id": departmentID, "category_id": categoryID, "user_id": in.UserID,
-		"rating": in.Rating, "problem_resolved": in.ProblemResolved, "occurred_at": feedback.UpdatedAt.Format(time.RFC3339Nano),
+		"dispatch_kind": dispatchKind, "rating": in.Rating, "problem_resolved": in.ProblemResolved, "occurred_at": feedback.UpdatedAt.Format(time.RFC3339Nano),
 	})
 
 	if err != nil {

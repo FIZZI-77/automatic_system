@@ -127,6 +127,7 @@ type Ticket struct {
 	CompletedAtUnix  int64   `json:"completed_at,omitempty"`
 	CanceledAtUnix   int64   `json:"canceled_at,omitempty"`
 	TicketType       string  `json:"ticket_type"`
+	DispatchKind     string  `json:"dispatch_kind,omitempty"`
 	IncidentID       string  `json:"incident_id,omitempty"`
 	ExternalSystemID string  `json:"external_system_id,omitempty"`
 	ExternalID       string  `json:"external_id,omitempty"`
@@ -134,6 +135,7 @@ type Ticket struct {
 
 // CreateRequestRequest содержит параметры API-запроса.
 type CreateRequestRequest struct {
+	IntakeKind   string  `json:"intake_kind,omitempty" binding:"omitempty,oneof=REPORT WORK_PART"`
 	DepartmentID string  `json:"department_id" binding:"required,uuid"`
 	CategoryID   string  `json:"category_id" binding:"required,uuid"`
 	Title        string  `json:"title" binding:"required,max=255"`
@@ -174,6 +176,8 @@ type ListIncidentRequestsRequest struct {
 
 // ListIncidentRequestsResponse содержит данные API-ответа.
 type ListIncidentRequestsResponse struct {
+	WorkTotal         int64     `json:"work_total"`
+	ReportTotal       int64     `json:"report_total"`
 	Requests          []*Ticket `json:"requests"`
 	Total             int64     `json:"total"`
 	Completed         int64     `json:"completed"`

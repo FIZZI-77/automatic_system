@@ -20,6 +20,7 @@ type departmentStats struct {
 	ratingSum           uint64
 	positiveRatings     uint64
 	resolvedRatings     uint64
+	completedWithRating uint64
 }
 
 const departmentPerformanceQuery = `WITH tickets AS (
@@ -64,7 +65,8 @@ SELECT department_id,
     countIf(rating BETWEEN 1 AND 5) feedback_count,
     sumIf(rating,rating BETWEEN 1 AND 5) rating_sum,
     countIf(rating>=4 AND rating<=5) positive_ratings,
-    countIf(rating BETWEEN 1 AND 5 AND resolved) resolved_ratings
+    countIf(rating BETWEEN 1 AND 5 AND resolved) resolved_ratings,
+    countIf(rating BETWEEN 1 AND 5 AND completed_at>toDateTime64(0,3)) completed_with_rating
 FROM tickets LEFT JOIN sla USING(ticket_id)
 WHERE created_at>toDateTime64(0,3) AND department_id!='' AND %s
 GROUP BY department_id ORDER BY department_id`
@@ -124,7 +126,7 @@ func scanDepartmentStats(row driver.Rows, value *departmentStats) error {
 		&value.responseCount, &value.responseSeconds, &value.resolutionCount, &value.resolutionSeconds,
 		&value.ResponseSLASampleCount, &value.ResponseSLABreaches, &value.responseDeviation,
 		&value.ResolutionSLASampleCount, &value.ResolutionSLABreaches, &value.resolutionDeviation,
-		&value.FeedbackCount, &value.ratingSum, &value.positiveRatings, &value.resolvedRatings,
+		&value.FeedbackCount, &value.ratingSum, &value.positiveRatings, &value.resolvedRatings, &value.completedWithRating,
 	)
 }
 
@@ -141,7 +143,7 @@ func (value *departmentStats) calculate() {
 	value.AverageRating = average(float64(value.ratingSum), value.FeedbackCount)
 	value.PositiveRatingRate = percent(value.positiveRatings, value.FeedbackCount)
 	value.ResolvedFeedbackRate = percent(value.resolvedRatings, value.FeedbackCount)
-	value.FeedbackResponseRate = percent(value.FeedbackCount, value.Completed)
+	value.FeedbackResponseRate = percent(value.completedWithRating, value.Completed)
 }
 
 // add прибавляет исходные счётчики и суммы item к value для общего отчёта.
@@ -165,6 +167,7 @@ func (value *departmentStats) add(item departmentStats) {
 	value.ratingSum += item.ratingSum
 	value.positiveRatings += item.positiveRatings
 	value.resolvedRatings += item.resolvedRatings
+	value.completedWithRating += item.completedWithRating
 }
 
 // percent возвращает долю part от total в процентах либо ноль при total=0.

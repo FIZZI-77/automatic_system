@@ -53,6 +53,7 @@ func (w *Worker) Close() error {
 }
 
 type payload struct {
+	DispatchKind string    `json:"dispatch_kind"`
 	EventID      string    `json:"event_id"`
 	EventType    string    `json:"event_type"`
 	ID           string    `json:"id"`
@@ -135,6 +136,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 
 		event := models.TicketEvent{
+			DispatchKind: p.DispatchKind,
 			EventID:      p.EventID,
 			EventType:    p.EventType,
 			TicketID:     tid,

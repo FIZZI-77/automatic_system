@@ -197,10 +197,9 @@ func description(payload criticalRiskPayload) string {
 	}
 
 	text := fmt.Sprintf(
-		"Asset %s reached CRITICAL failure risk. Score: %.1f, probability 90d: %.1f%%. Recommended action: %s. Factors: %s.",
+		"Asset %s reached CRITICAL inspection priority. Risk score: %.1f/100. Recommended action: %s. Factors: %s.",
 		payload.AssetID,
 		payload.Prediction.Score,
-		payload.Prediction.Probability,
 		payload.Prediction.Action,
 		factors,
 	)

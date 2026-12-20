@@ -104,6 +104,12 @@ func (s *Service) Consume(c context.Context, e models.TicketEvent) error {
 		return fmt.Errorf("%w: invalid ticket event", models.ErrInvalidArgument)
 	}
 
+	// Informational resident reports share the repair outcome; they are not work
+	// with independent deadlines. Historical unclassified events retain their SLA.
+	if e.DispatchKind == "REPORT" {
+		return nil
+	}
+
 	var rule *models.Rule
 
 	if e.DepartmentID != uuid.Nil && e.CategoryID != uuid.Nil && e.Priority.Valid() {

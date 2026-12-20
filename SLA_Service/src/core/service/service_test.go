@@ -67,6 +67,25 @@ func TestConsume(t *testing.T) {
 	}
 }
 
+func TestConsumeReportDoesNotStartOrReopenSLA(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"REPORT", "WORK_PART", "INCIDENT_WORK", "SUMMARY", "LEGACY", ""} {
+		for _, eventType := range []string{"ticket.created", "ticket.updated", "ticket.canceled", "ticket.request_attached", "ticket.feedback_submitted"} {
+			t.Run(kind+"/"+eventType, func(t *testing.T) {
+				t.Parallel()
+				event := fullEvent()
+				event.EventType, event.DispatchKind = eventType, kind
+				store := &eventStore{event: event}
+				err := New(store).Consume(context.Background(), event)
+				wantWork := kind != "REPORT"
+				if err != nil || store.matched != wantWork || store.applied != wantWork {
+					t.Fatalf("Consume(%s, %s): matched=%t applied=%t err=%v; want matched/applied %t", kind, eventType, store.matched, store.applied, err, wantWork)
+				}
+			})
+		}
+	}
+}
+
 func fullEvent() models.TicketEvent {
 	return models.TicketEvent{EventID: "event-1", TicketID: uuid.New(), DepartmentID: uuid.New(), CategoryID: uuid.New(), Priority: models.PriorityHigh}
 }

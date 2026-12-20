@@ -438,7 +438,7 @@ func pa(x *models.Asset) *assetv1.Asset {
 	return p
 }
 
-// pp преобразует прогноз риска, вероятность отказа, факторы и рекомендацию
+// pp преобразует оценку риска, совместимый производный индекс, факторы и рекомендацию
 // в protobuf; для nil возвращает nil.
 func pp(x *models.Prediction) *assetv1.FailurePrediction {
 
