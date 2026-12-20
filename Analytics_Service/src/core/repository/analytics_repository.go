@@ -920,7 +920,14 @@ func (r *AnalyticsRepoStruct) etaAccuracy(ctx context.Context, filter models.Fil
 		FROM domain_events_projection_v1 FINAL WHERE projection_eligible AND topic='tickets.events.v1'
 			AND lowerUTF8(event_type)='ticket.assigned' AND brigade_id!='' AND ticket_id!=''
 	), candidate_assignments AS (
-		SELECT prediction.*,assignment.assigned_at,
+		SELECT prediction.route_id AS route_id,
+			prediction.brigade_id AS brigade_id,
+			prediction.predicted_at AS predicted_at,
+			prediction.duration_seconds AS duration_seconds,
+			prediction.destination_longitude AS destination_longitude,
+			prediction.destination_latitude AS destination_latitude,
+			prediction.terminal_at AS terminal_at,
+			assignment.assigned_at AS assigned_at,
 			least(assignment.brigade_until,assignment.ticket_until) AS assigned_until,
 			row_number() OVER (PARTITION BY prediction.route_id
 				ORDER BY (prediction.predicted_at>=assignment.assigned_at) DESC, assignment.assigned_at ASC) AS precedence
@@ -934,7 +941,9 @@ func (r *AnalyticsRepoStruct) etaAccuracy(ctx context.Context, filter models.Fil
 		WHERE projection_eligible AND topic='routing.events.v1' AND route_id!=''
 			AND upperUTF8(status) IN ('COMPLETED','CANCELLED','CANCELED') GROUP BY route_id
 	), arrivals AS (
-		SELECT prediction.route_id,prediction.predicted_at,prediction.duration_seconds,
+		SELECT prediction.route_id AS route_id,
+			prediction.predicted_at AS predicted_at,
+			prediction.duration_seconds AS duration_seconds,
 			minIf(position.occurred_at,position.occurred_at>prediction.predicted_at
 				AND position.occurred_at>=prediction.assigned_at
 				AND position.occurred_at<prediction.assigned_until
