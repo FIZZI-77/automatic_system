@@ -12,7 +12,7 @@ export type TicketLocation = {
 type Suggestion = TicketLocation & { id: string };
 type Props = {
   value?: TicketLocation;
-  onChange: (location: TicketLocation) => void;
+  onChange: (location: TicketLocation | undefined) => void;
 };
 
 const defaultLocation: TicketLocation = {
@@ -174,6 +174,7 @@ export function TicketLocationPicker({ value, onChange }: Props) {
           <input
             value={query}
             onChange={(event) => {
+              if (value && event.target.value !== value.address) onChange(undefined);
               setQuery(event.target.value);
               setSuggestions([]);
             }}

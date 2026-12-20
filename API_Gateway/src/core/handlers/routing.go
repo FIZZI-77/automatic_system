@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 
 	routingv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/routing/v1"
 	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -141,8 +143,14 @@ func (h *RoutingHandler) RecalculateRoute(c *gin.Context) {
 		return
 	}
 
+	ctx := routingContext(c)
+	if input.CompletedWaypoints != nil {
+		count := strconv.FormatInt(int64(*input.CompletedWaypoints), 10)
+		ctx = metadata.AppendToOutgoingContext(ctx, "x-route-completed-waypoints", count)
+	}
+
 	response, err := h.client.RecalculateRoute(
-		routingContext(c),
+		ctx,
 		&routingv1.RecalculateRouteRequest{
 			Id:              input.ID,
 			CurrentPosition: routingPoint(input.CurrentPosition),

@@ -188,6 +188,8 @@ export function AssetsPage({
   const [historyRevision, setHistoryRevision] = useState(0);
   const [historyError, setHistoryError] = useState(false);
   const [operationBusy, setOperationBusy] = useState(false);
+  const [planID, setPlanID] = useState("");
+  const [duePlans, setDuePlans] = useState<{ id: string; asset_id: string; kind: string }[]>([]);
   const [modal, setModal] = useState<string>();
   const [details, setDetails] = useState<Dict>();
   const [detailsKind, setDetailsKind] = useState<"prediction" | "other">(
@@ -202,6 +204,21 @@ export function AssetsPage({
     risk_level: "",
   });
   const assetID = selected?.id;
+  const assetDepartment = selected?.department_id;
+  useEffect(() => {
+    setPlanID("");
+    setDuePlans([]);
+    if (modal !== "inspection" || !assetID || !assetDepartment || demo) return;
+    const controller = new AbortController();
+    void api<{ plans?: { id: string; asset_id: string; kind: string }[] }>(
+      config.endpoints.assetsMaintenanceDue,
+      { department_id: assetDepartment, due_before: new Date(Date.now() + 30 * 86400000).toISOString(), limit: 100 },
+      "GET", session.accessToken, { signal: controller.signal },
+    ).then((result) => {
+      if (!controller.signal.aborted) setDuePlans((result.plans || []).filter((plan) => plan.asset_id === assetID));
+    }).catch(() => { /* ID плана можно ввести вручную без справочника. */ });
+    return () => controller.abort();
+  }, [assetID, assetDepartment, demo, modal, session.accessToken]);
   useEffect(() => {
     setIncidentHistory(undefined);
     setHistoryError(false);
@@ -391,6 +408,7 @@ export function AssetsPage({
       payload = {
         ...payload,
         kind: String(d.get("kind")),
+        ...(planID ? { plan_id: planID, inspected_at: new Date(String(d.get("inspected_at"))).toISOString() } : {}),
         result: String(d.get("description")),
         recommendation: String(d.get("recommendation")),
         defect_found: d.get("defect") !== null,
@@ -886,7 +904,7 @@ export function AssetsPage({
           <form onSubmit={operation} className="ops-form">
             <label>
               Вид работ / события
-              <input name="kind" required />
+              <input key={planID} name="kind" defaultValue={duePlans.find((plan) => plan.id === planID)?.kind} required />
             </label>
             {modal !== "maintenance" && (
               <label>
@@ -912,6 +930,13 @@ export function AssetsPage({
             )}
             {modal === "inspection" && (
               <>
+                <label>
+                  План обслуживания (необязательно; точный ID)
+                  <input value={planID} onChange={(event) => setPlanID(event.target.value.trim())} list="inspection-plans" pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" />
+                  <datalist id="inspection-plans">{duePlans.map((plan) => <option key={plan.id} value={plan.id}>{plan.kind}</option>)}</datalist>
+                  <small>Без ID осмотр не изменит план. Подсказки: ближайшие 30 дней, из первых 100 планов ведомства.</small>
+                </label>
+                {planID && <label>Фактическое время осмотра<input name="inspected_at" type="datetime-local" required /></label>}
                 <label>
                   Рекомендация
                   <textarea name="recommendation" />

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -105,6 +106,20 @@ func TestRouteRepositoryPersistsRouteAndOutbox(t *testing.T) {
 		CalculationDurationMillis: &durationMS,
 		CalculationSuccess:        &success,
 	}
+	// Финальное событие может прийти ещё до первого маршрута.
+	final := *route
+	final.ID = uuid.NewString()
+	final.TicketID = uuid.NewString()
+	const closeTicket = `INSERT INTO ticket_inbox_events(event_id,event_type,topic,partition_id,message_offset,payload)
+		VALUES ($1,'ticket.completed','tickets.events.v1',0,1,jsonb_build_object('id',$2::text))`
+	if _, err := pool.Exec(ctx, closeTicket, uuid.New(), final.TicketID); err != nil {
+		t.Fatalf("store earlier terminal event: %v", err)
+	}
+
+	if _, err := repo.CreateRoute(ctx, &final); !errors.Is(err, models.ErrConflict) {
+		t.Fatalf("created a route for a previously closed ticket: %v", err)
+	}
+
 	created, err := repo.CreateRoute(ctx, route)
 
 	if err != nil {

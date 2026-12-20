@@ -304,3 +304,9 @@ func isRetryable(err error) bool
 - [README сервиса](https://github.com/FIZZI-77/automatic_system/blob/test/API_Gateway/README.md)
 - [Точка запуска и реализации](https://github.com/FIZZI-77/automatic_system/blob/test/API_Gateway/src/cmd/server/main.go)
 - [Проверенная карта взаимодействий](https://github.com/FIZZI-77/automatic_system/blob/test/docs/architecture/code-interactions.md)
+
+## Подтверждение результата по HTTP
+
+- `POST /reports/completion/create` возвращает `202` и относительный `Location`. Разрешайте его относительно URL команды и читайте с авторизацией. Это `GET /tickets/reports/list` с `ticket_id` и `work_report_id`, а не адрес файла. Каждое чтение проверяет доступ к заявке заново.
+- `work_status` в карточке обращения показывает только состояние связанных работ. Если отдельного состояния нет, ключ отсутствует.
+- `plan_id` планового осмотра требует `inspected_at`; `completed_waypoints` при пересчёте маршрута задаётся относительно исходного списка остановок.

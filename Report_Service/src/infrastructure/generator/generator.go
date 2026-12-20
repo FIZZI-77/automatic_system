@@ -8,13 +8,14 @@ import (
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
-	_ "image/png"
+	"image/png"
 	"strings"
 
 	"report/models"
 
 	"github.com/jung-kurt/gofpdf"
 	"github.com/xuri/excelize/v2"
+	_ "golang.org/x/image/webp" // Регистрирует декодер WebP для image.Decode.
 )
 
 type Generator struct {
@@ -152,7 +153,7 @@ func (g *Generator) GenerateCompletion(v models.CompletionReport, images []model
 	field := func(label, value string) {
 		p.SetFont("Report", "B", 9)
 		p.SetTextColor(91, 110, 104)
-		p.Cell(44, 7, label)
+		p.Cell(54, 7, label)
 		p.SetFont("Report", "", 10)
 		p.SetTextColor(28, 43, 39)
 		p.MultiCell(0, 7, fallback(value, "Не указано"), "", "L", false)
@@ -172,7 +173,8 @@ func (g *Generator) GenerateCompletion(v models.CompletionReport, images []model
 
 		members = append(members, name)
 	}
-	field("Состав бригады", strings.Join(members, ", "))
+	// Снимок получен при оформлении акта; это не подтверждение участников выезда.
+	field("Состав на дату оформления", strings.Join(members, ", "))
 	p.Ln(5)
 	p.SetFillColor(239, 246, 242)
 	p.SetTextColor(31, 72, 60)
@@ -184,10 +186,9 @@ func (g *Generator) GenerateCompletion(v models.CompletionReport, images []model
 	p.MultiCell(0, 7, fallback(v.Description, "Описание не указано"), "", "L", true)
 
 	for index, item := range images {
-		kind, width, height, ok := imageInfo(item)
-
-		if !ok {
-			continue
+		photo, err := preparePhoto(item)
+		if err != nil {
+			return models.Artifact{}, fmt.Errorf("фотоматериал %q: %w", item.Name, err)
 		}
 
 		p.AddPage()
@@ -196,13 +197,13 @@ func (g *Generator) GenerateCompletion(v models.CompletionReport, images []model
 		p.Cell(0, 8, fmt.Sprintf("Фотоматериал %d: %s", index+1, fallback(item.Name, "фото")))
 		p.Ln(12)
 		options := gofpdf.ImageOptions{
-			ImageType: kind,
+			ImageType: photo.kind,
 			ReadDpi:   true,
 		}
 		name := fmt.Sprintf("completion-image-%d", index)
-		p.RegisterImageOptionsReader(name, options, bytes.NewReader(item.Data))
+		p.RegisterImageOptionsReader(name, options, bytes.NewReader(photo.data))
 		maxW, maxH := 170.0, 235.0
-		ratio := float64(width) / float64(height)
+		ratio := float64(photo.width) / float64(photo.height)
 		w, h := maxW, maxW/ratio
 
 		if h > maxH {
@@ -236,24 +237,52 @@ func fallback(values ...string) string {
 	return ""
 }
 
-func imageInfo(item models.EmbeddedImage) (string, int, int, bool) {
-	contentType := strings.ToLower(strings.TrimSpace(item.ContentType))
-	kind := map[string]string{
-		"image/jpeg": "JPG",
-		"image/jpg":  "JPG",
-		"image/png":  "PNG",
-		"image/gif":  "GIF",
-	}[contentType]
+// pdfPhoto содержит ограниченное по размеру изображение в формате, который принимает PDF.
+type pdfPhoto struct {
+	kind          string
+	width, height int
+	data          []byte
+}
 
-	if kind == "" {
-		return "", 0, 0, false
+// preparePhoto проверяет формат и габариты до декодирования WebP. Ошибка
+// изображения останавливает выпуск акта: доказательство нельзя молча пропустить.
+func preparePhoto(item models.EmbeddedImage) (pdfPhoto, error) {
+	const maxPixels = 24_000_000
+
+	config, format, err := image.DecodeConfig(bytes.NewReader(item.Data))
+	if err != nil {
+		return pdfPhoto{}, fmt.Errorf("прочитать заголовок изображения: %w", err)
 	}
 
-	config, _, err := image.DecodeConfig(bytes.NewReader(item.Data))
-
-	if err != nil || config.Width <= 0 || config.Height <= 0 {
-		return "", 0, 0, false
+	if config.Width <= 0 || config.Height <= 0 || config.Width > maxPixels/config.Height {
+		return pdfPhoto{}, fmt.Errorf("размер изображения превышает %d пикселей или некорректен", maxPixels)
 	}
 
-	return kind, config.Width, config.Height, true
+	// Корректного заголовка недостаточно: файл может оборваться внутри пиксельных данных.
+	decoded, _, err := image.Decode(bytes.NewReader(item.Data))
+	if err != nil {
+		return pdfPhoto{}, fmt.Errorf("прочитать изображение: %w", err)
+	}
+
+	photo := pdfPhoto{width: config.Width, height: config.Height, data: item.Data}
+	switch format {
+	case "jpeg":
+		photo.kind = "JPG"
+	case "gif":
+		photo.kind = "GIF"
+	case "png":
+		photo.kind = "PNG"
+	case "webp":
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, decoded); err != nil {
+			return pdfPhoto{}, fmt.Errorf("преобразовать WebP в PNG: %w", err)
+		}
+
+		photo.kind = "PNG"
+		photo.data = buf.Bytes()
+	default:
+		return pdfPhoto{}, fmt.Errorf("формат %s не поддерживается", format)
+	}
+
+	return photo, nil
 }

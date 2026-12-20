@@ -70,7 +70,9 @@ func (r *AssetRepoStruct) Update(c context.Context, v models.UpdateInput) (*mode
 	x, e := scan(tx.QueryRow(c, `UPDATE assets SET
 		name=COALESCE($2,name),address=COALESCE($3,address),
 		geometry=CASE WHEN $4::text IS NULL THEN geometry ELSE ST_SetSRID(ST_GeomFromGeoJSON($4),4326) END,
-		contractor=COALESCE($5,contractor),criticality=COALESCE($6,criticality),updated_at=now()
+		contractor=COALESCE($5,contractor),criticality=COALESCE($6,criticality),
+		risk_facts_revision=risk_facts_revision+CASE WHEN $6 IS NOT NULL AND $6<>criticality THEN 1 ELSE 0 END,
+		updated_at=now()
 		WHERE id=$1 RETURNING `+cols, v.ID, v.Name, v.Address, v.Geometry, v.Contractor, v.Criticality))
 
 	if e == nil {
@@ -201,8 +203,8 @@ func (r *AssetRepoStruct) Nearby(c context.Context, lat, lon, radius float64, t 
 	return out, rows.Err()
 }
 
-// RecordIncident транзакционно сохраняет инцидент, переводит объект в DAMAGED
-// и записывает outbox. Повторяемость считается по хронологии события.
+// RecordIncident сохраняет инцидент и outbox атомарно. Дефект в истории не отменяет
+// более новый ремонт или статус; повторяемость определяется датой самого дефекта.
 func (r *AssetRepoStruct) RecordIncident(c context.Context, v models.Incident) (*models.Incident, error) {
 	return r.recordIncident(c, v, false)
 }
@@ -227,8 +229,7 @@ func (r *AssetRepoStruct) recordIncident(ctx context.Context, incident models.In
 	}()
 
 	// Сериализуем ручные записи и повторную доставку событий для объекта.
-	var lockedID uuid.UUID
-	if err = tx.QueryRow(ctx, "SELECT id FROM assets WHERE id=$1 FOR UPDATE", incident.AssetID).Scan(&lockedID); err != nil {
+	if err = lockAsset(ctx, tx, incident.AssetID); err != nil {
 		return nil, fmt.Errorf("lock asset: %w", err)
 	}
 
@@ -268,11 +269,18 @@ func (r *AssetRepoStruct) recordIncident(ctx context.Context, incident models.In
 		return nil, fmt.Errorf("update repeated incidents: %w", err)
 	}
 
-	if !projected {
-		if _, err = tx.Exec(ctx, "UPDATE assets SET status='DAMAGED',updated_at=now() WHERE id=$1", incident.AssetID); err != nil {
-			return nil, fmt.Errorf("set asset damaged: %w", err)
-		}
+	// Импорт старого инцидента влияет на историю и риск, но не отменяет более поздний ремонт.
+	_, err = tx.Exec(ctx, `UPDATE assets SET
+		status=CASE WHEN NOT $2 AND status IN ('ACTIVE','DAMAGED')
+			AND (last_repair_at IS NULL OR last_repair_at<$3)
+			AND NOT EXISTS (SELECT 1 FROM asset_status_history WHERE asset_id=$1 AND created_at>$3)
+			THEN 'DAMAGED' ELSE status END,
+		risk_facts_revision=risk_facts_revision+1,updated_at=now()
+		WHERE id=$1`, incident.AssetID, projected, at)
+	if err != nil {
+		return nil, fmt.Errorf("update incident facts: %w", err)
 	}
+
 	if err = emit(ctx, tx, incident.AssetID, "asset.INCIDENT_RECORDED", incident); err != nil {
 		return nil, err
 	}
@@ -282,70 +290,174 @@ func (r *AssetRepoStruct) recordIncident(ctx context.Context, incident models.In
 	return &incident, nil
 }
 
-// CompleteRepair транзакционно сохраняет ремонт, переводит объект в ACTIVE,
-// обновляет last_repair_at и записывает событие outbox. Возвращает копию v с ID ремонта.
-func (r *AssetRepoStruct) CompleteRepair(c context.Context, v models.Repair) (*models.Repair, error) {
-	tx, e := r.db.Begin(c)
+// CompleteRepair сохраняет ремонт в истории. Более ранний ремонт не отменяет новый
+// дефект, смену статуса, списание или уже зарегистрированный более поздний ремонт.
+func (r *AssetRepoStruct) CompleteRepair(ctx context.Context, repair models.Repair) (*models.Repair, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 
-	if e != nil {
-		return nil, e
+	// Один и тот же порядок блокировок для ремонта, осмотра и инцидента объекта.
+	if err := lockAsset(ctx, tx, repair.AssetID); err != nil {
+		return nil, err
 	}
 
-	defer func() { _ = tx.Rollback(c) }() // Best effort: the transaction may already be committed.
-	e = tx.QueryRow(c, `INSERT INTO asset_repairs(asset_id,incident_id,ticket_id,brigade_id,description,replaced_components,duration_minutes,completed_at)VALUES($1,$2,$3,$4,$5,$6,$7,$8)RETURNING id`, v.AssetID, v.IncidentID, v.TicketID, v.BrigadeID, v.Description, v.ReplacedComponents, v.DurationMinutes, v.CompletedAt).Scan(&v.ID)
-
-	if e == nil {
-		_, e = tx.Exec(c, "UPDATE assets SET status='ACTIVE',last_repair_at=$2,updated_at=now()WHERE id=$1", v.AssetID, v.CompletedAt)
+	err = tx.QueryRow(ctx, `INSERT INTO asset_repairs
+		(asset_id,incident_id,ticket_id,brigade_id,description,replaced_components,duration_minutes,completed_at)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+		repair.AssetID, repair.IncidentID, repair.TicketID, repair.BrigadeID,
+		repair.Description, repair.ReplacedComponents, repair.DurationMinutes, repair.CompletedAt,
+	).Scan(&repair.ID)
+	if err != nil {
+		return nil, fmt.Errorf("record repair: %w", err)
 	}
 
-	if e == nil {
-		e = emit(c, tx, v.AssetID, "asset.REPAIR_COMPLETED", v)
+	_, err = tx.Exec(ctx, `UPDATE assets SET
+		status=CASE WHEN status IN ('DAMAGED','UNDER_REPAIR')
+			AND (last_repair_at IS NULL OR last_repair_at<=$2)
+			AND NOT EXISTS (SELECT 1 FROM asset_status_history WHERE asset_id=$1 AND created_at>$2)
+			AND NOT EXISTS (SELECT 1 FROM asset_incidents WHERE asset_id=$1 AND occurred_at>$2)
+			THEN 'ACTIVE' ELSE status END,
+		last_repair_at=GREATEST(last_repair_at,$2),
+		risk_facts_revision=risk_facts_revision+1,updated_at=now()
+		WHERE id=$1`, repair.AssetID, repair.CompletedAt)
+	if err != nil {
+		return nil, fmt.Errorf("apply repair facts: %w", err)
 	}
 
-	if e == nil {
-		e = tx.Commit(c)
+	if err := emit(ctx, tx, repair.AssetID, "asset.REPAIR_COMPLETED", repair); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
 	}
 
-	return &v, e
+	return &repair, nil
 }
 
-// RecordInspection транзакционно сохраняет осмотр, сдвигает следующий осмотр
-// на интервал объекта от InspectedAt и записывает outbox. Возвращает копию v с ID осмотра.
-func (r *AssetRepoStruct) RecordInspection(c context.Context, v models.Inspection) (*models.Inspection, error) {
-	tx, e := r.db.Begin(c)
+// lockAsset сериализует изменения паспорта до записи зависимых строк.
+func lockAsset(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	var locked uuid.UUID
+	return tx.QueryRow(ctx, "SELECT id FROM assets WHERE id=$1 FOR UPDATE", id).Scan(&locked)
+}
 
-	if e != nil {
-		return nil, e
+// RecordInspection записывает осмотр и событие атомарно. Только явно указанный план
+// того же объекта и вида может быть исполнен. Прошлая дата не откатывает расписание.
+func (r *AssetRepoStruct) RecordInspection(ctx context.Context, inspection models.Inspection) (*models.Inspection, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := lockAsset(ctx, tx, inspection.AssetID); err != nil {
+		return nil, err
 	}
 
-	defer func() { _ = tx.Rollback(c) }() // Best effort: the transaction may already be committed.
-	e = tx.QueryRow(c, `INSERT INTO asset_inspections(asset_id,inspector_user_id,kind,result,defect_found,condition_score,recommendation,inspected_at)VALUES($1,$2,$3,$4,$5,$6,$7,$8)RETURNING id`, v.AssetID, v.InspectorID, v.Kind, v.Result, v.DefectFound, v.ConditionScore, v.Recommendation, v.InspectedAt).Scan(&v.ID)
-
-	if e == nil {
-		_, e = tx.Exec(c, "UPDATE assets SET next_inspection_at=($2::timestamptz)+make_interval(days=>inspection_interval_days),updated_at=now() WHERE id=$1", v.AssetID, v.InspectedAt)
+	if inspection.PlanID != nil {
+		replayed, err := applyInspectionPlan(ctx, tx, &inspection)
+		if err != nil {
+			return nil, err
+		}
+		if replayed {
+			return &inspection, nil
+		}
 	}
 
-	if e == nil {
-		e = emit(c, tx, v.AssetID, "asset.INSPECTION_RECORDED", v)
+	err = tx.QueryRow(ctx, `INSERT INTO asset_inspections
+		(asset_id,inspector_user_id,kind,result,defect_found,condition_score,recommendation,inspected_at,plan_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+		inspection.AssetID, inspection.InspectorID, inspection.Kind, inspection.Result,
+		inspection.DefectFound, inspection.ConditionScore, inspection.Recommendation,
+		inspection.InspectedAt, inspection.PlanID,
+	).Scan(&inspection.ID)
+	if err != nil {
+		return nil, fmt.Errorf("record inspection: %w", err)
 	}
 
-	if e == nil {
-		e = tx.Commit(c)
+	_, err = tx.Exec(ctx, `UPDATE assets SET
+		next_inspection_at=GREATEST(next_inspection_at,(SELECT max(inspected_at) FROM asset_inspections WHERE asset_id=$1)
+			+make_interval(days=>inspection_interval_days)),
+		risk_facts_revision=risk_facts_revision+1,updated_at=now() WHERE id=$1`, inspection.AssetID)
+	if err != nil {
+		return nil, fmt.Errorf("update inspection facts: %w", err)
 	}
 
-	return &v, e
+	if err := emit(ctx, tx, inspection.AssetID, "asset.INSPECTION_RECORDED", inspection); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+
+	return &inspection, nil
+}
+
+// applyInspectionPlan до записи осмотра сверяет план, объект и вид работ. Повтор
+// той же операции не сдвигает срок второй раз; старый осмотр остаётся только в истории.
+func applyInspectionPlan(ctx context.Context, tx pgx.Tx, inspection *models.Inspection) (bool, error) {
+	var same bool
+	err := tx.QueryRow(ctx, `SELECT id,
+		(asset_id=$3 AND inspector_user_id=$4 AND kind=$5 AND result=$6 AND defect_found=$7 AND condition_score=$8 AND recommendation=$9)
+		FROM asset_inspections WHERE plan_id=$1 AND inspected_at=$2`,
+		inspection.PlanID, inspection.InspectedAt, inspection.AssetID, inspection.InspectorID,
+		inspection.Kind, inspection.Result, inspection.DefectFound, inspection.ConditionScore, inspection.Recommendation,
+	).Scan(&inspection.ID, &same)
+	if err == nil {
+		if !same {
+			return false, fmt.Errorf("another inspection already completed this plan at this time")
+		}
+		return true, nil
+	}
+	if !IsNotFound(err) {
+		return false, err
+	}
+
+	tag, err := tx.Exec(ctx, `UPDATE maintenance_plans SET
+		next_due_at=CASE WHEN last_completed_at IS NULL OR last_completed_at<$3
+			THEN GREATEST(next_due_at,$3::timestamptz+make_interval(days=>interval_days)) ELSE next_due_at END,
+		last_completed_at=GREATEST(last_completed_at,$3)
+		WHERE id=$1 AND asset_id=$2 AND kind=$4 AND active`,
+		inspection.PlanID, inspection.AssetID, inspection.InspectedAt, inspection.Kind)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, fmt.Errorf("inspection must match an active plan of the same asset and kind")
+	}
+
+	return false, nil
 }
 
 // emit сохраняет событие объекта в outbox через tx со снимком v в поле data,
-// новым UUID и текущим UTC-временем. Ошибку JSON-сериализации не возвращает.
+// новым UUID, текущим UTC-временем и снимком ведомства, типа и района объекта.
 func emit(c context.Context, tx pgx.Tx, id uuid.UUID, kind string, v any) error {
-	raw, _ := json.Marshal(map[string]any{
-		"event_id":     uuid.New(),
-		"event_type":   kind,
-		"occurred_at":  time.Now().UTC(),
-		"aggregate_id": id,
-		"data":         v,
+	var assetType, district string
+	var departmentID uuid.UUID
+
+	if err := tx.QueryRow(c, "SELECT type,district,department_id FROM assets WHERE id=$1", id).
+		Scan(&assetType, &district, &departmentID); err != nil {
+		return fmt.Errorf("read asset dimensions: %w", err)
+	}
+
+	// Измерения зафиксированы при регистрации, а не восстановлены из будущего паспорта.
+	raw, err := json.Marshal(map[string]any{
+		"asset_type":    assetType,
+		"district":      district,
+		"department_id": departmentID,
+		"asset_id":      id,
+		"event_id":      uuid.New(),
+		"event_type":    kind,
+		"occurred_at":   time.Now().UTC(),
+		"aggregate_id":  id,
+		"data":          v,
 	})
+	if err != nil {
+		return fmt.Errorf("encode asset event: %w", err)
+	}
+
 	_, e := tx.Exec(c, "INSERT INTO outbox_events(aggregate_id,event_type,payload)VALUES($1,$2,$3)", id, kind, raw)
 	return e
 }

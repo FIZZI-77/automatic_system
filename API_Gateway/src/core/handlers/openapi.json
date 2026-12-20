@@ -5220,8 +5220,16 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "Успешный ответ"
+          "202": {
+            "description": "Запрос принят. Для проверки результата прочитайте Location с той же авторизацией.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -6983,6 +6991,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "name": "work_report_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8581,6 +8598,10 @@
             "type": "string"
           },
           "kind": {
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uuid",
             "type": "string"
           },
           "recommendation": {
@@ -12383,6 +12404,10 @@
           "ticket_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "work_report_id": {
+            "format": "uuid",
+            "type": "string"
           }
         },
         "required": [
@@ -12732,6 +12757,10 @@
       },
       "RecalculateRoutingRouteRequest": {
         "properties": {
+          "completed_waypoints": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "current_position": {
             "$ref": "#/components/schemas/RoutingPoint"
           },
@@ -13567,6 +13596,9 @@
           },
           "user_id": {
             "type": "string"
+          },
+          "work_status": {
+            "$ref": "#/components/schemas/TicketStatus"
           }
         },
         "type": "object"

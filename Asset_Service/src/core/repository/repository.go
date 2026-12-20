@@ -12,6 +12,8 @@ import (
 )
 
 type RiskFacts struct {
+	// Revision относится к тому же SQL-снимку, что и остальные измерения.
+	Revision              int64
 	InstallationYear      *int32
 	ServiceLifeYears      *int32
 	Criticality           float64

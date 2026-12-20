@@ -73,9 +73,18 @@ func (t *TicketRepoStruct) SubmitTicketFeedback(ctx context.Context, in *models.
 
 	eventID := uuid.New()
 	payload, err := json.Marshal(map[string]any{
-		"event_id": eventID, "event_type": "ticket.feedback_submitted", "ticket_id": in.TicketID,
-		"department_id": departmentID, "category_id": categoryID, "user_id": in.UserID,
-		"dispatch_kind": dispatchKind, "rating": in.Rating, "problem_resolved": in.ProblemResolved, "occurred_at": feedback.UpdatedAt.Format(time.RFC3339Nano),
+		"event_id":         eventID,
+		"event_type":       "ticket.feedback_submitted",
+		"ticket_id":        in.TicketID,
+		"aggregate_id":     in.TicketID,
+		"actor_id":         in.UserID,
+		"department_id":    departmentID,
+		"category_id":      categoryID,
+		"user_id":          in.UserID,
+		"dispatch_kind":    dispatchKind,
+		"rating":           in.Rating,
+		"problem_resolved": in.ProblemResolved,
+		"occurred_at":      feedback.UpdatedAt.Format(time.RFC3339Nano),
 	})
 
 	if err != nil {

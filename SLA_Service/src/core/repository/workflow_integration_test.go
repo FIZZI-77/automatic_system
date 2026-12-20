@@ -3,6 +3,7 @@
 package repository
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -79,5 +80,60 @@ func TestSLALateDeadlineCheckDoesNotSendWarnings(t *testing.T) {
 	_, total, err := r.ListHistory(ctx, event.TicketID, 20, 0)
 	if err != nil || total != 3 {
 		t.Fatalf("late check history = %d, %v; want CREATED and two breaches", total, err)
+	}
+}
+
+func TestTerminalWithoutRuleClosesExactlyOneExistingTimer(t *testing.T) {
+	pool := peripheralPool(t)
+	r := New(pool)
+	ctx := t.Context()
+	start := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+
+	rule, err := r.CreateRule(ctx, &models.Rule{Name: "terminal", ResponseTime: time.Hour, ResolutionTime: 2 * time.Hour, WarningPercent: 80})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e := models.TicketEvent{
+		EventID: uuid.NewString(), EventType: "ticket.created", TicketID: uuid.New(),
+		DepartmentID: uuid.New(), CategoryID: uuid.New(), Priority: models.PriorityHigh, CreatedAt: start,
+	}
+	if err := r.ApplyEvent(ctx, e, rule); err != nil {
+		t.Fatal(err)
+	}
+
+	e.EventType = "ticket.completed"
+	e.UpdatedAt = start.Add(3 * time.Hour)
+	for range 2 {
+		e.EventID = uuid.NewString()
+		if err := r.ApplyEvent(ctx, e, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	timer, err := r.GetTicketSLA(ctx, e.TicketID)
+	if err != nil || timer.Status != models.StatusCompleted || !timer.ResolutionBreached {
+		t.Fatalf("existing timer: %+v, %v", timer, err)
+	}
+
+	entries, _, err := r.ListHistory(ctx, e.TicketID, 20, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	counts := make(map[models.EventType]int)
+	for _, entry := range entries {
+		counts[entry.EventType]++
+	}
+	if counts[models.EventCompleted] != 1 || counts[models.EventResolutionBreached] != 1 {
+		t.Fatalf("unexpected duplicate/missing transition: %v", counts)
+	}
+
+	e.EventID, e.TicketID = uuid.NewString(), uuid.New()
+	if err := r.ApplyEvent(ctx, e, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.GetTicketSLA(ctx, e.TicketID); !errors.Is(err, models.ErrNotFound) {
+		t.Fatalf("terminal event manufactured a timer: %v", err)
 	}
 }

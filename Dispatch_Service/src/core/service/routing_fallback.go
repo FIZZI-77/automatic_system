@@ -50,3 +50,38 @@ func straightLineDistance(lat1, lon1, lat2, lon2 float64) float64 {
 	a := math.Pow(math.Sin(dlat/2), 2) + math.Cos(lat1*radians)*math.Cos(lat2*radians)*math.Pow(math.Sin(dlon/2), 2)
 	return 6371000 * 2 * math.Asin(math.Sqrt(min(1, max(0, a))))
 }
+
+// mergeCandidatePage объединяет лидеров страниц в том же порядке, что и Routing.
+// Когда список бригад меняется между запросами, один ID не должен занять два места.
+func mergeCandidatePage(best, page []models.Candidate, limit int32) []models.Candidate {
+	result := append(best, page...)
+	sort.SliceStable(result, func(i, j int) bool {
+		left, right := result[i], result[j]
+		if left.Reachable != right.Reachable {
+			return left.Reachable
+		}
+		if left.ETASeconds != right.ETASeconds {
+			return left.ETASeconds < right.ETASeconds
+		}
+		if left.DistanceMeters != right.DistanceMeters {
+			return left.DistanceMeters < right.DistanceMeters
+		}
+		return left.BrigadeID.String() < right.BrigadeID.String()
+	})
+
+	seen := make(map[uuid.UUID]bool, limit)
+	top := result[:0]
+	for _, candidate := range result {
+		if seen[candidate.BrigadeID] {
+			continue
+		}
+		seen[candidate.BrigadeID] = true
+		candidate.Rank = int32(len(top) + 1)
+		top = append(top, candidate)
+		if int32(len(top)) == limit {
+			break
+		}
+	}
+
+	return top
+}

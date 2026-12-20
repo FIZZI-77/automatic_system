@@ -4,7 +4,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 
-import { api, type Session } from "@/shared/api";
+import { api, saveSession, SESSION_EXPIRED_EVENT, type Session } from "@/shared/api";
 import { config } from "@/shared/config";
 import type { Role } from "@/entities/user";
 
@@ -211,7 +211,15 @@ export function ProfilePage({
         );
       formElement.reset();
       setPasswordOpen(false);
-      onNotice("Пароль изменён");
+      if (demo) {
+        onNotice("Демо: реальный пароль не изменён");
+        return;
+      }
+
+      // Auth уже завершил текущую сессию. Не оставляем в браузере токены
+      // и не отправляем повторный logout от её имени.
+      saveSession(null);
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
     } catch (error) {
       setPasswordError(
         error instanceof Error ? error.message : "Не удалось изменить пароль",
@@ -454,9 +462,9 @@ export function ProfilePage({
                 {passwordError}
               </div>
             )}
+            <p>После смены пароля на этом устройстве потребуется снова войти.</p>
             <label className="check">
-              <input name="revoke" type="checkbox" defaultChecked /> Завершить
-              другие активные сессии
+              <input name="revoke" type="checkbox" defaultChecked /> Также завершить сессии на других устройствах
             </label>
             <div className="password-modal-actions">
               <button

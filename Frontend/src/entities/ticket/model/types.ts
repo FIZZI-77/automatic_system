@@ -19,6 +19,8 @@ export type Ticket = {
   canceled_at?: number;
   ticket_type?: "INCIDENT" | "REQUEST";
   dispatch_kind?: "LEGACY" | "REPORT" | "WORK_PART" | "INCIDENT_WORK" | "SUMMARY";
+  /** Состояние работ отдельно от жизненного цикла обращения. */
+  work_status?: string;
   incident_id?: string;
   external_system_id?: string;
   external_id?: string;

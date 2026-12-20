@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -36,6 +37,16 @@ func (m *MemberRepoStruct) AddBrigadeMember(ctx context.Context, in *models.AddB
 	}
 
 	defer rollbackTxOnCancel(ctx, tx)()
+
+	// Один порядок блокировок для добавления и архива: сначала бригада, потом участник.
+	var status models.BrigadeStatus
+	if err := tx.QueryRow(ctx, "SELECT status FROM brigades WHERE id=$1 FOR UPDATE", in.BrigadeID).Scan(&status); err != nil {
+		return nil, fmt.Errorf("lock brigade for membership: %w", err)
+	}
+
+	if status == models.BrigadeStatusArchived {
+		return nil, models.ErrBrigadeUnavailable
+	}
 
 	member, err := m.insertBrigadeMember(ctx, tx, in)
 
@@ -135,7 +146,7 @@ func (m *MemberRepoStruct) insertBrigadeMember(ctx context.Context, tx pgx.Tx, i
 
 // RemoveBrigadeMember блокирует участника, ставит active=false и время выхода,
 // деактивирует его навыки и записывает историю и outbox одной транзакцией.
-// Повторное исключение также обновляет время и создаёт записи истории и события.
+// Повторный вызов для завершённого членства не меняет дату выхода и не дублирует историю.
 func (m *MemberRepoStruct) RemoveBrigadeMember(ctx context.Context, in *models.RemoveBrigadeMemberInput) (*models.RemoveBrigadeMemberResult, error) {
 	tx, err := m.writePool.Begin(ctx)
 
@@ -145,10 +156,28 @@ func (m *MemberRepoStruct) RemoveBrigadeMember(ctx context.Context, in *models.R
 
 	defer rollbackTxOnCancel(ctx, tx)()
 
+	removed, err := m.endMembership(ctx, tx, in)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit membership removal: %w", err)
+	}
+
+	return &models.RemoveBrigadeMemberResult{Member: removed}, nil
+}
+
+// endMembership сохраняет окончание членства, историю и событие в общей транзакции.
+func (m *MemberRepoStruct) endMembership(ctx context.Context, tx pgx.Tx, in *models.RemoveBrigadeMemberInput) (*models.BrigadeMember, error) {
 	member, err := m.getBrigadeMemberByIDForUpdate(ctx, tx, in.BrigadeID, in.MemberID)
 
 	if err != nil {
 		return nil, fmt.Errorf("repo: RemoveBrigadeMember: get member: %w", err)
+	}
+
+	if !member.Active {
+		return member, nil
 	}
 
 	const query = `
@@ -208,11 +237,7 @@ func (m *MemberRepoStruct) RemoveBrigadeMember(ctx context.Context, in *models.R
 		return nil, fmt.Errorf("repo: RemoveBrigadeMember: insert outbox event: %w", err)
 	}
 
-	if err = tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("repo: RemoveBrigadeMember: commit tx: %w", err)
-	}
-
-	return &models.RemoveBrigadeMemberResult{Member: removed}, nil
+	return removed, nil
 }
 
 // ChangeBrigadeMemberRole блокирует участника и атомарно меняет роль с записью
@@ -968,8 +993,57 @@ func isMemberUniqueViolation(err error) bool {
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return pgErr.ConstraintName == "" ||
 			pgErr.ConstraintName == "brigade_members_active_user_uidx" ||
+			pgErr.ConstraintName == "brigade_members_one_active_user_uidx" ||
 			pgErr.ConstraintName == "brigade_members_active_profile_uidx"
 	}
 
 	return false
+}
+
+// endActiveMemberships сначала закрывает курсор, затем записывает выходы;
+// опубликованная история не удаляется. ID выбираются в одном порядке.
+func (m *MemberRepoStruct) endActiveMemberships(ctx context.Context, tx pgx.Tx, rows pgx.Rows, reason string, actor *uuid.UUID, requestID, traceID *string) error {
+	type membership struct {
+		brigadeID uuid.UUID
+		memberID  uuid.UUID
+	}
+
+	members, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (membership, error) {
+		var item membership
+		err := row.Scan(&item.brigadeID, &item.memberID)
+		return item, err
+	})
+	if err != nil {
+		return err
+	}
+
+	for _, item := range members {
+		_, err := m.endMembership(ctx, tx, &models.RemoveBrigadeMemberInput{
+			BrigadeID:       item.brigadeID,
+			MemberID:        item.memberID,
+			Reason:          reason,
+			ChangedByUserID: actor,
+			RequestID:       requestID,
+			TraceID:         traceID,
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// CloseTransferredMemberships закрывает членство только в прежнем ведомстве.
+// Запоздалое событие не отменяет членство, открытое после фактического перевода.
+func (m *MemberRepoStruct) CloseTransferredMemberships(ctx context.Context, tx pgx.Tx, profile, oldDepartment uuid.UUID, occurredAt time.Time) error {
+	rows, err := tx.Query(ctx, `SELECT m.brigade_id, m.id FROM brigade_members m
+		JOIN brigades b ON b.id=m.brigade_id
+		WHERE m.profile_id=$1 AND b.department_id=$2 AND m.active AND m.joined_at <= $3
+		ORDER BY m.brigade_id, m.id FOR UPDATE OF m`, profile, oldDepartment, occurredAt)
+	if err != nil {
+		return err
+	}
+
+	return m.endActiveMemberships(ctx, tx, rows, "Перевод сотрудника в другое ведомство", nil, nil, nil)
 }

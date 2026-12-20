@@ -43,6 +43,7 @@ type Worker struct {
 	closeOnce sync.Once
 }
 
+// ticketCreated различает явное решение Ticket и старое событие без признака выезда.
 type ticketCreated struct {
 	EventID          string `json:"event_id"`
 	EventType        string `json:"event_type"`
@@ -172,12 +173,15 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 	if !strings.EqualFold(eventType, "ticket.created") || !strings.EqualFold(event.Priority, "EMERGENCY") {
 		return nil
 	}
+
+	// Старое событие не различает сообщение жителя и самостоятельную работу.
 	if event.DispatchRequired == nil {
 		if w.logger != nil {
 			w.logger.Warn("legacy emergency has no dispatch decision; review manually", zap.String("ticket_id", event.TicketID))
 		}
 		return nil
 	}
+
 	if !*event.DispatchRequired {
 		return nil
 	}

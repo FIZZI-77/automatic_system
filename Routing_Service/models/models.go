@@ -62,11 +62,13 @@ type RouteLeg struct {
 
 // CalculatedRoute описывает доменную модель.
 type CalculatedRoute struct {
-	Summary         RouteSummary `json:"summary"`
-	EncodedPolyline string       `json:"encoded_polyline"`
-	Legs            []RouteLeg   `json:"legs"`
-	SnappedPoints   []Point      `json:"snapped_points"`
-	Engine          string       `json:"engine"`
+	// CompletedWaypoints хранит подтверждённое число пройденных остановок исходного маршрута.
+	CompletedWaypoints int          `json:"completed_waypoints,omitempty"`
+	Summary            RouteSummary `json:"summary"`
+	EncodedPolyline    string       `json:"encoded_polyline"`
+	Legs               []RouteLeg   `json:"legs"`
+	SnappedPoints      []Point      `json:"snapped_points"`
+	Engine             string       `json:"engine"`
 }
 
 // Route описывает сохранённый маршрут и состояние его расчёта.
@@ -165,6 +167,10 @@ type CreateRouteInput struct {
 
 // RecalculateRouteInput задаёт входные данные операции.
 type RecalculateRouteInput struct {
+	// CompletedWaypoints задаётся явно для непустого маршрута с остановками.
+	CompletedWaypoints *int
+	// Destination задаёт новую проверенную цель Ticket. nil оставляет старую.
+	Destination     *Point
 	ID              string
 	CurrentPosition Point
 }

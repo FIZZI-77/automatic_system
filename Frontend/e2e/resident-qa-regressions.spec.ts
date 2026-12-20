@@ -83,3 +83,42 @@ test("изменённое ФИО сохраняется и загружаетс
   await expect(page.getByLabel("ФИО")).toHaveValue("Обновлённое имя");
   expect(reads).toBeGreaterThanOrEqual(2);
 });
+
+test("результат обращения показывает заголовок сервера, а недоступный SMS нельзя включить", async ({ page }) => {
+  await page.route((url) => url.pathname === "/notifications/list", (route) => route.fulfill({ json: {
+    notifications: [{ id: "n-1", event_type: "ticket.report_settled", title: "Работы отменены", body: "Диспетчер отменил ремонт" }],
+  } }));
+  await page.route((url) => url.pathname === "/notifications/preferences/get", (route) => route.fulfill({ json: {
+    preferences: { in_app_enabled: true, sms_enabled: true },
+  } }));
+
+  await page.goto("/");
+  await page.locator("aside nav").getByText("Уведомления", { exact: true }).click();
+
+  await expect(page.getByText("Работы отменены", { exact: true })).toBeVisible();
+  const sms = page.getByRole("checkbox", { name: /SMS/ });
+  await expect(sms).toBeDisabled();
+  await expect(sms).not.toBeChecked();
+});
+
+test("успешная смена пароля требует нового входа и без отзыва других сессий", async ({ page }) => {
+  await page.route((url) => url.pathname === "/user-profiles/me", (route) =>
+    route.fulfill({ json: { user_profile: { id: userID, user_id: userID, full_name: "Житель" } } }));
+  await page.route((url) => url.pathname === "/auth/change-password", async (route) => {
+    expect(route.request().postDataJSON().revoke_other_sessions).toBe(false);
+    await route.fulfill({ json: {} });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Профиль", exact: true }).click();
+  await page.getByRole("button", { name: "Изменить пароль", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator('[name="old_password"]').fill("old-test-password");
+  await dialog.locator('[name="new_password"]').fill("new-test-password");
+  await dialog.locator('[name="confirm_password"]').fill("new-test-password");
+  await dialog.getByRole("checkbox").uncheck();
+  await dialog.getByRole("button", { name: "Сохранить новый пароль" }).click();
+
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("city-services-session"))).toBeNull();
+  await expect(page.getByRole("button", { name: "Войти", exact: true })).toBeVisible();
+});

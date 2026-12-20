@@ -616,10 +616,13 @@ export function CityMap({
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    if (!routePair.origin || !routePair.destination) {
-      queueMicrotask(() => {
-        if (active) setRoute([]);
-      });
+    // Старая линия и ошибка не должны оставаться над другой выбранной заявкой.
+    queueMicrotask(() => {
+      if (!active) return;
+      setRoute([]);
+      setError("");
+    });
+    if (!routePair.destination || ((!session || session.accessToken === "demo") && !routePair.origin)) {
       return () => {
         active = false;
         controller.abort();
@@ -627,37 +630,24 @@ export function CityMap({
     }
     const request =
       session && session.accessToken !== "demo"
-        ? api<{ routes: Array<{ encoded_polyline: string }> }>(
-            config.endpoints.routesList,
-            { ticket_id: routePair.destination.id, limit: 10, offset: 0 },
-            "GET",
-            session.accessToken,
-          )
-            .then(
-              (payload) =>
-                payload.routes?.find((item) => item.encoded_polyline)
-                  ?.encoded_polyline,
-            )
-            .then(async (storedShape) =>
-              storedShape
-                ? [storedShape]
-                : api<{ route: { encoded_polyline: string } }>(
-                    config.endpoints.routesBuild,
-                    {
-                      origin: {
-                        latitude: routePair.origin!.latitude,
-                        longitude: routePair.origin!.longitude,
-                      },
-                      destination: {
-                        latitude: routePair.destination!.latitude,
-                        longitude: routePair.destination!.longitude,
-                      },
-                      options: { travel_mode: "auto" },
-                    },
-                    "POST",
-                    session.accessToken,
-                  ).then((payload) => [payload.route.encoded_polyline]),
-            )
+        ? (async () => {
+            const destination = routePair.destination!;
+            // Показываем сохранённую трассу назначенной бригады, а не новый
+            // маршрут по двум точкам без её остановок и ограничений.
+            for (const status of ["ACTIVE", "PLANNED"]) {
+              const payload = await api<{ routes?: Array<{ calculation?: { encoded_polyline?: string } }> }>(
+                config.endpoints.routesList,
+                { ticket_id: destination.id, brigade_id: destination.brigade_id, status, limit: 1 },
+                "GET", session.accessToken, { signal: controller.signal },
+              );
+              if (payload.routes?.length) {
+                const shape = payload.routes[0].calculation?.encoded_polyline;
+                if (!shape) throw new Error("Для сохранённого маршрута пока нет геометрии");
+                return [shape];
+              }
+            }
+            throw new Error("Маршрут для этой заявки и бригады пока не сохранён");
+          })()
         : fetch("/api/valhalla-route", {
             method: "POST",
             headers: { "Content-Type": "application/json" },

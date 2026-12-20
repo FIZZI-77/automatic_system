@@ -386,7 +386,10 @@ func TestReportCancellationDoesNotCancelWorkAndOnlyOneDispatchIsRequested(t *tes
 	if _, err := repo.ChangeTicketStatus(ctx, &models.ChangeTicketStatusInput{TicketID: first.Incident.ID, NewStatus: models.TicketStatusInProgress, ChangedBy: firstIn.UserID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.CompleteTicket(ctx, &models.CompleteTicketInput{TicketID: first.Incident.ID, CompletedBy: firstIn.UserID}); err != nil {
+	// Общий вход должен завершить сообщения и опубликовать тот же канонический результат.
+	if _, err := repo.ChangeTicketStatus(ctx, &models.ChangeTicketStatusInput{
+		TicketID: first.Incident.ID, NewStatus: models.TicketStatusDone, ChangedBy: firstIn.UserID,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for id, want := range map[uuid.UUID]models.TicketStatus{first.Request.ID: models.TicketStatusCanceled, second.Request.ID: models.TicketStatusDone, first.Incident.ID: models.TicketStatusDone} {
@@ -397,6 +400,40 @@ func TestReportCancellationDoesNotCancelWorkAndOnlyOneDispatchIsRequested(t *tes
 	}
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM outbox_events WHERE event_type='ticket.report_settled' AND aggregate_id=$1 AND payload->>'user_id'=$2`, second.Request.ID, secondIn.UserID.String()).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("notify remaining reporter = %d (%v)", n, err)
+	}
+}
+
+func TestSummaryWithCancelledPartRequiresExplicitDecision(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	repo := NewRepository(DBPools{Write: db, Read: db})
+	cat := createTestCategory(t, repo)
+	input := newRequestInput(uuid.New(), cat.ID, 55.75, 37.61)
+	input.IntakeKind = "WORK_PART"
+	result := createRequestForTest(t, repo, input)
+
+	cancel := &models.CancelTicketInput{TicketID: result.Incident.ID, CanceledBy: uuid.New(), Reason: "work withdrawn"}
+	if _, err := repo.CancelTicket(ctx, cancel); !errors.Is(err, models.ErrIncidentPartsIncomplete) {
+		t.Fatalf("cannot abandon active work: %v", err)
+	}
+
+	cancel.TicketID = result.Request.ID
+	if _, err := repo.CancelTicket(ctx, cancel); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.DetachRequest(ctx, &models.DetachRequestInput{
+		RequestID: result.Request.ID, ChangedBy: cancel.CanceledBy, Reason: "detach after cancellation",
+	}); !errors.Is(err, models.ErrTicketTerminalState) {
+		t.Fatalf("terminal child must keep its original history: %v", err)
+	}
+
+	cancel.TicketID = result.Incident.ID
+	closed, err := repo.CancelTicket(ctx, cancel)
+	if err != nil || closed.Status != models.TicketStatusCanceled {
+		t.Fatalf("explicit final decision: %+v, %v", closed, err)
 	}
 }
 

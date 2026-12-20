@@ -82,22 +82,45 @@ func TestApplyReturnsDispatchError(t *testing.T) {
 }
 
 func TestEmergencyDispatchRequiresExplicitWorkDecision(t *testing.T) {
-	for _, test := range []struct {
-		name, extra string
-		want        bool
+	yes, no := true, false
+	cases := []struct {
+		name       string
+		ticketType string
+		required   *bool
+		want       bool
 	}{
-		{"canonical work", `,"ticket_type":"INCIDENT","dispatch_required":true`, true},
-		{"report", `,"ticket_type":"REQUEST","dispatch_required":false`, false},
-		{"summary", `,"ticket_type":"INCIDENT","dispatch_required":false`, false},
-		{"explicit job", `,"ticket_type":"REQUEST","dispatch_required":true`, true},
-		{"legacy ambiguous", "", false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			d := new(fakeDispatcher)
-			w := Worker{dispatch: d}
-			payload := []byte(`{"priority":"EMERGENCY","event_type":"ticket.created","event_id":"` + uuid.NewString() + `","ticket_id":"` + uuid.NewString() + `"` + test.extra + `}`)
-			if err := w.apply(t.Context(), kafka.Message{Value: payload}); err != nil || (d.input != nil) != test.want {
-				t.Fatalf("apply: called=%v, err=%v, want %v", d.input != nil, err, test.want)
+		{"canonical work", "INCIDENT", &yes, true},
+		{"report", "REQUEST", &no, false},
+		{"summary", "INCIDENT", &no, false},
+		{"explicit job", "REQUEST", &yes, true},
+		{"legacy ambiguous", "INCIDENT", nil, false},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			event := map[string]any{
+				"priority":    "EMERGENCY",
+				"event_type":  "ticket.created",
+				"event_id":    uuid.NewString(),
+				"ticket_id":   uuid.NewString(),
+				"ticket_type": tt.ticketType,
+			}
+			if tt.required != nil {
+				event["dispatch_required"] = *tt.required
+			}
+			payload, err := json.Marshal(event)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			dispatcher := new(fakeDispatcher)
+			worker := Worker{dispatch: dispatcher}
+			if err := worker.apply(t.Context(), kafka.Message{Value: payload}); err != nil {
+				t.Fatal(err)
+			}
+
+			if called := dispatcher.input != nil; called != tt.want {
+				t.Fatalf("auto-dispatch called = %v; want %v", called, tt.want)
 			}
 		})
 	}

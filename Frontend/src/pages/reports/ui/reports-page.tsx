@@ -2,10 +2,11 @@
 
 /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { api, type Session } from "@/shared/api";
 import { config } from "@/shared/config";
+import { attachmentAccept, uploadAttachments } from "@/shared/lib/report-attachments";
 import type { Role } from "@/entities/user";
 import type { Ticket, Category } from "@/entities/ticket";
 
@@ -67,6 +68,9 @@ export function ReportsPage({
       role === "worker" ? "ticket" : "full",
     ),
     [files, setFiles] = useState<File[]>([]);
+  const [draftTicketID, setDraftTicketID] = useState("");
+  const confirmed = useRef(new WeakMap<File, string>());
+  const reportAttempt = useRef<{ signature: string; key: string }>(undefined);
   const [departments, setDepartments] = useState<Department[]>([]),
     [categories, setCategories] = useState<Category[]>([]);
   const [ticketArtifacts, setTicketArtifacts] = useState<
@@ -78,7 +82,7 @@ export function ReportsPage({
     }>
   >([]);
   const activeTickets = tickets.filter((ticket) =>
-    ["ASSIGNED", "IN_PROGRESS"].includes(ticket.status),
+    ["ASSIGNED", "IN_PROGRESS"].includes(ticket.status) && !["REPORT", "SUMMARY"].includes(ticket.dispatch_kind || ""),
   );
 
   async function load() {
@@ -236,39 +240,7 @@ export function ReportsPage({
     }
     setBusy(true);
     try {
-      const fileIds: string[] = [];
-      if (!demo)
-        for (const file of files) {
-          const created = await api<{
-            file: { id: string };
-            upload_url: string;
-          }>(
-            config.endpoints.filesUploadCreate,
-            {
-              name: file.name,
-              content_type: file.type || "application/octet-stream",
-              size: file.size,
-            },
-            "POST",
-            session.accessToken,
-          );
-          const uploaded = await fetch(created.upload_url, {
-            method: "PUT",
-            headers: {
-              "Content-Type": file.type || "application/octet-stream",
-            },
-            body: file,
-          });
-          if (!uploaded.ok)
-            throw new Error("Не удалось загрузить " + file.name);
-          await api(
-            config.endpoints.filesUploadConfirm,
-            { file_id: created.file.id },
-            "POST",
-            session.accessToken,
-          );
-          fileIds.push(created.file.id);
-        }
+      const fileIds = demo ? [] : await uploadAttachments(files, session.accessToken, confirmed.current);
       if (demo) {
         setTicketArtifacts((current) => [
           {
@@ -280,14 +252,19 @@ export function ReportsPage({
           ...current,
         ]);
       } else {
+        const signature = JSON.stringify([ticket.id, description, fileIds]);
+        if (reportAttempt.current?.signature !== signature) reportAttempt.current = { signature, key: crypto.randomUUID() };
         await api(
           config.endpoints.completionReportsCreate,
           { ticket_id: ticket.id, description, file_ids: fileIds },
           "POST",
           session.accessToken,
+          { idempotencyKey: reportAttempt.current.key },
         );
       }
       setFiles([]);
+      setDraftTicketID("");
+      reportAttempt.current = undefined;
       formElement.reset();
       onNotice(
         demo
@@ -501,15 +478,18 @@ export function ReportsPage({
               <span className="eyebrow">Заявка</span>
               <h3>Отчёт о выполнении</h3>
               <p>
-                PDF с заявкой, адресом, автором, бригадой, составом и описанием
-                работ.
+                PDF с заявкой, адресом и описанием работ. Состав бригады указан на момент запроса акта, а не как список фактических исполнителей.
               </p>
             </div>
           </div>
           <div className="report-fields">
             <label className="wide">
               Заявка
-              <select name="ticket_id" required defaultValue="">
+              <select name="ticket_id" required value={draftTicketID} disabled={busy} onChange={(event) => {
+                setDraftTicketID(event.target.value);
+                setFiles([]);
+                reportAttempt.current = undefined;
+              }}>
                 <option value="" disabled>
                   Выберите активную заявку
                 </option>
@@ -523,6 +503,7 @@ export function ReportsPage({
             <label className="wide">
               Что было выполнено
               <textarea
+                key={draftTicketID}
                 name="description"
                 rows={5}
                 required
@@ -533,10 +514,12 @@ export function ReportsPage({
             <label className="wide report-file-field">
               Фотографии и документы
               <input
+                key={draftTicketID}
+                disabled={!draftTicketID || busy}
                 name="files"
                 type="file"
                 multiple
-                accept="image/*,.pdf,.doc,.docx"
+                accept={attachmentAccept}
                 onChange={(event) =>
                   setFiles(Array.from(event.target.files || []))
                 }

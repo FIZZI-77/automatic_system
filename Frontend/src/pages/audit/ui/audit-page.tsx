@@ -209,11 +209,19 @@ export function AuditPage({
       action: "",
       topic: "",
       entity_type: "",
+      entity_id: "",
       from: "",
       to: "",
     }),
     [selected, setSelected] = useState<Record<string, unknown>>();
   const [auditQuery, setAuditQuery] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  function updateFilter(key: keyof typeof auditFilters, value: string) {
+    setOffset(0);
+    setAuditFilters((current) => ({ ...current, [key]: value }));
+  }
   useEffect(() => {
     if (demo) {
       setItems([
@@ -231,26 +239,33 @@ export function AuditPage({
       return;
     }
     let active = true;
-    api<{ entries: AuditEntry[] }>(
+    const controller = new AbortController();
+    setLoading(true);
+    setItems([]);
+    api<{ entries: AuditEntry[]; total?: number }>(
       config.endpoints.audit,
       {
         limit: 100,
-        offset: 0,
+        offset,
+        ...(auditFilters.entity_id ? { entity_id: auditFilters.entity_id } : {}),
         ...(auditFilters.action ? { action: auditFilters.action } : {}),
         ...(auditFilters.topic ? { topic: auditFilters.topic } : {}),
         ...(auditFilters.entity_type
           ? { entity_type: auditFilters.entity_type }
           : {}),
         ...(auditFilters.from
-          ? { from: `${auditFilters.from}T00:00:00Z` }
+          ? { from: new Date(`${auditFilters.from}T00:00:00`).toISOString() }
           : {}),
-        ...(auditFilters.to ? { to: `${auditFilters.to}T23:59:59Z` } : {}),
+        ...(auditFilters.to ? { to: new Date(`${auditFilters.to}T23:59:59.999`).toISOString().replace(".999Z", ".999999Z") } : {}),
       },
       "GET",
       session.accessToken,
+      { signal: controller.signal },
     )
       .then((result) => {
-        if (active) setItems(result.entries || []);
+        if (!active) return;
+        setItems(result.entries || []);
+        setTotal(Number(result.total || 0));
       })
       .catch((error) => {
         if (active)
@@ -259,11 +274,12 @@ export function AuditPage({
               ? error.message
               : "Не удалось загрузить аудит",
           );
-      });
+      }).finally(() => { if (active) setLoading(false); });
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [auditFilters, demo, onNotice, session.accessToken]);
+  }, [auditFilters, demo, onNotice, offset, session.accessToken]);
   const date = (value: AuditEntry["occurred_at"]) => {
     if (!value) return "—";
     return new Date(
@@ -338,19 +354,22 @@ export function AuditPage({
       </div>
       <div className="service-filters">
         <label className="filter-search">
-          Поиск
+          Поиск на этой странице
           <input
             value={auditQuery}
             onChange={(event) => setAuditQuery(event.target.value)}
             placeholder="UUID, название действия или раздел"
           />
         </label>
+        <label>Точный ID объекта (весь журнал)
+          <input value={auditFilters.entity_id} onChange={(event) => updateFilter("entity_id", event.target.value)} />
+        </label>
         <label>
           Код действия
           <input
             value={auditFilters.action}
             onChange={(event) =>
-              setAuditFilters((v) => ({ ...v, action: event.target.value }))
+              updateFilter("action", event.target.value)
             }
             placeholder="Например, ticket.created"
           />
@@ -360,7 +379,7 @@ export function AuditPage({
           <input
             value={auditFilters.topic}
             onChange={(event) =>
-              setAuditFilters((v) => ({ ...v, topic: event.target.value }))
+              updateFilter("topic", event.target.value)
             }
             placeholder="Например, tickets.events.v1"
           />
@@ -370,10 +389,7 @@ export function AuditPage({
           <input
             value={auditFilters.entity_type}
             onChange={(event) =>
-              setAuditFilters((v) => ({
-                ...v,
-                entity_type: event.target.value,
-              }))
+              updateFilter("entity_type", event.target.value)
             }
             placeholder="Например, ticket"
           />
@@ -384,7 +400,7 @@ export function AuditPage({
             type="date"
             value={auditFilters.from}
             onChange={(event) =>
-              setAuditFilters((v) => ({ ...v, from: event.target.value }))
+              updateFilter("from", event.target.value)
             }
           />
         </label>
@@ -394,7 +410,7 @@ export function AuditPage({
             type="date"
             value={auditFilters.to}
             onChange={(event) =>
-              setAuditFilters((v) => ({ ...v, to: event.target.value }))
+              updateFilter("to", event.target.value)
             }
           />
         </label>
@@ -404,10 +420,12 @@ export function AuditPage({
               action: "",
               topic: "",
               entity_type: "",
+              entity_id: "",
               from: "",
               to: "",
             });
             setAuditQuery("");
+            setOffset(0);
           }}
         >
           Сбросить
@@ -446,6 +464,11 @@ export function AuditPage({
           </button>
         ))}
       </div>
+      {!demo && <nav aria-label="Страницы аудита">
+        <button disabled={loading || offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>Назад</button>
+        <span>{loading ? " Загрузка… " : ` Страница ${offset / 100 + 1}; всего записей: ${total} `}</span>
+        <button disabled={loading || offset + 100 >= total} onClick={() => setOffset(offset + 100)}>Далее</button>
+      </nav>}
       {selected && (
         <div
           className="audit-modal"

@@ -275,6 +275,10 @@ func generate(root string) ([]byte, error) {
 				routeErr = fmt.Errorf("duplicate operationId %s", op.OperationID)
 				return false
 			}
+			if op.OperationID == "privateReports.CreateCompletion" {
+				describeCompletionAccepted(op)
+			}
+
 			operations[op.OperationID] = op
 
 			if doc.Paths[path] == nil {
@@ -310,6 +314,19 @@ func generate(root string) ([]byte, error) {
 
 	data, err := json.MarshalIndent(doc, "", "  ")
 	return append(data, '\n'), err
+}
+
+// describeCompletionAccepted описывает асинхронный ответ: Location ведёт
+// в доступную пользователю карточку акта, а не на ещё не созданный PDF.
+func describeCompletionAccepted(op *operation) {
+	op.Responses = map[string]interface{}{
+		"202": map[string]any{
+			"description": "Запрос принят. Для проверки результата прочитайте Location с той же авторизацией.",
+			"headers": map[string]any{
+				"Location": map[string]any{"schema": map[string]string{"type": "string", "format": "uri-reference"}},
+			},
+		},
+	}
 }
 
 func parseDir(fset *token.FileSet, path string) (map[string]*parsedPackage, error) {

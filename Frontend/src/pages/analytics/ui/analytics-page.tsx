@@ -1306,7 +1306,7 @@ function InsightsSection({ insights }: { insights: OperationalInsights }) {
         />
         <Metric
           title="Требуется бригад"
-          value={forecast.required_brigades || 0}
+          value={forecast.formula === "insufficient_resolution_data" ? "Недостаточно данных" : forecast.required_brigades || 0}
           note={`${forecast.observed_days || 0} дней наблюдений`}
         />
       </div>

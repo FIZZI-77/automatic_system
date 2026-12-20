@@ -5,6 +5,8 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, type Session } from "@/shared/api";
 import { config } from "@/shared/config";
 import { enumLabel } from "@/shared/lib/format";
+import { attachmentAccept, uploadAttachments } from "@/shared/lib/report-attachments";
+import { TicketLocationPicker, type TicketLocation } from "@/features/select-ticket-location";
 import type { Role } from "@/entities/user";
 import type { Ticket } from "@/entities/ticket";
 import { loadBrigades } from "@/entities/brigade";
@@ -88,7 +90,11 @@ export function TicketWorkspace({
   onNotice: (text: string) => void;
 }) {
   const [selected, setSelected] = useState<Ticket>();
-  const [files, setFiles] = useState<File[]>([]);
+  const [draft, setDraft] = useState<{ ticketID: string; files: File[] }>();
+  const files = selected && draft?.ticketID === selected.id ? draft.files : [];
+  const confirmed = useRef(new WeakMap<File, string>());
+  const reportAttempt = useRef<{ signature: string; key: string }>(undefined);
+  const [editLocation, setEditLocation] = useState<TicketLocation>();
   const [reports, setReports] = useState<WorkReport[]>([]);
   const [reportFiles, setReportFiles] = useState<Record<string, StoredFile[]>>(
     {},
@@ -182,11 +188,11 @@ export function TicketWorkspace({
   useEffect(() => {
     if (!selectedID) return;
     function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") setSelected(undefined);
+      if (!busy && event.key === "Escape") setSelected(undefined);
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [selectedID]);
+  }, [selectedID, busy]);
 
   function onUpdate(ticket: Ticket) {
     setRegistry((current) => current?.map((item) => item.id === ticket.id ? ticket : item));
@@ -247,6 +253,12 @@ export function TicketWorkspace({
   useEffect(() => setVisibleCount(20), [filters]);
 
   async function openTicket(ticket: Ticket) {
+    if (busy) return;
+    setReports([]);
+    setReportFiles({});
+    setHistory([]);
+    setEditing(false);
+    setEditLocation(undefined);
     setSelected(ticket);
     if (demo) return;
     try {
@@ -763,40 +775,12 @@ export function TicketWorkspace({
     ).trim();
     setBusy(true);
     try {
-      const fileIds: string[] = [];
-      if (!demo)
-        for (const file of files) {
-          const created = await api<{
-            file: { id: string };
-            upload_url: string;
-          }>(
-            config.endpoints.filesUploadCreate,
-            {
-              name: file.name,
-              content_type: file.type || "application/octet-stream",
-              size: file.size,
-            },
-            "POST",
-            session.accessToken,
-          );
-          const uploaded = await fetch(created.upload_url, {
-            method: "PUT",
-            headers: {
-              "Content-Type": file.type || "application/octet-stream",
-            },
-            body: file,
-          });
-          if (!uploaded.ok)
-            throw new Error(`Не удалось загрузить ${file.name}`);
-          await api(
-            config.endpoints.filesUploadConfirm,
-            { file_id: created.file.id },
-            "POST",
-            session.accessToken,
-          );
-          fileIds.push(created.file.id);
-        }
+      const fileIds = demo ? [] : await uploadAttachments(files, session.accessToken, confirmed.current);
       if (!demo) {
+        const signature = JSON.stringify([selected.id, description, fileIds]);
+        if (reportAttempt.current?.signature !== signature) {
+          reportAttempt.current = { signature, key: crypto.randomUUID() };
+        }
         const generated = await api<{
           work_report: WorkReport;
           status: string;
@@ -805,8 +789,9 @@ export function TicketWorkspace({
           { ticket_id: selected.id, description, file_ids: fileIds },
           "POST",
           session.accessToken,
+          { idempotencyKey: reportAttempt.current.key },
         );
-        setReports((current) => [generated.work_report, ...current]);
+        setReports((current) => [generated.work_report, ...current.filter((report) => report.id !== generated.work_report.id)]);
         const result = await api<{ ticket: Ticket }>(
           config.endpoints.ticketsComplete,
           {
@@ -829,7 +814,8 @@ export function TicketWorkspace({
         setSelected(updated);
         onUpdate(updated);
       }
-      setFiles([]);
+      setDraft(undefined);
+      reportAttempt.current = undefined;
       onNotice(
         demo
           ? "Демо: заявка завершена. Фото и PDF не сохраняются"
@@ -912,14 +898,20 @@ export function TicketWorkspace({
   async function updateTicket(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
+    if (selected.status === "NEW" && !editLocation) {
+      onNotice("Выберите адрес из подсказок или укажите точку на карте");
+      return;
+    }
+    const changedLocation = selected.status === "NEW" && editLocation && (
+      editLocation.address !== selected.address || editLocation.latitude !== selected.latitude || editLocation.longitude !== selected.longitude
+    ) ? editLocation : undefined;
     const d = new FormData(event.currentTarget),
       payload = {
         ticket_id: selected.id,
         title: String(d.get("title")),
         description: String(d.get("description")),
         priority: String(d.get("priority")),
-        address: String(d.get("address")),
-        asset_id: String(d.get("asset_id") || "") || undefined,
+        ...(changedLocation || {}),
         updated_by: session.user?.user_id,
       };
     setBusy(true);
@@ -929,8 +921,7 @@ export function TicketWorkspace({
         title: payload.title,
         description: payload.description,
         priority: payload.priority,
-        address: payload.address,
-        asset_id: payload.asset_id,
+        ...(changedLocation || {}),
       };
       if (!demo) {
         const result = await api<{ ticket: Ticket }>(
@@ -1199,7 +1190,7 @@ export function TicketWorkspace({
           className="ticket-modal-backdrop"
           role="presentation"
           onMouseDown={(event) => {
-            if (event.currentTarget === event.target) setSelected(undefined);
+            if (!busy && event.currentTarget === event.target) setSelected(undefined);
           }}
         >
           <article
@@ -1210,6 +1201,7 @@ export function TicketWorkspace({
           >
             <button
               className="detail-close"
+              disabled={busy}
               onClick={() => setSelected(undefined)}
               aria-label="Закрыть"
             >
@@ -1231,14 +1223,9 @@ export function TicketWorkspace({
                     required
                   />
                 </label>
-                <label>
-                  Адрес
-                  <input
-                    name="address"
-                    defaultValue={selected.address}
-                    required
-                  />
-                </label>
+                {selected.status === "NEW" ? (
+                  <TicketLocationPicker value={editLocation} onChange={setEditLocation} />
+                ) : <p>Адрес назначенной работы: {selected.address}</p>}
                 <label>
                   Приоритет
                   <select name="priority" defaultValue={selected.priority}>
@@ -1264,7 +1251,7 @@ export function TicketWorkspace({
                 {["admin", "dispatcher", "user"].includes(role) && (
                   <button
                     className="link ticket-edit-link"
-                    onClick={() => setEditing(true)}
+                    onClick={() => { setEditLocation({ address: selected.address, latitude: selected.latitude, longitude: selected.longitude }); setEditing(true); }}
                   >
                     Изменить данные заявки
                   </button>
@@ -1280,6 +1267,10 @@ export function TicketWorkspace({
                 <dt>Статус</dt>
                 <dd>{statusNames[selected.status] || selected.status}</dd>
               </div>
+              {isReport && selected.work_status && <div>
+                <dt>Статус связанных работ</dt>
+                <dd>{statusNames[selected.work_status] || selected.work_status}</dd>
+              </div>}
               <div>
                 <dt>Тип</dt>
                 <dd>
@@ -1535,7 +1526,7 @@ export function TicketWorkspace({
             {selected.status === "IN_PROGRESS" &&
               !isRequestBackedIncident && !isReport &&
               ["admin", "dispatcher", "worker"].includes(role) && (
-                <form className="completion-form" onSubmit={complete}>
+                <form key={selected.id} className="completion-form" onSubmit={complete}>
                   <h3>Отчёт о выполнении</h3>
                   <label>
                     Что выполнено
@@ -1554,13 +1545,14 @@ export function TicketWorkspace({
                       <input
                         type="file"
                         multiple
-                        accept="image/*,.pdf,.doc,.docx"
+                        accept={attachmentAccept}
+                        disabled={busy}
                         onChange={(event) =>
-                          setFiles(Array.from(event.target.files || []))
+                          setDraft({ ticketID: selected.id, files: Array.from(event.target.files || []) })
                         }
                       />
                       <span>Выбрать файлы</span>
-                      <small>Фотографии будут встроены в итоговый PDF</small>
+                      <small>JPEG, PNG, GIF и WebP встраиваются в PDF; PDF, CSV и XLSX остаются вложениями.</small>
                     </label>
                   )}
                   {files.length > 0 && (
@@ -1576,9 +1568,7 @@ export function TicketWorkspace({
                           <button
                             type="button"
                             onClick={() =>
-                              setFiles((value) =>
-                                value.filter((item) => item !== file),
-                              )
+                              setDraft({ ticketID: selected.id, files: files.filter((item) => item !== file) })
                             }
                           >
                             ×
@@ -1615,7 +1605,7 @@ export function TicketWorkspace({
                               : "Файл"}{" "}
                             · {file.name}
                           </button>
-                          {["admin", "dispatcher"].includes(role) && (
+                          {!["LINKED", "FILE_STATUS_LINKED"].includes(file.status) && ["admin", "dispatcher"].includes(role) && (
                             <button
                               className="file-delete"
                               onClick={() => removeStoredFile(report.id, file)}

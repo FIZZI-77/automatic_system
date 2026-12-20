@@ -2,6 +2,7 @@ package profileconsumer
 
 import (
 	"brigade/pkg/telemetry"
+	"brigade/src/core/repository"
 	"context"
 	"encoding/json"
 	"errors"
@@ -225,6 +226,26 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 
 		if err = applySkillGrant(ctx, tx, event); err != nil {
 			return err
+		}
+
+	case "WorkProfileDepartmentChanged":
+		var transfer struct {
+			OldDepartmentID uuid.UUID `json:"old_department_id"`
+			NewDepartmentID uuid.UUID `json:"new_department_id"`
+		}
+		if err := json.Unmarshal(event.Payload, &transfer); err != nil {
+			return fmt.Errorf("decode department transfer: %w", err)
+		}
+
+		if event.AggregateID == uuid.Nil || transfer.OldDepartmentID == uuid.Nil || transfer.NewDepartmentID == uuid.Nil {
+			return errors.New("department transfer misses profile or department")
+		}
+
+		if transfer.OldDepartmentID != transfer.NewDepartmentID {
+			members := repository.NewMemberRepo(w.db, w.db)
+			if err := members.CloseTransferredMemberships(ctx, tx, event.AggregateID, transfer.OldDepartmentID, event.OccurredAt); err != nil {
+				return err
+			}
 		}
 
 	case "WorkProfileStatusChanged", "WorkProfileDeactivated":

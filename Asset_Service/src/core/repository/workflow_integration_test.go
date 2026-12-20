@@ -3,6 +3,7 @@
 package repository
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -39,7 +40,21 @@ func TestAssetIncidentRepairAndPredictionOutbox(t *testing.T) {
 	if err != nil || got.Status != models.StatusActive || got.LastRepairAt == nil {
 		t.Fatalf("Get(repaired) = %+v, %v", got, err)
 	}
-	prediction := models.Prediction{AssetID: v.ID, Score: 80, Probability: 76.6, Level: models.RiskCritical, Factors: []string{"repeated failures"}, Action: "inspect", CalculatedAt: time.Now().UTC()}
+	facts, err = r.RiskFacts(ctx, v.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("RiskFacts(after repair) = %v", err)
+	}
+
+	prediction := models.Prediction{
+		AssetID:       v.ID,
+		FactsRevision: facts.Revision,
+		Score:         80,
+		Probability:   76.6,
+		Level:         models.RiskCritical,
+		Factors:       []string{"repeated failures"},
+		Action:        "inspect",
+		CalculatedAt:  time.Now().UTC(),
+	}
 	if err := r.SavePrediction(ctx, prediction); err != nil {
 		t.Fatalf("SavePrediction = %v", err)
 	}
@@ -92,5 +107,90 @@ func TestAssetIncidentHistoryChronologyAndReplay(t *testing.T) {
 	all, total, err := repo.ListIncidents(ctx, asset.ID, 20, 0)
 	if err != nil || total != 2 || len(all) != 2 || !all[0].Repeated || all[1].Repeated || all[1].ID != older.ID {
 		t.Fatalf("ListIncidents(backdated) = %+v, %d, %v; want the later incident marked repeated", all, total, err)
+	}
+}
+
+func TestHistoryDoesNotRestoreAssetAndPlanIsAppliedOnce(t *testing.T) {
+	pool := peripheralPool(t)
+	repo := NewAssetRepoStruct(pool)
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+
+	asset, err := repo.Create(ctx, models.CreateInput{Asset: models.Asset{
+		DepartmentID: uuid.New(), Name: "water pump", Type: "PUMP", District: "north",
+		Geometry: `{"type":"Point","coordinates":[37,55]}`, InspectionIntervalDays: 30,
+	}, ActorID: uuid.New()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.CompleteRepair(ctx, models.Repair{AssetID: asset.ID, CompletedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ChangeStatus(ctx, asset.ID, models.StatusDecommissioned, uuid.New(), "end of service"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CompleteRepair(ctx, models.Repair{AssetID: asset.ID, CompletedAt: at.AddDate(0, 0, -1)}); err != nil {
+		t.Fatal(err)
+	}
+
+	current, err := repo.Get(ctx, asset.ID)
+	if err != nil || current.Status != models.StatusDecommissioned || current.LastRepairAt == nil || !current.LastRepairAt.Equal(at) {
+		t.Fatalf("asset after backdated repair: %+v, %v", current, err)
+	}
+
+	plan, err := repo.CreatePlan(ctx, models.Plan{AssetID: asset.ID, Kind: "check", IntervalDays: 7, NextDueAt: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspection := models.Inspection{
+		AssetID: asset.ID, InspectorID: uuid.New(), Kind: "check", Result: "ok", ConditionScore: 0.75, InspectedAt: at,
+	}
+
+	facts, err := repo.RiskFacts(ctx, asset.ID, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prediction := models.Prediction{AssetID: asset.ID, FactsRevision: facts.Revision, Level: models.RiskLow, CalculatedAt: at}
+	if err := repo.SavePrediction(ctx, prediction); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.RecordInspection(ctx, inspection); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetPrediction(ctx, asset.ID); !IsNotFound(err) {
+		t.Fatalf("GetPrediction after changed facts = %v; want miss", err)
+	}
+	if err := repo.SavePrediction(ctx, prediction); !errors.Is(err, models.ErrRiskFactsChanged) {
+		t.Fatalf("SavePrediction after changed facts = %v; want conflict", err)
+	}
+
+	plans, total, err := repo.DuePlans(ctx, &asset.DepartmentID, at, 10, 0)
+	if err != nil || total != 1 || len(plans) != 1 || plans[0].ID != plan.ID {
+		t.Fatalf("unlinked inspection advanced plan: plans=%v total=%d err=%v", plans, total, err)
+	}
+	inspection.PlanID = &plan.ID
+	first, err := repo.RecordInspection(ctx, inspection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := repo.RecordInspection(ctx, inspection)
+	if err != nil || replay.ID != first.ID {
+		t.Fatalf("replayed planned inspection = %+v, %v", replay, err)
+	}
+	inspection.Result = "different report"
+	if _, err := repo.RecordInspection(ctx, inspection); err == nil {
+		t.Fatal("same plan and timestamp with different results accepted")
+	}
+
+	var count int
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM outbox_events WHERE aggregate_id=$1 AND event_type='asset.INSPECTION_RECORDED'
+		AND payload->>'asset_type'='PUMP' AND payload->>'district'='north'`, asset.ID).Scan(&count)
+	if err != nil || count != 2 {
+		t.Fatalf("inspection outbox count = %d, %v; want one unlinked and one planned", count, err)
+	}
+	plans, total, err = repo.DuePlans(ctx, &asset.DepartmentID, at.AddDate(0, 0, 7), 10, 0)
+	if err != nil || total != 1 || len(plans) != 1 || plans[0].LastCompletedAt == nil || !plans[0].LastCompletedAt.Equal(at) || !plans[0].NextDueAt.Equal(at.AddDate(0, 0, 7)) {
+		t.Fatalf("updated plan = %+v, %v", plans, err)
 	}
 }

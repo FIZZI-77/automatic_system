@@ -98,6 +98,7 @@ export function SectionPage({
     return (
       <CreateTicketPage
         session={session}
+        role={role}
         onCreated={onTicketCreated}
         onNotice={onNotice}
       />

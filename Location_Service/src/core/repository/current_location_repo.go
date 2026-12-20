@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"strconv"
@@ -24,62 +25,12 @@ const (
 	signalEventsKey   = "locations:events"
 )
 
-var saveCurrentLocationScript = redis.NewScript(`
-local previous_sequence = redis.call("HGET", KEYS[1], "sequence")
-local previous_event_id = redis.call("HGET", KEYS[1], "event_id")
+// saveCurrentLua атомарно сравнивает счётчик устройства и время измерения бригады.
+//
+//go:embed save_current.lua
+var saveCurrentLua string
 
-if previous_event_id and previous_event_id == ARGV[1] then
-    return 2
-end
-
-if previous_sequence then
-    local incoming_sequence = ARGV[5]
-    if string.len(incoming_sequence) < string.len(previous_sequence)
-        or (
-            string.len(incoming_sequence) == string.len(previous_sequence)
-            and incoming_sequence <= previous_sequence
-        ) then
-        return 0
-    end
-end
-
-redis.call("HSET", KEYS[1],
-    "event_id", ARGV[1],
-    "device_id", ARGV[2],
-    "vehicle_id", ARGV[3],
-    "brigade_id", ARGV[4],
-    "sequence", ARGV[5],
-    "latitude", ARGV[6],
-    "longitude", ARGV[7],
-    "speed_kmh", ARGV[8],
-    "heading", ARGV[9],
-    "accuracy_meters", ARGV[10],
-    "altitude_meters", ARGV[11],
-    "simulated", ARGV[12],
-    "recorded_at", ARGV[13],
-    "received_at", ARGV[14],
-    "received_at_unix_ms", ARGV[15],
-    "signal_status", ARGV[16],
-    "stale_after", ARGV[17])
-redis.call("EXPIRE", KEYS[1], ARGV[18])
-redis.call("SET", KEYS[2], ARGV[4], "EX", ARGV[18])
-redis.call("SET", KEYS[3], ARGV[4], "EX", ARGV[18])
-redis.call("GEOADD", KEYS[4], ARGV[7], ARGV[6], ARGV[4])
-redis.call("ZADD", KEYS[5], ARGV[15], ARGV[4])
-redis.call("XADD", KEYS[6], "MAXLEN", "~", 100000, "*",
-    "event_id", ARGV[1],
-    "event_type", "VehiclePositionUpdated",
-    "event_version", ARGV[19],
-    "brigade_id", ARGV[4],
-    "vehicle_id", ARGV[3],
-    "sequence", ARGV[5],
-    "latitude", ARGV[6],
-    "longitude", ARGV[7],
-    "speed_kmh", ARGV[8],
-    "accuracy_meters", ARGV[10],
-    "occurred_at", ARGV[13])
-return 1
-`)
+var saveCurrentLocationScript = redis.NewScript(saveCurrentLua)
 
 var updateSignalStatusScript = redis.NewScript(`
 local received_at = redis.call("HGET", KEYS[1], "received_at_unix_ms")
@@ -111,6 +62,7 @@ if new_status == "OFFLINE" then
         "event_type", "BrigadeSignalLost",
         "event_version", "1",
         "brigade_id", ARGV[1],
+        "simulated", redis.call("HGET", KEYS[1], "simulated") or "",
         "from_status", current_status,
         "to_status", new_status,
         "occurred_at", ARGV[4])
@@ -163,10 +115,8 @@ func NewCurrentLocationRepoWithConfig(
 	return &CurrentLocationRepoStruct{rdb: rdb, cfg: cfg, now: time.Now}
 }
 
-// SaveCurrentLocation проверяет точку и атомарно сохраняет позицию ONLINE, привязки
-// устройства и автомобиля, GEO-индекс и событие в Redis. Повтор последнего EventID
-// возвращает сохранённую позицию с Duplicate=true; меньший или равный Sequence
-// другого события даёт ErrOutOfOrderPosition. Принятая точка обновляет TTL и время получения.
+// SaveCurrentLocation хранит курсор отдельно для каждого устройства. Более старое
+// измерение с новым sequence принято в историю, но не заменяет точку бригады.
 func (c *CurrentLocationRepoStruct) SaveCurrentLocation(
 	ctx context.Context,
 	in *models.RecordPositionInput,
@@ -185,7 +135,11 @@ func (c *CurrentLocationRepoStruct) SaveCurrentLocation(
 
 	receivedAt := c.now().UTC()
 	recordedAt := in.OccurredAt.UTC()
-	staleAfter := receivedAt.Add(c.cfg.StaleAfter)
+	if recordedAt.After(receivedAt.Add(c.cfg.StaleAfter)) {
+		return nil, fmt.Errorf("repository: device clock exceeds allowed skew: %w", models.ErrValidation)
+	}
+
+	staleAfter := freshnessBase(recordedAt, receivedAt).Add(c.cfg.StaleAfter)
 	altitude := ""
 
 	if in.AltitudeMeters != nil {
@@ -199,6 +153,7 @@ func (c *CurrentLocationRepoStruct) SaveCurrentLocation(
 		brigadeGeoKey,
 		signalLastSeenKey,
 		signalEventsKey,
+		deviceBrigadeKey(in.DeviceID) + ":cursor",
 	}
 	result, err := saveCurrentLocationScript.Run(
 		ctx,
@@ -217,43 +172,58 @@ func (c *CurrentLocationRepoStruct) SaveCurrentLocation(
 		altitude,
 		strconv.FormatBool(in.Simulated),
 		recordedAt.Format(time.RFC3339Nano),
-		receivedAt.Format(
-			time.RFC3339Nano,
-		),
+		receivedAt.Format(time.RFC3339Nano),
 		receivedAt.UnixMilli(),
 		string(models.SignalStatusOnline),
 		staleAfter.Format(time.RFC3339Nano),
 		int64(c.cfg.CurrentLocationTTL/time.Second),
 		in.EventVersion,
-	).Int()
+	).Slice()
 
 	if err != nil {
 		return nil, fmt.Errorf("repository: SaveCurrentLocation: redis script: %w", err)
 	}
 
-	if result == 0 {
+	if len(result) != 2 || toInt64(result[0]) == 0 {
 		return nil, models.ErrOutOfOrderPosition
 	}
 
-	if result == 2 {
-		stored, getErr := c.getByBrigadeID(ctx, in.BrigadeID)
-
-		if getErr != nil {
-			return nil, fmt.Errorf("repository: SaveCurrentLocation: read duplicate: %w", getErr)
+	duplicate := toInt64(result[0]) == 2
+	if duplicate {
+		originalReceipt, parseErr := time.Parse(time.RFC3339Nano, toString(result[1]))
+		if parseErr != nil {
+			return nil, fmt.Errorf("repository: decode duplicate receipt: %w", parseErr)
 		}
 
-		stored.Duplicate = true
-		return stored, nil
+		receivedAt = originalReceipt
+		staleAfter = freshnessBase(recordedAt, receivedAt).Add(c.cfg.StaleAfter)
+	}
+
+	positionID := uuid.Nil
+	if !duplicate {
+		positionID = uuid.New()
 	}
 
 	return &models.CurrentLocation{
 		Position: &models.Position{
-			ID: uuid.New(), EventID: in.EventID, DeviceID: strings.TrimSpace(in.DeviceID), VehicleID: in.VehicleID,
-			BrigadeID: in.BrigadeID, Sequence: in.Sequence, Latitude: in.Latitude, Longitude: in.Longitude,
-			SpeedKMH: in.SpeedKMH, Heading: in.Heading, AccuracyMeters: in.AccuracyMeters,
-			AltitudeMeters: in.AltitudeMeters, Simulated: in.Simulated, RecordedAt: recordedAt, ReceivedAt: receivedAt,
+			ID:             positionID,
+			EventID:        in.EventID,
+			DeviceID:       strings.TrimSpace(in.DeviceID),
+			VehicleID:      in.VehicleID,
+			BrigadeID:      in.BrigadeID,
+			Sequence:       in.Sequence,
+			Latitude:       in.Latitude,
+			Longitude:      in.Longitude,
+			SpeedKMH:       in.SpeedKMH,
+			Heading:        in.Heading,
+			AccuracyMeters: in.AccuracyMeters,
+			AltitudeMeters: in.AltitudeMeters,
+			Simulated:      in.Simulated,
+			RecordedAt:     recordedAt,
+			ReceivedAt:     receivedAt,
 		},
-		SignalStatus: models.SignalStatusOnline,
+		SignalStatus: c.positionStatus(recordedAt, receivedAt),
+		Duplicate:    duplicate,
 		StaleAfter:   staleAfter,
 	}, nil
 }
@@ -287,6 +257,10 @@ func (c *CurrentLocationRepoStruct) GetCurrentLocation(
 
 	if err != nil {
 		return nil, fmt.Errorf("repository: GetCurrentLocation: %w", err)
+	}
+
+	if !matchesSubject(location.Position, in) {
+		return nil, models.ErrNotFound
 	}
 
 	return &models.GetCurrentLocationResult{Location: location}, nil
@@ -365,7 +339,7 @@ func (c *CurrentLocationRepoStruct) GetCurrentLocations(
 }
 
 // FindNearbyBrigades ищет позиции в Redis GEO в радиусе в метрах по расстоянию,
-// применяет фильтр ID и, при OnlyFresh, возраст ReceivedAt. Нулевой лимит заменяет
+// применяет фильтр ID и, при OnlyFresh, возраст измерения, а не время приёма. Нулевой лимит заменяет
 // на DefaultLimit, неположительное окно свежести — на StaleAfter из настроек.
 func (c *CurrentLocationRepoStruct) FindNearbyBrigades(
 	ctx context.Context,
@@ -466,8 +440,11 @@ func (c *CurrentLocationRepoStruct) FindNearbyBrigades(
 			continue
 		}
 
-		if in.OnlyFresh && now.Sub(location.Position.ReceivedAt) > freshnessWindow {
-			continue
+		if in.OnlyFresh {
+			age := now.Sub(freshnessBase(location.Position.RecordedAt, location.Position.ReceivedAt))
+			if location.SignalStatus == models.SignalStatusOffline || age >= freshnessWindow {
+				continue
+			}
 		}
 
 		result.Brigades = append(
@@ -708,11 +685,7 @@ func (c *CurrentLocationRepoStruct) decodeCurrentLocation(
 		return nil, fmt.Errorf("decode received_at: %w", err)
 	}
 
-	staleAfter, err := time.Parse(time.RFC3339Nano, values["stale_after"])
-
-	if err != nil {
-		return nil, fmt.Errorf("decode stale_after: %w", err)
-	}
+	staleAfter := freshnessBase(recordedAt, receivedAt).Add(c.cfg.StaleAfter)
 
 	simulated, err := strconv.ParseBool(values["simulated"])
 
@@ -739,12 +712,10 @@ func (c *CurrentLocationRepoStruct) decodeCurrentLocation(
 		return nil, fmt.Errorf("decode signal_status: invalid value %q", status)
 	}
 
-	now := c.now()
-
-	if now.Sub(receivedAt) >= c.cfg.OfflineAfter {
-		status = models.SignalStatusOffline
-	} else if !now.Before(staleAfter) {
-		status = models.SignalStatusStale
+	// Явно отмеченный watchdog разрыв связи нельзя отменить чтением старой точки.
+	calculated := c.positionStatus(recordedAt, receivedAt)
+	if status == models.SignalStatusOnline || calculated == models.SignalStatusOffline {
+		status = calculated
 	}
 
 	return &models.CurrentLocation{
@@ -766,6 +737,42 @@ func (c *CurrentLocationRepoStruct) decodeCurrentLocation(
 		},
 		SignalStatus: status, StaleAfter: staleAfter,
 	}, nil
+}
+
+// freshnessBase не даёт часам трекера продлить свежесть после фактического получения.
+func freshnessBase(recordedAt, receivedAt time.Time) time.Time {
+	if recordedAt.Before(receivedAt) {
+		return recordedAt
+	}
+
+	return receivedAt
+}
+
+// positionStatus различает отсутствие связи и доставку старого измерения.
+func (c *CurrentLocationRepoStruct) positionStatus(recordedAt, receivedAt time.Time) models.SignalStatus {
+	now := c.now()
+	if now.Sub(receivedAt) >= c.cfg.OfflineAfter {
+		return models.SignalStatusOffline
+	}
+
+	if now.Sub(freshnessBase(recordedAt, receivedAt)) >= c.cfg.StaleAfter {
+		return models.SignalStatusStale
+	}
+
+	return models.SignalStatusOnline
+}
+
+// matchesSubject проверяет обратную привязку: устаревший индекс нельзя выдать за другую машину.
+func matchesSubject(position *models.Position, in *models.GetCurrentLocationInput) bool {
+	switch in.SubjectType {
+	case models.SubjectTypeDevice:
+		return position.DeviceID == strings.TrimSpace(in.SubjectID)
+	case models.SubjectTypeVehicle:
+		id, err := uuid.Parse(strings.TrimSpace(in.SubjectID))
+		return err == nil && id == position.VehicleID
+	default:
+		return true
+	}
 }
 
 // brigadeLocationKey формирует Redis-ключ хеша текущей позиции бригады.

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"ticket/pkg"
 	"time"
@@ -136,6 +137,20 @@ func (s *TicketServiceStruct) GetTicket(ctx context.Context, in *models.GetTicke
 		return nil, fmt.Errorf("service: GetTicket(): %w", models.ErrPermissionDenied)
 	}
 
+	// Статус сообщения (в том числе отзыв) не заменяется статусом ремонта.
+	// Читать всю родительскую карточку жителю при этом не разрешается.
+	var workStatus models.TicketStatus
+	if ticket.DispatchKind == models.DispatchReport && ticket.Status != models.TicketStatusCanceled && ticket.IncidentID != nil {
+		incident, err := s.repo.GetTicketByID(ctx, *ticket.IncidentID)
+		if err != nil && !errors.Is(err, models.ErrNotFound) {
+			return nil, fmt.Errorf("service: GetTicket(): linked work status: %w", err)
+		}
+
+		if incident != nil && incident.Type == models.TicketTypeIncident {
+			workStatus = incident.Status
+		}
+	}
+
 	logger.Info("GetTicket success",
 		zap.String("ticket_id", ticket.ID.String()),
 		zap.String("status", string(ticket.Status)),
@@ -143,7 +158,8 @@ func (s *TicketServiceStruct) GetTicket(ctx context.Context, in *models.GetTicke
 	)
 
 	return &models.GetTicketResult{
-		Ticket: ticket,
+		Ticket:     ticket,
+		WorkStatus: workStatus,
 	}, nil
 }
 
@@ -354,6 +370,11 @@ func (s *TicketServiceStruct) ChangeTicketStatus(ctx context.Context, in *models
 
 	}
 
+	// Без выбранной бригады состояние ASSIGNED не имеет предметного смысла.
+	if in.NewStatus == models.TicketStatusAssigned {
+		return nil, models.ErrInvalidStatusTransition
+	}
+
 	result, err := s.withIdempotency(ctx, "ChangeTicketStatus", in.ChangedBy.String(), in, func(ctx context.Context) (any, uuid.UUID, error) {
 		ticket, err := s.repo.ChangeTicketStatus(ctx, in)
 
@@ -484,7 +505,11 @@ func (s *TicketServiceStruct) CancelTicket(ctx context.Context, in *models.Cance
 		return nil, fmt.Errorf("service: CancelTicket(): get ticket: %w", err)
 	}
 
-	if !canManageTicket(currentTicket, in.ActorDepartmentID, in.ActorRoles) && (currentTicket.UserID != in.CanceledBy || currentTicket.DispatchKind == models.DispatchIncidentWork || currentTicket.DispatchKind == models.DispatchSummary || currentTicket.DispatchKind == models.DispatchWorkPart) {
+	managesWork := canManageTicket(currentTicket, in.ActorDepartmentID, in.ActorRoles)
+	ownsReport := currentTicket.UserID == in.CanceledBy &&
+		(currentTicket.DispatchKind == models.DispatchReport || currentTicket.DispatchKind == models.DispatchLegacy || currentTicket.DispatchKind == "")
+
+	if !managesWork && !ownsReport {
 		return nil, fmt.Errorf("service: CancelTicket(): %w", models.ErrPermissionDenied)
 	}
 

@@ -22,7 +22,46 @@ func (r *Repository) GetForDeletion(ctx context.Context, id uuid.UUID) (*models.
 // QueueDeletion атомарно скрывает файл и сохраняет повторяемую задачу удаления S3.
 // Срок из метаданных позволяет дождаться истечения ранее выданной ссылки PUT.
 func (r *Repository) QueueDeletion(ctx context.Context, id uuid.UUID) error {
-	_, err := r.writeDB.Exec(ctx, `
+	return r.deleteForReport(ctx, id, uuid.Nil)
+}
+
+// CompensateReport ставит в очередь только файл, связанный с указанным актом.
+// Этот путь вызывается после проверки доверенного контекста саги.
+func (r *Repository) CompensateReport(ctx context.Context, id, reportID uuid.UUID) error {
+	if reportID == uuid.Nil {
+		return models.ErrLinkedEvidence
+	}
+
+	return r.deleteForReport(ctx, id, reportID)
+}
+
+// deleteForReport проверяет привязку под блокировкой: между проверкой и удалением
+// параллельный Link уже не сможет превратить черновик в материал акта.
+func (r *Repository) deleteForReport(ctx context.Context, id, reportID uuid.UUID) error {
+	tx, err := r.writeDB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var state models.Status
+	var resourceType *string
+	var resourceID *uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT status,resource_type,resource_id FROM files WHERE id=$1 FOR UPDATE`, id).
+		Scan(&state, &resourceType, &resourceID)
+	if err != nil {
+		return err
+	}
+
+	if !allowsDeletion(resourceType, resourceID, reportID) {
+		return models.ErrLinkedEvidence
+	}
+
+	if state == models.StatusDeleted {
+		return tx.Commit(ctx)
+	}
+
+	_, err = tx.Exec(ctx, `
 		WITH deleted AS (
 			UPDATE files SET status='DELETED',deleted_at=now(),updated_at=now()
 			WHERE id=$1 AND status<>'DELETED'
@@ -33,7 +72,18 @@ func (r *Repository) QueueDeletion(ctx context.Context, id uuid.UUID) error {
 	if err != nil {
 		return fmt.Errorf("queue file deletion: %w", err)
 	}
-	return nil
+	return tx.Commit(ctx)
+}
+
+// allowsDeletion сохраняет материалы акта при пользовательском удалении;
+// компенсация не может затронуть черновик или файл другого акта.
+func allowsDeletion(resourceType *string, resourceID *uuid.UUID, compensationID uuid.UUID) bool {
+	isWorkReport := resourceType != nil && *resourceType == "work_report"
+	if compensationID == uuid.Nil {
+		return !isWorkReport
+	}
+
+	return isWorkReport && resourceID != nil && *resourceID == compensationID
 }
 
 // ExpireUploads скрывает забытые загрузки и ставит их объекты в очередь очистки.

@@ -10,6 +10,12 @@ import (
 var (
 	ErrValidation       = errors.New("validation failed")
 	ErrPermissionDenied = errors.New("permission denied")
+
+	// ErrLinkedEvidence не позволяет удалить или перенести уже привязанный к акту файл.
+	ErrLinkedEvidence = errors.New("linked work-report evidence cannot be removed or reassigned")
+
+	// ErrReportBundleConflict сообщает, что не все файлы можно закрепить за актом.
+	ErrReportBundleConflict = errors.New("work-report document or attachment unavailable for linking")
 )
 
 // Status задаёт допустимое состояние модели.

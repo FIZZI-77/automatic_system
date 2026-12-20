@@ -140,21 +140,9 @@ func (w *Worker) handle(ctx context.Context, message kafka.Message) (err error) 
 	}
 
 	result, processErr := w.processor.Process(ctx, input)
-	eventType = "ticket.completion_report.generated.v1"
-	payload := map[string]any{
-		"work_report_id": input.WorkReportID,
-		"file_id":        result.FileID,
-		"name":           result.Name,
-		"requested_by":   input.RequestedBy,
-		"actor_roles":    input.ActorRoles,
-	}
+	eventType, payload := resultEvent(input, result, processErr)
 
 	if processErr != nil {
-		eventType = "ticket.completion_report.failed.v1"
-		payload = map[string]any{
-			"work_report_id": input.WorkReportID,
-			"error":          truncate(processErr.Error(), 2000),
-		}
 		w.logger.Error(
 			"completion report generation failed",
 			zap.String("work_report_id", input.WorkReportID),
@@ -162,26 +150,27 @@ func (w *Worker) handle(ctx context.Context, message kafka.Message) (err error) 
 		)
 	}
 
-	if err := w.publish(ctx, w.resultTopic, eventType, input.WorkReportID, payload, nil); err != nil {
+	return w.publish(ctx, w.resultTopic, eventType, input.WorkReportID, payload, nil)
+}
 
-		if processErr == nil {
-			compensation := models.CompletionCompensation{
-				WorkReportID: input.WorkReportID,
-				FileID:       result.FileID,
-				RequestedBy:  input.RequestedBy,
-				ActorRoles:   input.ActorRoles,
-			}
-
-			if compensateErr := w.processor.Compensate(ctx, compensation); compensateErr != nil {
-				return errors.Join(err, fmt.Errorf("compensate unpublished completion: %w", compensateErr))
-			}
-
-		}
-
-		return err
+// resultEvent адресует оба исхода автору запроса на акт, а не автору обращения.
+// ID заявки служит для навигации и не определяет круг получателей.
+func resultEvent(input models.CompletionReport, result models.CompletionReportResult, cause error) (string, map[string]any) {
+	payload := map[string]any{
+		"work_report_id": input.WorkReportID,
+		"ticket_id":      input.Ticket.ID,
+		"requested_by":   input.RequestedBy,
+		"actor_roles":    input.ActorRoles,
 	}
 
-	return nil
+	if cause != nil {
+		payload["error"] = truncate(cause.Error(), 2000)
+		return "ticket.completion_report.failed.v1", payload
+	}
+
+	payload["file_id"] = result.FileID
+	payload["name"] = result.Name
+	return "ticket.completion_report.generated.v1", payload
 }
 
 func (w *Worker) handleCompensation(ctx context.Context, message kafka.Message) (err error) {
@@ -248,13 +237,36 @@ func (w *Worker) publish(ctx context.Context, topic, eventType, key string, payl
 		kafka.Header{Key: "event_id", Value: []byte(uuid.NewString())},
 		kafka.Header{Key: "event_type", Value: []byte(eventType)},
 	)
-	return telemetry.WriteKafka(ctx, w.writer, kafka.Message{
+	message := kafka.Message{
 		Topic:   topic,
 		Key:     []byte(key),
 		Value:   value,
 		Headers: headers,
 		Time:    time.Now().UTC(),
+	}
+
+	return publishResult(ctx, message, w.logger, func(ctx context.Context, msg kafka.Message) error {
+		return telemetry.WriteKafka(ctx, w.writer, msg)
 	})
+}
+
+// publishResult повторяет тот же event_id до подтверждения или отмены контекста.
+// Потеря подтверждения брокера не даёт оснований удалить уже сформированный документ.
+func publishResult(ctx context.Context, message kafka.Message, logger *zap.Logger, send func(context.Context, kafka.Message) error) error {
+	for {
+		err := send(ctx, message)
+		if err == nil {
+			return nil
+		}
+
+		logger.Warn("retry completion result publication", zap.ByteString("work_report_id", message.Key), zap.Error(err))
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func header(headers []kafka.Header, key string) string {

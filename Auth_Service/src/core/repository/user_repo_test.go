@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestUserRepo_CreateUser_And_GetUserByID(t *testing.T) {
@@ -291,4 +292,50 @@ func TestUserRepo_UpdateUser_UnknownUser_DoesNotFail(t *testing.T) {
 		t.Fatalf("expected nil error because UpdateUser does not check RowsAffected, got %v", err)
 	}
 
+}
+
+func TestRegistrationInsertError(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		code       string
+		constraint string
+		conflict   bool
+	}{
+		{"email", "23505", "users_email_key", true},
+		{"username", "23505", "users_username_key", true},
+		{"unrelated constraint", "23505", "users_pkey", false},
+		{"unrelated error", "23503", "users_username_key", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dbErr := &pgconn.PgError{Code: tc.code, ConstraintName: tc.constraint}
+			err := registrationInsertError(fmt.Errorf("scan: %w", dbErr))
+			if errors.Is(err, models.ErrUserAlreadyExists) != tc.conflict {
+				t.Fatalf("unexpected conflict classification: %v", err)
+			}
+			if !tc.conflict && !errors.Is(err, dbErr) {
+				t.Fatalf("lost database error: %v", err)
+			}
+		})
+	}
+}
+
+func TestCreateUser_DuplicateIdentity(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	users := NewUserRepoStruct(db)
+	first := models.User{Username: "original", Email: "first@example.invalid", PasswordHash: "test", IsActive: true}
+	if _, err := users.CreateUser(ctx, &first); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, duplicate := range []models.User{
+		{Username: first.Username, Email: "another@example.invalid", PasswordHash: "test"},
+		{Username: "another", Email: first.Email, PasswordHash: "test"},
+	} {
+		if _, err := users.CreateUser(ctx, &duplicate); !errors.Is(err, models.ErrUserAlreadyExists) {
+			t.Fatalf("expected identity conflict, got %v", err)
+		}
+	}
 }

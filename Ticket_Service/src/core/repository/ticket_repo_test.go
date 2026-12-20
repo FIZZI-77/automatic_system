@@ -10,65 +10,64 @@ import (
 	"ticket/models"
 )
 
-func TestTicketRepo_ChangeTicketStatus_ValidTransitionUpdatesTicketAndHistory(t *testing.T) {
+func TestGenericStatusRequiresBrigadeAndEmitsCanonicalCancellation(t *testing.T) {
 	db, cleanup := setupTestDB(t)
 	defer cleanup()
 
 	ctx := context.Background()
 	repo := NewRepository(DBPools{Write: db, Read: db})
-
 	category := createTestCategory(t, repo)
 	ticket := createTestTicket(t, repo, category.ID)
-	changedBy := uuid.New()
-	comment := "assigned to queue"
+	actor := uuid.New()
 
-	updated, err := repo.ChangeTicketStatus(ctx, &models.ChangeTicketStatusInput{
-		TicketID:  ticket.ID,
-		NewStatus: models.TicketStatusAssigned,
-		ChangedBy: changedBy,
-		Comment:   &comment,
-	})
-
-	if err != nil {
-		t.Fatalf("expected nil error, got %v", err)
+	command := &models.ChangeTicketStatusInput{
+		TicketID: ticket.ID, ChangedBy: actor, NewStatus: models.TicketStatusAssigned,
 	}
 
-	if updated.Status != models.TicketStatusAssigned {
-		t.Fatalf("expected ticket status ASSIGNED, got %s", updated.Status)
+	if _, err := repo.ChangeTicketStatus(ctx, command); !errors.Is(err, models.ErrInvalidStatusTransition) {
+		t.Fatalf("assignment without brigade: %v", err)
 	}
 
-	history, total, err := repo.GetTicketStatusHistory(ctx, &models.GetTicketStatusHistoryInput{
-		TicketID: ticket.ID,
-		Limit:    10,
-		Offset:   0,
-	})
-
-	if err != nil {
-		t.Fatalf("failed to get status history: %v", err)
+	reason := "duplicate confirmed by dispatcher"
+	command.NewStatus = models.TicketStatusCanceled
+	command.Comment = &reason
+	canceled, err := repo.ChangeTicketStatus(ctx, command)
+	if err != nil || canceled.CanceledAt == nil {
+		t.Fatalf("cancellation result = %+v, err = %v", canceled, err)
 	}
 
-	if total != 2 {
-		t.Fatalf("expected total history 2, got %d", total)
+	var count int
+	err = db.QueryRow(ctx, `SELECT count(*) FROM outbox_events WHERE aggregate_id=$1
+		AND event_type='ticket.canceled' AND payload->>'actor_id'=$2`, ticket.ID, actor.String()).Scan(&count)
+	if err != nil || count != 1 {
+		t.Fatalf("canonical cancellation with real actor: count=%d, err=%v", count, err)
+	}
+}
+
+func TestDestinationChangeRespectsActiveTrip(t *testing.T) {
+	address := "Новый адрес"
+	lat, lon := 55.8, 37.6
+	change := &models.UpdateTicketInput{Address: &address}
+
+	ticket := &models.Ticket{Status: models.TicketStatusNew, Address: "Прежний адрес"}
+	if err := validateDestinationChange(ticket, change); !errors.Is(err, models.ErrValidation) {
+		t.Fatalf("new address without a point: %v", err)
 	}
 
-	var transition *models.TicketStatusHistory
-	for _, item := range history {
+	change.Latitude, change.Longitude = &lat, &lon
+	if err := validateDestinationChange(ticket, change); err != nil {
+		t.Fatalf("new destination before assignment: %v", err)
+	}
 
-		if item.NewStatus == models.TicketStatusAssigned {
-			transition = item
-			break
+	for _, status := range []models.TicketStatus{models.TicketStatusAssigned, models.TicketStatusInProgress} {
+		ticket.Status = status
+		if err := validateDestinationChange(ticket, change); !errors.Is(err, models.ErrInvalidStatusTransition) {
+			t.Fatalf("changed destination during %s: %v", status, err)
 		}
-
+		if err := validateDestinationChange(ticket, &models.UpdateTicketInput{}); err != nil {
+			t.Fatalf("unrelated update during %s: %v", status, err)
+		}
 	}
-
-	if transition == nil {
-		t.Fatal("expected ASSIGNED transition in history")
-	}
-
-	if transition.OldStatus == nil || *transition.OldStatus != models.TicketStatusNew {
-		t.Fatal("expected old status NEW")
-	}
-
 }
 
 func TestTicketRepo_CreateGetListUpdateTicket_CommonFlow(t *testing.T) {

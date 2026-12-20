@@ -11,6 +11,7 @@ import (
 	assetv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/asset/v1"
 	ticketv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/ticket/v1"
 	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -301,8 +302,18 @@ func (h *AssetHandler) Inspection(c *gin.Context) {
 		return
 	}
 
+	if v.PlanID != "" && v.InspectedAt == nil {
+		writeAPIError(c, http.StatusBadRequest, "INVALID_ARGUMENT", "Для осмотра по плану укажите inspected_at")
+		return
+	}
+
+	ctx := dispatchContext(c)
+	if v.PlanID != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, "x-asset-maintenance-plan-id", v.PlanID)
+	}
+
 	u, r := principal(c)
-	x, e := h.c.RecordInspection(dispatchContext(c), &assetv1.RecordInspectionRequest{
+	x, e := h.c.RecordInspection(ctx, &assetv1.RecordInspectionRequest{
 		AssetId:         v.AssetID,
 		InspectorUserId: u,
 		Kind:            v.Kind,

@@ -17,29 +17,45 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// Consume optional Ticket response metadata until the shared protobuf has dispatch_kind.
+// mapDispatchKinds восстанавливает назначение записей из заголовка Ticket.
+// Если сервер старый или число маркеров не совпало, не угадываем их по типу заявки.
 func mapDispatchKinds(tickets []*ticketv1.Ticket, md metadata.MD) []*models.Ticket {
-	out := make([]*models.Ticket, 0, len(tickets))
-	encoded := md.Get("x-ticket-dispatch-kinds")
-	for i, item := range tickets {
-		t := FromProtoTicket(item)
-		if t != nil && len(encoded) == 1 && len(encoded[0]) == len(tickets) {
-			switch encoded[0][i] {
-			case 'R':
-				t.DispatchKind = "REPORT"
-			case 'W':
-				t.DispatchKind = "WORK_PART"
-			case 'I':
-				t.DispatchKind = "INCIDENT_WORK"
-			case 'S':
-				t.DispatchKind = "SUMMARY"
-			case 'L':
-				t.DispatchKind = "LEGACY"
-			}
-		}
-		out = append(out, t)
+	out := make([]*models.Ticket, len(tickets))
+	for i, ticket := range tickets {
+		out[i] = FromProtoTicket(ticket)
 	}
+
+	values := md.Get("x-ticket-dispatch-kinds")
+	if len(values) != 1 || len(values[0]) != len(tickets) {
+		return out
+	}
+
+	for i, ticket := range out {
+		if ticket != nil {
+			ticket.DispatchKind = dispatchKindName(values[0][i])
+		}
+	}
+
 	return out
+}
+
+// dispatchKindName декодирует один маркер. Пустая строка сохраняет
+// совместимость клиента с новым, ещё неизвестным шлюзу назначением.
+func dispatchKindName(marker byte) string {
+	switch marker {
+	case 'R':
+		return "REPORT"
+	case 'W':
+		return "WORK_PART"
+	case 'I':
+		return "INCIDENT_WORK"
+	case 'S':
+		return "SUMMARY"
+	case 'L':
+		return "LEGACY"
+	default:
+		return ""
+	}
 }
 
 type TicketHandler struct {
@@ -99,19 +115,29 @@ func actorHasRole(c *gin.Context, expected string) bool {
 	return false
 }
 
-// contextWithWorkerBrigade добавляет в контекст бригаду сотрудника, если она определена.
+// contextWithWorkerBrigade разрешает область доступа к заявкам для текущего пользователя.
 func (th *TicketHandler) contextWithWorkerBrigade(ctx context.Context, c *gin.Context) (context.Context, bool) {
+	return ticketScopeContext(ctx, c, th.profileClient, th.brigadeClient)
+}
+
+// ticketScopeContext одинаково ограничивает чтение заявок и оформление актов:
+// ведомством диспетчера и активной бригадой сотрудника.
+func ticketScopeContext(ctx context.Context, c *gin.Context, profiles profilev1.ProfileServiceClient, brigades brigadev1.BrigadeServiceClient) (context.Context, bool) {
 	ctx = ticketActorContext(ctx, c)
+	userID := c.GetString("user_id")
+
 	if actorHasRole(c, "dispatcher") && !actorHasRole(c, "admin") {
-		resolved, err := th.profileClient.ResolveWorkingDepartment(ctx, &profilev1.ResolveWorkingDepartmentRequest{UserId: c.GetString("user_id")})
+		resolved, err := profiles.ResolveWorkingDepartment(ctx, &profilev1.ResolveWorkingDepartmentRequest{UserId: userID})
 		if err != nil {
 			handleGRPCError(c, err)
 			return ctx, false
 		}
+
 		if !resolved.GetCanOperate() || resolved.GetDepartmentId() == "" {
 			writeAPIError(c, http.StatusForbidden, "PERMISSION_DENIED", "Рабочий профиль не разрешает операции")
 			return ctx, false
 		}
+
 		ctx = metadata.AppendToOutgoingContext(ctx, "x-actor-department-id", resolved.GetDepartmentId())
 	}
 
@@ -120,8 +146,10 @@ func (th *TicketHandler) contextWithWorkerBrigade(ctx context.Context, c *gin.Co
 	}
 
 	onlyActive := true
-	own, err := th.brigadeClient.GetBrigadeByUserID(ctx, &brigadev1.GetBrigadeByUserIDRequest{UserId: c.GetString("user_id"), OnlyActive: &onlyActive})
-
+	own, err := brigades.GetBrigadeByUserID(ctx, &brigadev1.GetBrigadeByUserIDRequest{
+		UserId:     userID,
+		OnlyActive: &onlyActive,
+	})
 	if err != nil {
 		handleGRPCError(c, err)
 		return ctx, false
@@ -155,8 +183,18 @@ func (th *TicketHandler) ListWorkReports(c *gin.Context) {
 
 	reports := make([]*models.WorkReport, 0, len(res.GetReports()))
 	for _, r := range res.GetReports() {
+		if req.WorkReportID != "" && req.WorkReportID != r.GetId() {
+			continue
+		}
+
 		reports = append(reports, fromProtoWorkReport(r))
 	}
+
+	if req.WorkReportID != "" && len(reports) == 0 {
+		writeAPIError(c, http.StatusNotFound, "NOT_FOUND", "Акт по заявке не найден")
+		return
+	}
+
 	c.JSON(http.StatusOK, gin.H{"reports": reports})
 }
 
@@ -243,8 +281,27 @@ func (th *TicketHandler) GetTicket(c *gin.Context) {
 	}
 
 	ticket := mapDispatchKinds([]*ticketv1.Ticket{res.GetTicket()}, md)[0]
+	setLinkedWorkStatus(ticket, md)
 	th.enrichTicketNames(c, ticket)
 	c.JSON(http.StatusOK, &models.GetTicketResponse{Ticket: ticket})
+}
+
+// setLinkedWorkStatus принимает только известный статус и только для обращения;
+// отсутствие связи, старый сервис или некорректный заголовок не меняют карточку.
+func setLinkedWorkStatus(ticket *models.Ticket, md metadata.MD) {
+	if ticket == nil || ticket.DispatchKind != "REPORT" {
+		return
+	}
+
+	values := md.Get("x-ticket-work-status")
+	if len(values) != 1 {
+		return
+	}
+
+	status := models.TicketStatus(values[0])
+	if status.IsValid() {
+		ticket.WorkStatus = status
+	}
 }
 
 // enrichTicketNames дополняет карточку доступными названиями профиля и бригады.
@@ -709,6 +766,7 @@ func (th *TicketHandler) CreateRequest(c *gin.Context) {
 	if req.IntakeKind == "WORK_PART" && actorHasRole(c, "dispatcher") && !actorHasRole(c, "admin") {
 		var ok bool
 		ctx, ok = th.contextWithWorkerBrigade(ctx, c)
+
 		if !ok {
 			return
 		}
@@ -719,6 +777,7 @@ func (th *TicketHandler) CreateRequest(c *gin.Context) {
 	if req.IntakeKind != "" {
 		ctx = metadata.AppendToOutgoingContext(ctx, "x-ticket-intake-kind", req.IntakeKind)
 	}
+
 	var md metadata.MD
 	response, err := th.ticketClient.CreateRequest(ctx, &ticketv1.CreateRequestRequest{
 		DepartmentId: req.DepartmentID,
@@ -867,10 +926,15 @@ func (th *TicketHandler) ListIncidentRequests(c *gin.Context) {
 	var completed, reportTotal, workTotal int64
 
 	for _, mapped := range allRequests {
+		if mapped == nil {
+			continue
+		}
+
 		if mapped.DispatchKind == "REPORT" {
 			reportTotal++
 			continue
 		}
+
 		workTotal++
 		departments[mapped.DepartmentID] = struct{}{}
 

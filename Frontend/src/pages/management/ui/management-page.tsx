@@ -383,7 +383,7 @@ export function ManagementPage({
         editing
           ? config.endpoints.departmentsUpdate
           : config.endpoints.departmentsCreate,
-        editing ? item : { name: item.name, description: item.description },
+        editing ? { ...item, status: item.status?.toLowerCase() } : { name: item.name, description: item.description },
         editing ? "PATCH" : "POST",
         session.accessToken,
       );
@@ -1449,9 +1449,10 @@ export function ManagementPage({
                 {modal === "department" && (
                   <label>
                     Статус
-                    <select name="status" defaultValue={department?.status}>
+                    <select name="status" defaultValue={department?.status?.toUpperCase()}>
                       <option value="ACTIVE">Активен</option>
                       <option value="INACTIVE">Неактивен</option>
+                      {department?.status?.toUpperCase() === "ARCHIVED" && <option value="ARCHIVED">В архиве</option>}
                     </select>
                   </label>
                 )}

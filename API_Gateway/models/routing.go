@@ -70,8 +70,10 @@ type GetRoutingRouteRequest struct {
 
 // RecalculateRoutingRouteRequest содержит параметры API-запроса.
 type RecalculateRoutingRouteRequest struct {
-	ID              string       `json:"id" binding:"required,uuid"`
-	CurrentPosition RoutingPoint `json:"current_position" binding:"required"`
+	// CompletedWaypoints отсчитывается от исходного маршрута; ноль отличается от отсутствия.
+	CompletedWaypoints *int32       `json:"completed_waypoints,omitempty" binding:"omitempty,min=0"`
+	ID                 string       `json:"id" binding:"required,uuid"`
+	CurrentPosition    RoutingPoint `json:"current_position" binding:"required"`
 }
 
 // SetRoutingRouteStatusRequest содержит параметры API-запроса.

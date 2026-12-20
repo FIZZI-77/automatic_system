@@ -12,7 +12,7 @@ import (
 )
 
 type AuthService interface {
-	// Register создаёт учётную запись, обеспечивает личный профиль и отправляет подтверждение почты.
+	// Register создаёт учётную запись и обеспечивает личный профиль; письмо запрашивается отдельно.
 	Register(ctx context.Context, in models.RegisterInput) (*models.RegisterResult, error)
 	// Login проверяет пароль и активность пользователя, создаёт сессию и выдаёт пару токенов.
 	Login(ctx context.Context, in models.LoginInput) (*models.LoginResult, error)

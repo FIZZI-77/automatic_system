@@ -29,7 +29,7 @@ func (t TicketType) IsValid() bool {
 	}
 }
 
-// DispatchKind distinguishes a resident's observation from an assignable unit of work.
+// DispatchKind определяет, является ли карточка сообщением, работой или сводкой.
 type DispatchKind string
 
 const (
@@ -40,9 +40,25 @@ const (
 	DispatchSummary      DispatchKind = "SUMMARY"
 )
 
+// RequiresDispatch разрешает автоподбор для работ, но не для сводок и сообщений.
+// Для исторической карточки сохраняется прежнее правило создания.
+func (kind DispatchKind) RequiresDispatch(fromRequest bool) bool {
+	switch kind {
+	case DispatchWorkPart, DispatchIncidentWork:
+		return true
+	case DispatchLegacy, "":
+		return !fromRequest
+	default:
+		return false
+	}
+}
+
 // CreateRequestInput задаёт входные данные операции.
 type CreateRequestInput struct {
-	// Intake provenance comes from the authenticated handler, not the request body.
+	// ActorUserID берётся из контекста; интеграция может не иметь пользователя-исполнителя.
+	ActorUserID *uuid.UUID `json:"-"`
+
+	// ReportOnly вычисляется по контексту исполнителя, а не берётся из тела запроса.
 	ReportOnly   bool   `json:"-"`
 	IntakeKind   string `json:"intake_kind,omitempty"`
 	DepartmentID uuid.UUID
@@ -62,23 +78,29 @@ type CreateRequestInput struct {
 	ExternalID       *string
 }
 
-// ResolveDispatchKinds assigns roles at intake; a repeated observation never creates a job implicitly.
+// ResolveDispatchKinds определяет роли родителя и обращения. Повторное сообщение
+// не создаёт ещё одну работу без явного выбора диспетчера.
 func (in *CreateRequestInput) ResolveDispatchKinds(existing *Ticket) (DispatchKind, DispatchKind, error) {
 	if in.IntakeKind == "WORK_PART" && in.ReportOnly {
 		return "", "", ErrPermissionDenied
 	}
+
 	if existing != nil {
 		if in.IntakeKind != "WORK_PART" {
 			return existing.DispatchKind, DispatchReport, nil
 		}
+
 		if existing.DispatchKind != DispatchSummary {
 			return "", "", ErrInvalidTicketRelation
 		}
+
 		return DispatchSummary, DispatchWorkPart, nil
 	}
+
 	if in.ReportOnly || in.IntakeKind == "REPORT" {
 		return DispatchIncidentWork, DispatchReport, nil
 	}
+
 	return DispatchSummary, DispatchWorkPart, nil
 }
 

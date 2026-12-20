@@ -184,9 +184,18 @@ func (r *Repository) GetByTriggerEvent(ctx context.Context, eventID uuid.UUID) (
 }
 
 // SetReserved переводит PENDING в RESERVED с заданной бригадой и событием outbox.
-// Несовпадение версии expected, статуса или отсутствие записи даёт ErrConflict.
+// Истёкший TTL, несовпадение версии/статуса или отсутствие записи дают ErrConflict.
 func (r *Repository) SetReserved(ctx context.Context, id, brigadeID uuid.UUID, expected int32) (*models.Operation, error) {
-	return r.transition(ctx, id, expected, "status='PENDING'", `brigade_id=$3,reservation_owned=true,status='RESERVED',version=version+1,updated_at=now()`, "dispatch.reserved", nil, brigadeID)
+	const guard = `status = 'PENDING' AND expires_at > clock_timestamp()`
+	const update = `
+		brigade_id = $3,
+		reservation_owned = true,
+		status = 'RESERVED',
+		version = version + 1,
+		updated_at = now()
+	`
+
+	return r.transition(ctx, id, expected, guard, update, "dispatch.reserved", nil, brigadeID)
 }
 
 // SetAssigned переводит RESERVED в ASSIGNED, сохраняет маршрут и событие outbox.

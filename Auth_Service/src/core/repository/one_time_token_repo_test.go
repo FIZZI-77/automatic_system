@@ -401,3 +401,40 @@ func TestOneTimeTokenRepo_RevokeUnusedTokensByUserIDAndType(t *testing.T) {
 	}
 
 }
+
+func TestReplaceDeliveredToken_RollbackAndRotation(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	userID := createTestUser(t, NewRepo(db))
+	tokens := NewOneTimeTokenRepoStruct(db)
+	old := &models.OneTimeToken{UserID: userID, Type: models.TokenTypePasswordReset, TokenHash: "first", ExpiresAt: time.Now().Add(time.Hour)}
+	if err := tokens.ReplaceDeliveredToken(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+
+	// Конфликт хеша после отзыва старой записи обязан откатить весь переход.
+	invalid := *old
+	if err := tokens.ReplaceDeliveredToken(ctx, &invalid); err == nil {
+		t.Fatal("expected duplicate digest to fail")
+	}
+	stored, err := tokens.GetOneTimeTokenByHashAndType(ctx, old.TokenHash, old.Type)
+	if err != nil || stored.UsedAt != nil {
+		t.Fatalf("previous link lost after rollback: %v, %v", stored, err)
+	}
+
+	next := *old
+	next.TokenHash = "second"
+	if err := tokens.ReplaceDeliveredToken(ctx, &next); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = tokens.GetOneTimeTokenByHashAndType(ctx, old.TokenHash, old.Type)
+	if err != nil || stored.UsedAt == nil {
+		t.Fatalf("previous link was not revoked: %v, %v", stored, err)
+	}
+	current, err := tokens.GetOneTimeTokenByHashAndType(ctx, next.TokenHash, next.Type)
+	if err != nil || current.UsedAt != nil {
+		t.Fatalf("next link was not activated: %v, %v", current, err)
+	}
+}

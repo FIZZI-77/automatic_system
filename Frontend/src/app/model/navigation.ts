@@ -24,6 +24,7 @@ export const navByRole: Record<
     { icon: "home", label: "Ситуационный центр", id: "overview" },
     { icon: "map", label: "Живая карта", id: "map" },
     { icon: "clipboard", label: "Инциденты", id: "tickets" },
+    { icon: "plus", label: "Создать заявку", id: "create" },
     { icon: "users", label: "Бригады", id: "brigades" },
     { icon: "clock", label: "SLA", id: "sla" },
     { icon: "checklist", label: "Операции", id: "operations" },
@@ -33,6 +34,7 @@ export const navByRole: Record<
   admin: [
     { icon: "home", label: "Показатели", id: "overview" },
     { icon: "clipboard", label: "Заявки", id: "tickets" },
+    { icon: "plus", label: "Создать заявку", id: "create" },
     { icon: "users", label: "Структура", id: "brigades" },
     { icon: "chart", label: "Аналитика", id: "analytics" },
     { icon: "clock", label: "SLA", id: "sla" },

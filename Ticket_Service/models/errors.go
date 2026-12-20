@@ -3,10 +3,14 @@ package models
 import "errors"
 
 var (
-	ErrValidation              = errors.New("validation failed")
-	ErrNotFound                = errors.New("not found")
-	ErrAlreadyExists           = errors.New("already exists")
-	ErrPermissionDenied        = errors.New("permission denied")
+	ErrValidation       = errors.New("validation failed")
+	ErrNotFound         = errors.New("not found")
+	ErrAlreadyExists    = errors.New("already exists")
+	ErrPermissionDenied = errors.New("permission denied")
+	// ErrDepartmentInactive запрещает создание новых заявок в неактивном ведомстве.
+	ErrDepartmentInactive = errors.New("department is not active")
+	// ErrDepartmentUnavailable сообщает, что актуальный статус не подтверждён.
+	ErrDepartmentUnavailable   = errors.New("department status is unavailable")
 	ErrCategoryInactive        = errors.New("category is not active")
 	ErrInvalidStatusTransition = errors.New("invalid status transition")
 	ErrTicketTerminalState     = errors.New("ticket is already in terminal state")

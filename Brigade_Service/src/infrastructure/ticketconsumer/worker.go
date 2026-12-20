@@ -37,13 +37,39 @@ type Worker struct {
 	closeOnce sync.Once
 }
 
-type routeEvent struct {
-	ID        string    `json:"id"`
-	TicketID  string    `json:"ticket_id"`
-	BrigadeID string    `json:"brigade_id"`
-	Status    string    `json:"status"`
-	Revision  int32     `json:"revision"`
-	UpdatedAt time.Time `json:"updated_at"`
+// ticketEvent содержит поля обоих форматов: отдельного конечного события
+// и снимка заявки, который старый Ticket публиковал при смене статуса.
+type ticketEvent struct {
+	ID           string `json:"id"`
+	TicketID     string `json:"ticket_id"`
+	BrigadeID    string `json:"brigade_id"`
+	Status       string `json:"status"`
+	DispatchKind string `json:"dispatch_kind"`
+}
+
+const legacyStatusChanged = "ticket.status_changed"
+
+// normalizedType различает старое завершение работы и изменение статуса обращения.
+// Неизвестный тип работы не освобождает бригаду по старому событию.
+func (event ticketEvent) normalizedType(source string) string {
+	if source != legacyStatusChanged {
+		return source
+	}
+
+	switch event.DispatchKind {
+	case "", "LEGACY", "INCIDENT_WORK", "WORK_PART":
+	default:
+		return source
+	}
+
+	switch event.Status {
+	case "DONE":
+		return "ticket.completed"
+	case "CANCELED":
+		return "ticket.canceled"
+	default:
+		return source
+	}
 }
 
 func New(db *pgxpool.Pool, cfg Config, logger *zap.Logger) (*Worker, error) {
@@ -154,11 +180,14 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 		return errors.New("ticket event misses event_type")
 	}
 
-	var event routeEvent
+	var event ticketEvent
 
 	if err = json.Unmarshal(message.Value, &event); err != nil {
 		return fmt.Errorf("decode ticket event: %w", err)
 	}
+
+	legacy := eventType == legacyStatusChanged
+	eventType = event.normalizedType(eventType)
 
 	brigadeID, err := uuid.Parse(event.BrigadeID)
 
@@ -200,6 +229,9 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 		if err != nil || ticket == uuid.Nil {
 			return fmt.Errorf("invalid ticket id in %s event", eventType)
 		}
+
+		// Старое событие могло задержаться. Не освобождаем по нему бригаду без
+		// подтверждённой связи её текущей занятости с данной заявкой.
 		var previous string
 		err = tx.QueryRow(ctx, `WITH current AS (
 			SELECT id,status,dispatch_operation_id,dispatch_ticket_id FROM brigades WHERE id=$1 FOR UPDATE
@@ -216,7 +248,7 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 					  AND h.reason='dispatch reservation: ' || c.dispatch_operation_id::text
 					  AND p.source_updated_at >= h.created_at AT TIME ZONE 'UTC'
 				))
-				OR (c.dispatch_operation_id IS NULL AND NOT EXISTS (
+				OR (NOT $3::boolean AND c.dispatch_operation_id IS NULL AND NOT EXISTS (
 					SELECT 1 FROM brigade_route_projection p WHERE p.brigade_id=c.id AND p.ticket_id<>$2
 					  AND p.route_status IN ('ACTIVE','COMPLETED')
 				))
@@ -225,7 +257,7 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 		), released AS (
 			INSERT INTO brigade_dispatch_releases(operation_id)
 			SELECT dispatch_operation_id FROM changed WHERE dispatch_operation_id IS NOT NULL ON CONFLICT DO NOTHING
-		) SELECT status FROM changed`, brigadeID, ticket).Scan(&previous)
+		) SELECT status FROM changed`, brigadeID, ticket, legacy).Scan(&previous)
 
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err

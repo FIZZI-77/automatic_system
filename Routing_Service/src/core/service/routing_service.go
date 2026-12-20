@@ -177,6 +177,10 @@ func (s *Service) CreateRoute(
 				return nil, fmt.Errorf("%w: ticket already has an open route", models.ErrConflict)
 			}
 
+			if existing.Destination != in.Destination {
+				return nil, fmt.Errorf("%w: ticket destination changed; recalculate the open route", models.ErrConflict)
+			}
+
 			return existing, nil
 		} else if !errors.Is(err, models.ErrNotFound) {
 			return nil, err
@@ -254,8 +258,8 @@ func (s *Service) GetRoute(
 	return s.repo.GetRoute(ctx, id)
 }
 
-// RecalculateRoute рассчитывает маршрут от текущей позиции к прежней цели
-// с сохранёнными промежуточными точками и опциями, увеличивает ревизию и сохраняет расчёт.
+// RecalculateRoute сохраняет новый путь к актуальной цели, пропуская только явно
+// подтверждённые остановки. Исходный список не сокращается при повторах.
 // Сбой расчёта пытается записать через необязательную возможность хранилища.
 func (s *Service) RecalculateRoute(
 	ctx context.Context,
@@ -276,11 +280,25 @@ func (s *Service) RecalculateRoute(
 		return nil, err
 	}
 
+	if route.Status != models.RouteStatusPlanned && route.Status != models.RouteStatusActive {
+		return nil, fmt.Errorf("%w: route is no longer open", models.ErrConflict)
+	}
+
+	remaining, completed, err := remainingWaypoints(route, in.CompletedWaypoints)
+	if err != nil {
+		return nil, err
+	}
+
+	destination := route.Destination
+	if in.Destination != nil {
+		destination = *in.Destination
+	}
+
 	calculationStartedAt := time.Now().UTC()
 	calculation, err := s.BuildRoute(ctx, &models.BuildRouteInput{
 		Origin:      in.CurrentPosition,
-		Destination: route.Destination,
-		Waypoints:   route.Waypoints,
+		Destination: destination,
+		Waypoints:   remaining,
 		Options:     route.Options,
 	})
 
@@ -306,6 +324,8 @@ func (s *Service) RecalculateRoute(
 	calculationFinishedAt := time.Now().UTC()
 	calculationDurationMS := float64(calculationFinishedAt.Sub(calculationStartedAt).Microseconds()) / 1000
 	calculationSuccess := true
+	calculation.CompletedWaypoints = completed
+	route.Destination = destination
 	route.Origin = in.CurrentPosition
 	route.Calculation = *calculation
 	route.Revision++
@@ -315,6 +335,24 @@ func (s *Service) RecalculateRoute(
 	route.CalculationDurationMillis = &calculationDurationMS
 	route.CalculationSuccess = &calculationSuccess
 	return s.repo.UpdateCalculation(ctx, route)
+}
+
+// remainingWaypoints требует подтверждение для исходного списка: одна GPS-точка не доказывает посещение остановки.
+func remainingWaypoints(route *models.Route, supplied *int) ([]models.Point, int, error) {
+	if supplied == nil {
+		if len(route.Waypoints) > 0 {
+			return nil, 0, fmt.Errorf("%w: completed_waypoints required for a route with stops", models.ErrInvalidArgument)
+		}
+
+		return nil, 0, nil
+	}
+
+	count := *supplied
+	if count < route.Calculation.CompletedWaypoints || count < 0 || count > len(route.Waypoints) {
+		return nil, 0, fmt.Errorf("%w: completed_waypoints outside remaining itinerary", models.ErrInvalidArgument)
+	}
+
+	return route.Waypoints[count:], count, nil
 }
 
 // recordCalculationFailure записывает сбой расчёта, если хранилище поддерживает

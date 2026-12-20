@@ -74,6 +74,22 @@ type Repository struct {
 // NewRepository объединяет хранилища заявок, обращений и категорий.
 // При nil pools.Read использует pools.Write для чтения; заявки и обращения разделяют одно хранилище.
 func NewRepository(pools DBPools) *Repository {
+	return newRepository(pools, nil)
+}
+
+// NewRepositoryWithAdmission подключает проверку ведомства на входе записи.
+// Используется сервером: без подтверждения статуса он не принимает новые заявки.
+func NewRepositoryWithAdmission(pools DBPools, check DepartmentAdmission) *Repository {
+	if check == nil {
+		check = func(context.Context, uuid.UUID) error {
+			return models.ErrDepartmentUnavailable
+		}
+	}
+
+	return newRepository(pools, check)
+}
+
+func newRepository(pools DBPools, check DepartmentAdmission) *Repository {
 
 	if pools.Read == nil {
 		pools.Read = pools.Write
@@ -82,11 +98,19 @@ func NewRepository(pools DBPools) *Repository {
 	ticketRepo := NewTicketRepository(pools.Write, pools.Read)
 	categoryRepo := NewCategoryRepository(pools.Write, pools.Read)
 
-	return &Repository{
+	result := &Repository{
 		writePool:          pools.Write,
 		readPool:           pools.Read,
 		TicketRepository:   ticketRepo,
 		CategoryRepository: categoryRepo,
 		RequestRepository:  ticketRepo,
 	}
+
+	if check != nil {
+		guard := &admissionRepository{TicketRepoStruct: ticketRepo, check: check}
+		result.TicketRepository = guard
+		result.RequestRepository = guard
+	}
+
+	return result
 }

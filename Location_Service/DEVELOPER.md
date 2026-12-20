@@ -17,13 +17,13 @@
 2. Проверяет `event_id` на дедупликацию. Повтор того же события возвращает уже принятый результат с `Duplicate=true`, не создавая историю и события второй раз.
 3. Сверяет `sequence` с последним sequence устройства. Меньшее или равное значение от нового события отклоняет как `ErrOutOfOrderPosition`; это не относится к точному дублю `event_id`.
 4. При необходимости проверяет, что device/vehicle действительно закреплены за brigade. Эту внешнюю зависимость лучше вынести в отдельный checker-интерфейс при подключении реестра транспорта.
-5. Сразу обновляет актуальную позицию в Redis, затем неблокирующе передаёт точку в `PositionHistorySink`. Ошибка/переполнение исторического буфера логируется, но не отменяет уже принятое обновление Redis.
+5. Обновляет текущую позицию только если время измерения не отстаёт от уже выбранной точки бригады. Запоздалую точку с новым sequence оставляет для истории. Передаёт принятое измерение в `PositionHistorySink`. Ошибка/переполнение исторического буфера логируется, но не отменяет уже принятое обновление Redis.
 6. Геозоны в обработке телеметрии не вычисляются: они используются только явными API `CheckPointInZones` и `FindNearbyBrigades`.
 7. Если Redis временно недоступен, история не должна теряться: вернуть dependency error или запланировать восстановление hot state из последней SQL-точки — выбранную политику нужно закрепить тестом.
 
 ### `GetCurrentLocation`
 
-Получает последнюю позицию по brigade, vehicle или device. Основной источник — Redis. Рассчитывает `ONLINE/STALE/OFFLINE` по возрасту точки. Для отсутствующего ключа допустим fallback на последнюю SQL-точку с восстановлением кэша; если данных нет вообще, возвращает `ErrNotFound`.
+Получает последнюю позицию по brigade, vehicle или device. Основной источник — Redis. Рассчитывает `ONLINE/STALE/OFFLINE` по возрасту точки. Сверяет фактические vehicle/device с запрошенным субъектом; при устаревшем индексе или отсутствии записи возвращает `ErrNotFound`, без подмены данными новой машины.
 
 ### `GetCurrentLocations`
 
@@ -77,11 +77,12 @@
 
 ### Redis current-location layout
 
+- `location:device:<id>:brigade:cursor` — последний sequence, event_id, контрольные поля и исходный received_at этого устройства; TTL совпадает с текущей позицией.
 - `location:brigade:<uuid>` — Hash с последней полной позицией бригады.
 - `location:device:<id>:brigade` и `location:vehicle:<uuid>:brigade` — ссылки для поиска позиции по device/vehicle.
 - `locations:brigades:geo` — общий GEO-индекс активных бригад.
 - `locations:signal:last_seen` — sorted set, где score равен `received_at` в Unix milliseconds; используется без `KEYS`/`SCAN` для поиска stale/offline сигналов.
-- `locations:events` — Redis Stream событий `BrigadeSignalLost`; Kafka relay читает его через consumer group, после успешной публикации выполняет `XACK` и `XDEL`.
+- `locations:events` — Redis Stream событий `VehiclePositionUpdated` и `BrigadeSignalLost`; Kafka relay читает его через consumer group, после успешной публикации выполняет `XACK` и `XDEL`.
 - `SaveCurrentLocation` выполняет проверку sequence, обновление Hash, mappings, GEO и signal-index одним Lua-скриптом. Это рассчитано на single-master/Sentinel. В Redis Cluster эти ключи попадут в разные slots и потребуют иной схемы hash tags либо неатомарного обновления.
 
 ## Position history worker
@@ -95,7 +96,7 @@
 ## Минимальные ограничения БД
 
 - UTC для всех времён; координаты — WGS84/SRID 4326.
-- `UNIQUE(event_id)` и `UNIQUE(device_id, sequence)` для истории.
+- В партиционированной истории уникальные индексы включают `recorded_at`: `(recorded_at, event_id)` и `(recorded_at, device_id, sequence)`. В живом контуре действует отдельный Redis-курсор устройства с TTL.
 - Индекс `(brigade_id, recorded_at DESC)` и GiST по географической точке.
 - GiST по geometry зоны, check latitude/longitude/heading/speed/accuracy.
-- Redis Stream relay публикует только `BrigadeSignalLost` в `locations.events.v1`; consumer должен быть идемпотентным по `event_id`.
+- Redis Stream relay публикует `VehiclePositionUpdated` (с `payload.simulated`, если метка известна) и `BrigadeSignalLost` в `locations.events.v1`; consumer должен быть идемпотентным по `event_id`.

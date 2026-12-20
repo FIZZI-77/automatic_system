@@ -347,6 +347,10 @@ func (z *ZoneRepoStruct) FindBrigadesByPoint(ctx context.Context, in *models.Fin
 				  AND bs.skill_id = ANY($%d)
 			) = %d
 		`, len(args)+1, len(in.RequiredSkillIDs)))
+		if in.OnlyAvailable {
+			whereParts = append(whereParts, availableMemberSkillsSQL("b.id", fmt.Sprintf("$%d", len(args)+1)))
+		}
+
 		args = append(args, uuidStrings(in.RequiredSkillIDs))
 	}
 
@@ -393,7 +397,7 @@ func (z *ZoneRepoStruct) FindBrigadesByPoint(ctx context.Context, in *models.Fin
 		FROM brigades b
 		JOIN brigade_zones bz ON bz.brigade_id = b.id
 		%s
-		ORDER BY b.created_at DESC
+		ORDER BY b.created_at DESC, b.id
 		LIMIT $%d OFFSET $%d
 	`, whereSQL, len(args)-1, len(args))
 
@@ -446,6 +450,7 @@ func (z *ZoneRepoStruct) listAvailableBrigades(ctx context.Context, departmentID
 				  AND bs.skill_id = ANY($%d)
 			) = %d
 		`, len(args)+1, len(requiredSkillIDs)))
+		whereParts = append(whereParts, availableMemberSkillsSQL("brigades.id", fmt.Sprintf("$%d", len(args)+1)))
 		args = append(args, uuidStrings(requiredSkillIDs))
 	}
 
@@ -476,7 +481,7 @@ func (z *ZoneRepoStruct) listAvailableBrigades(ctx context.Context, departmentID
 		SELECT id, department_id, name, description, status, specialization, created_at, updated_at, deactivated_at, archived_at
 		FROM brigades
 		%s
-		ORDER BY created_at DESC
+		ORDER BY created_at DESC, id
 		LIMIT $%d OFFSET $%d
 	`, whereSQL, len(args)-1, len(args))
 
@@ -533,20 +538,29 @@ func brigadeHasAvailableActiveMembersSQL(brigadeIDExpr string) string {
 // часовому поясу и включительным датам действия, поддерживая переход через полночь.
 // brigadeIDExpr задаётся доверенным внутренним SQL-выражением.
 func brigadeIsOnShiftSQL(brigadeIDExpr string) string {
+	return brigadeIsOnShiftAtSQL(brigadeIDExpr, "now()")
+}
+
+// brigadeIsOnShiftAtSQL проверяет локальную дату начала смены в заданный момент.
+// Выражения задаёт репозиторий; все внешние значения передаются параметрами.
+func brigadeIsOnShiftAtSQL(brigadeIDExpr, instantExpr string) string {
 	return fmt.Sprintf(`EXISTS (
 		SELECT 1
 		FROM brigade_schedule sch
-		WHERE sch.brigade_id = %s
-		  AND sch.active = true
-		  AND (sch.valid_from IS NULL OR (now() AT TIME ZONE sch.timezone)::date >= sch.valid_from)
-		  AND (sch.valid_to IS NULL OR (now() AT TIME ZONE sch.timezone)::date <= sch.valid_to)
-		  AND EXTRACT(ISODOW FROM now() AT TIME ZONE sch.timezone)::int = sch.day_of_week
-		  AND (
-			(sch.starts_at < sch.ends_at AND (now() AT TIME ZONE sch.timezone)::time >= sch.starts_at AND (now() AT TIME ZONE sch.timezone)::time < sch.ends_at)
-			OR
-			(sch.starts_at > sch.ends_at AND ((now() AT TIME ZONE sch.timezone)::time >= sch.starts_at OR (now() AT TIME ZONE sch.timezone)::time < sch.ends_at))
-		  )
-	)`, brigadeIDExpr)
+		CROSS JOIN LATERAL (SELECT %s AT TIME ZONE sch.timezone AS local_now) clock
+		CROSS JOIN LATERAL (
+			SELECT clock.local_now::date -
+				CASE WHEN sch.starts_at > sch.ends_at AND clock.local_now::time < sch.ends_at
+				     THEN 1 ELSE 0 END AS shift_date
+		) workday
+		WHERE sch.brigade_id = %s AND sch.active
+		  AND EXTRACT(ISODOW FROM workday.shift_date)::int = sch.day_of_week
+		  AND (sch.valid_from IS NULL OR sch.valid_from <= workday.shift_date)
+		  AND (sch.valid_to IS NULL OR sch.valid_to >= workday.shift_date)
+		  AND clock.local_now >= workday.shift_date + sch.starts_at
+		  AND clock.local_now < (workday.shift_date +
+		      CASE WHEN sch.starts_at > sch.ends_at THEN 1 ELSE 0 END) + sch.ends_at
+	)`, instantExpr, brigadeIDExpr)
 }
 
 // scanBrigadeZone читает зону и преобразует pgx.ErrNoRows в ErrNotFound.

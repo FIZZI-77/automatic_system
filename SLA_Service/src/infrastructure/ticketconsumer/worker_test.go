@@ -33,6 +33,27 @@ func TestRetryCurrentRetriesSameMessageUntilSuccess(t *testing.T) {
 
 }
 
+func TestDecodeTerminalMessageWithoutRuleCriteria(t *testing.T) {
+	msg := kafka.Message{
+		Headers: []kafka.Header{
+			{Key: "event_type", Value: []byte("ticket.status_changed")},
+			{Key: "event_id", Value: []byte("e-1")},
+		},
+		Value: []byte(`{"id":"14957277-d7d5-48ac-9fc5-3ab75db22f8f","status":"DONE","occurred_at":"2026-03-19T13:00:00Z"}`),
+	}
+
+	event, relevant, err := decodeTicketEvent(msg)
+	if err != nil || !relevant || event.Status != "DONE" || event.EventID != "e-1" || event.UpdatedAt.Hour() != 13 {
+		t.Fatalf("legacy terminal event: %+v, relevant=%t, err=%v", event, relevant, err)
+	}
+
+	msg.Headers[0].Value = []byte("ticket.feedback_submitted")
+	msg.Value = []byte(`{}`)
+	if _, relevant, err := decodeTicketEvent(msg); err != nil || relevant {
+		t.Fatalf("unrelated shared-topic event: relevant=%t, err=%v", relevant, err)
+	}
+}
+
 func TestDLQMessageKeepsReplayCoordinates(t *testing.T) {
 	message := kafka.Message{Topic: "ticket.events", Partition: 3, Offset: 42, Key: []byte("ticket-1"), Value: []byte("broken")}
 	dlq := dlqMessage("ticket.events", message, errors.New("invalid payload"))

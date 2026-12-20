@@ -531,3 +531,5 @@ func runLoggedQuery[T any](
 - [README сервиса](https://github.com/FIZZI-77/automatic_system/blob/test/Profile_Service/README.md)
 - [Точка запуска и реализации](https://github.com/FIZZI-77/automatic_system/blob/test/Profile_Service/src/cmd/server/main.go)
 - [Проверенная карта взаимодействий](https://github.com/FIZZI-77/automatic_system/blob/test/docs/architecture/code-interactions.md)
+
+**Срок квалификации при загрузке.** Явный `expires_at` берётся из документа. Если он не указан, но у типа есть `default_validity_days`, Profile считает срок от `issued_at`, а не от даты загрузки. Если нет обеих дат, просит указать хотя бы одну. У бессрочного типа обе даты допустимо не указывать. Истёкшие документы не принимаются; старые записи не пересчитываются.

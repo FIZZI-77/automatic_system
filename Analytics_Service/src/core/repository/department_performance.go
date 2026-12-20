@@ -126,7 +126,8 @@ func scanDepartmentStats(row driver.Rows, value *departmentStats) error {
 		&value.responseCount, &value.responseSeconds, &value.resolutionCount, &value.resolutionSeconds,
 		&value.ResponseSLASampleCount, &value.ResponseSLABreaches, &value.responseDeviation,
 		&value.ResolutionSLASampleCount, &value.ResolutionSLABreaches, &value.resolutionDeviation,
-		&value.FeedbackCount, &value.ratingSum, &value.positiveRatings, &value.resolvedRatings, &value.completedWithRating,
+		&value.FeedbackCount, &value.ratingSum, &value.positiveRatings,
+		&value.resolvedRatings, &value.completedWithRating,
 	)
 }
 
@@ -136,13 +137,17 @@ func (value *departmentStats) calculate() {
 	value.ResponseSampleCount = value.responseCount
 	value.ResolutionSampleCount = value.resolutionCount
 	value.CompletionRate = percent(value.Completed, value.Created)
+
 	value.AverageResponseSeconds = average(value.responseSeconds, value.responseCount)
 	value.AverageResolutionSeconds = average(value.resolutionSeconds, value.resolutionCount)
 	value.AverageResponseSLADeviationSeconds = average(value.responseDeviation, value.ResponseSLASampleCount)
 	value.AverageResolutionSLADeviationSeconds = average(value.resolutionDeviation, value.ResolutionSLASampleCount)
+
 	value.AverageRating = average(float64(value.ratingSum), value.FeedbackCount)
 	value.PositiveRatingRate = percent(value.positiveRatings, value.FeedbackCount)
 	value.ResolvedFeedbackRate = percent(value.resolvedRatings, value.FeedbackCount)
+
+	// Отзыв на связанное обращение не повышает долю оценённых завершённых работ.
 	value.FeedbackResponseRate = percent(value.completedWithRating, value.Completed)
 }
 

@@ -188,6 +188,9 @@ type GetTicketInput struct {
 // GetTicketResult содержит результат операции.
 type GetTicketResult struct {
 	Ticket *Ticket
+
+	// WorkStatus — только публичный ход ремонта по доступному заявителю сообщению.
+	WorkStatus TicketStatus
 }
 
 // ListTicketsInput задаёт входные данные операции.

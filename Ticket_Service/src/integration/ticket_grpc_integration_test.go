@@ -350,10 +350,14 @@ func TestTicketGRPCIntegration_MultiDepartmentIncidentLifecycle(t *testing.T) {
 	defer grpcApp.cleanup()
 
 	adminID := uuid.New()
+	firstDispatcherID := uuid.New()
 	dispatcherID := uuid.New()
 	firstDepartmentID := uuid.New()
 	secondDepartmentID := uuid.New()
 	adminCtx := actorContext(adminID, "admin")
+	firstDispatcherCtx := metadata.AppendToOutgoingContext(
+		actorContext(firstDispatcherID, "dispatcher"), "x-actor-department-id", firstDepartmentID.String(),
+	)
 	dispatcherCtx := metadata.AppendToOutgoingContext(
 		actorContext(dispatcherID, "dispatcher"),
 		"x-actor-department-id",
@@ -370,10 +374,12 @@ func TestTicketGRPCIntegration_MultiDepartmentIncidentLifecycle(t *testing.T) {
 		t.Fatalf("CreateCategory() error = %v, want nil", err)
 	}
 
-	first, err := grpcApp.client.CreateRequest(adminCtx, &ticketv1.CreateRequestRequest{
+	// Только диспетчер своего ведомства заводит работу; SUMMARY не назначается бригаде.
+	firstWorkCtx := metadata.AppendToOutgoingContext(firstDispatcherCtx, "x-ticket-intake-kind", "WORK_PART")
+	first, err := grpcApp.client.CreateRequest(firstWorkCtx, &ticketv1.CreateRequestRequest{
 		DepartmentId: firstDepartmentID.String(),
 		CategoryId:   categoryResponse.GetCategory().GetId(),
-		UserId:       adminID.String(),
+		UserId:       firstDispatcherID.String(),
 		Title:        "First incident part",
 		Description:  "Work owned by the first department",
 		Priority:     ticketv1.TicketPriority_TICKET_PRIORITY_HIGH,
@@ -386,7 +392,8 @@ func TestTicketGRPCIntegration_MultiDepartmentIncidentLifecycle(t *testing.T) {
 		t.Fatalf("CreateRequest(first department) error = %v, want nil", err)
 	}
 
-	second, err := grpcApp.client.CreateRequest(adminCtx, &ticketv1.CreateRequestRequest{
+	secondWorkCtx := metadata.AppendToOutgoingContext(dispatcherCtx, "x-ticket-intake-kind", "WORK_PART")
+	second, err := grpcApp.client.CreateRequest(secondWorkCtx, &ticketv1.CreateRequestRequest{
 		DepartmentId: secondDepartmentID.String(),
 		CategoryId:   categoryResponse.GetCategory().GetId(),
 		UserId:       dispatcherID.String(),
@@ -460,7 +467,27 @@ func TestTicketGRPCIntegration_MultiDepartmentIncidentLifecycle(t *testing.T) {
 		t.Fatalf("AttachRequest(restore composition) error = %v, want nil", err)
 	}
 
-	transitionTicketToInProgress(t, grpcApp.client, adminCtx, first.GetIncident().GetId(), adminID)
+	owner := uuid.New()
+	report := createResidentReport(t, grpcApp.client, owner, firstDepartmentID, categoryResponse.GetCategory().GetId())
+	if report.GetIncident().GetId() != first.GetIncident().GetId() || !report.GetDuplicateMatched() {
+		t.Fatalf("resident report attached to %s, want summary %s", report.GetIncident().GetId(), first.GetIncident().GetId())
+	}
+
+	// Обычная смена статуса не заменяет назначение конкретной бригады.
+	_, err = grpcApp.client.ChangeTicketStatus(firstDispatcherCtx, &ticketv1.ChangeTicketStatusRequest{
+		TicketId: first.GetRequest().GetId(), NewStatus: ticketv1.TicketStatus_TICKET_STATUS_ASSIGNED,
+		ChangedBy: firstDispatcherID.String(),
+	})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("ChangeTicketStatus(ASSIGNED) = %v, want FailedPrecondition", err)
+	}
+
+	_, err = grpcApp.client.AssignBrigade(firstDispatcherCtx, &ticketv1.AssignBrigadeRequest{
+		TicketId: first.GetIncident().GetId(), BrigadeId: uuid.NewString(), AssignedBy: firstDispatcherID.String(),
+	})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("AssignBrigade(SUMMARY) = %v, want FailedPrecondition", err)
+	}
 
 	_, err = grpcApp.client.CompleteTicket(adminCtx, &ticketv1.CompleteTicketRequest{
 		TicketId:    first.GetIncident().GetId(),
@@ -472,12 +499,12 @@ func TestTicketGRPCIntegration_MultiDepartmentIncidentLifecycle(t *testing.T) {
 		t.Fatalf("CompleteTicket(incomplete incident) code = %s, want %s; error = %v", status.Code(err), codes.FailedPrecondition, err)
 	}
 
-	transitionTicketToInProgress(t, grpcApp.client, adminCtx, first.GetRequest().GetId(), adminID)
-	transitionTicketToInProgress(t, grpcApp.client, adminCtx, second.GetRequest().GetId(), adminID)
+	transitionTicketToInProgress(t, grpcApp.client, firstDispatcherCtx, first.GetRequest().GetId(), firstDispatcherID)
+	transitionTicketToInProgress(t, grpcApp.client, dispatcherCtx, second.GetRequest().GetId(), dispatcherID)
 
-	_, err = grpcApp.client.CompleteTicket(adminCtx, &ticketv1.CompleteTicketRequest{
+	_, err = grpcApp.client.CompleteTicket(firstDispatcherCtx, &ticketv1.CompleteTicketRequest{
 		TicketId:    first.GetRequest().GetId(),
-		CompletedBy: adminID.String(),
+		CompletedBy: firstDispatcherID.String(),
 		Comment:     "First department completed its work",
 	})
 
@@ -493,17 +520,14 @@ func TestTicketGRPCIntegration_MultiDepartmentIncidentLifecycle(t *testing.T) {
 		t.Fatalf("GetTicket(incident after first part) error = %v, want nil", err)
 	}
 
-	if incidentAfterFirstPart.GetTicket().GetStatus() != ticketv1.TicketStatus_TICKET_STATUS_IN_PROGRESS {
-		t.Errorf(
-			"GetTicket(incident after first part).Status = %s, want %s",
-			incidentAfterFirstPart.GetTicket().GetStatus(),
-			ticketv1.TicketStatus_TICKET_STATUS_IN_PROGRESS,
-		)
+	// Сводка остаётся открытой до завершения последней обязательной работы.
+	if got := incidentAfterFirstPart.GetTicket().GetStatus(); got != ticketv1.TicketStatus_TICKET_STATUS_NEW {
+		t.Fatalf("summary after first work part = %s, want NEW", got)
 	}
 
-	_, err = grpcApp.client.CompleteTicket(adminCtx, &ticketv1.CompleteTicketRequest{
+	_, err = grpcApp.client.CompleteTicket(dispatcherCtx, &ticketv1.CompleteTicketRequest{
 		TicketId:    second.GetRequest().GetId(),
-		CompletedBy: adminID.String(),
+		CompletedBy: dispatcherID.String(),
 		Comment:     "Second department completed its work",
 	})
 
@@ -526,8 +550,11 @@ func TestTicketGRPCIntegration_MultiDepartmentIncidentLifecycle(t *testing.T) {
 			ticketv1.TicketStatus_TICKET_STATUS_DONE,
 		)
 	}
+
+	assertReportOutcome(t, grpcApp.app, report, owner, dispatcherID, "DONE")
 }
 
+// transitionTicketToInProgress начинает работу только после подтверждённого назначения бригады.
 func transitionTicketToInProgress(
 	t *testing.T,
 	client ticketv1.TicketServiceClient,
@@ -537,30 +564,28 @@ func transitionTicketToInProgress(
 ) {
 	t.Helper()
 
-	for _, nextStatus := range []ticketv1.TicketStatus{
-		ticketv1.TicketStatus_TICKET_STATUS_ASSIGNED,
-		ticketv1.TicketStatus_TICKET_STATUS_IN_PROGRESS,
-	} {
-		response, err := client.ChangeTicketStatus(ctx, &ticketv1.ChangeTicketStatusRequest{
-			TicketId:  ticketID,
-			NewStatus: nextStatus,
-			ChangedBy: changedBy.String(),
-			Comment:   "gRPC multi-department integration transition",
-		})
+	brigadeID := uuid.NewString()
+	assigned, err := client.AssignBrigade(ctx, &ticketv1.AssignBrigadeRequest{
+		TicketId: ticketID, BrigadeId: brigadeID, AssignedBy: changedBy.String(),
+	})
+	if err != nil {
+		t.Fatalf("AssignBrigade(%s): %v", ticketID, err)
+	}
 
-		if err != nil {
-			t.Fatalf("ChangeTicketStatus(%q, %s) error = %v, want nil", ticketID, nextStatus, err)
-		}
+	ticket := assigned.GetTicket()
+	if ticket.GetBrigadeId() != brigadeID || ticket.GetStatus() != ticketv1.TicketStatus_TICKET_STATUS_ASSIGNED {
+		t.Fatalf("AssignBrigade(%s): got brigade %q, status %s", ticketID, ticket.GetBrigadeId(), ticket.GetStatus())
+	}
 
-		if response.GetTicket().GetStatus() != nextStatus {
-			t.Fatalf(
-				"ChangeTicketStatus(%q, %s).Status = %s, want %s",
-				ticketID,
-				nextStatus,
-				response.GetTicket().GetStatus(),
-				nextStatus,
-			)
-		}
+	started, err := client.ChangeTicketStatus(ctx, &ticketv1.ChangeTicketStatusRequest{
+		TicketId: ticketID, ChangedBy: changedBy.String(), NewStatus: ticketv1.TicketStatus_TICKET_STATUS_IN_PROGRESS,
+	})
+	if err != nil {
+		t.Fatalf("ChangeTicketStatus(%s, IN_PROGRESS): %v", ticketID, err)
+	}
+
+	if got := started.GetTicket().GetStatus(); got != ticketv1.TicketStatus_TICKET_STATUS_IN_PROGRESS {
+		t.Fatalf("ChangeTicketStatus(%s, IN_PROGRESS): got %s", ticketID, got)
 	}
 }
 

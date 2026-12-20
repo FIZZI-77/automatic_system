@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/metadata"
+	"strconv"
 
 	"routing/models"
 	"routing/src/core/service"
@@ -123,30 +124,40 @@ func (h *Handler) CreateRoute(
 	if err != nil {
 		return nil, err
 	}
+
+	if err := requireOpenTicket(ticket); err != nil {
+		return nil, err
+	}
+
+	if request.GetOrigin() == nil {
+		return nil, status.Error(codes.InvalidArgument, "origin required")
+	}
+
 	if h.brigades == nil {
 		return nil, status.Error(codes.Unavailable, "brigade authorization unavailable")
 	}
-	brigade, err := h.brigades.GetBrigadeByID(actorOutgoing(ctx), &brigadev1.GetBrigadeByIDRequest{Id: request.GetBrigadeId()})
+
+	brigade, err := h.brigades.GetBrigadeByID(actorOutgoing(ctx), &brigadev1.GetBrigadeByIDRequest{
+		Id: request.GetBrigadeId(),
+	})
 	if err != nil {
 		return nil, err
 	}
 	if brigade.GetBrigade() == nil || brigade.GetBrigade().GetDepartmentId() != ticket.GetDepartmentId() {
 		return nil, status.Error(codes.PermissionDenied, "brigade and ticket departments differ")
 	}
-	var routeID string
-	if values := metadata.ValueFromIncomingContext(ctx, "x-dispatch-route-id"); len(values) > 0 {
-		id, err := uuid.Parse(values[0])
-		if err != nil || id == uuid.Nil || len(values) != 1 {
-			return nil, status.Error(codes.InvalidArgument, "invalid dispatch route id")
-		}
-		routeID = id.String()
+
+	routeID, err := readDispatchRouteID(ctx)
+	if err != nil {
+		return nil, err
 	}
+
 	route, err := h.service.CreateRoute(ctx, &models.CreateRouteInput{
 		ID:          routeID,
 		TicketID:    request.GetTicketId(),
 		BrigadeID:   request.GetBrigadeId(),
 		Origin:      pointFromProto(request.GetOrigin()),
-		Destination: pointFromProto(request.GetDestination()),
+		Destination: models.Point{Latitude: ticket.GetLatitude(), Longitude: ticket.GetLongitude()},
 		Waypoints:   pointsFromProto(request.GetWaypoints()),
 		Options:     optionsFromProto(request.GetOptions()),
 	})
@@ -174,17 +185,45 @@ func (h *Handler) GetRoute(
 }
 
 // RecalculateRoute передаёт ID и текущую позицию сервису пересчёта и возвращает
-// обновлённый маршрут; отсутствующую позицию преобразует в нулевую точку.
+// обновлённый маршрут; текущая позиция обязательна, а прогресс остановок сообщает вызывающая сторона.
 func (h *Handler) RecalculateRoute(
 	ctx context.Context,
 	request *routingv1.RecalculateRouteRequest,
 ) (*routingv1.RecalculateRouteResponse, error) {
-	if _, err := h.authorizeRoute(ctx, request.GetId(), true); err != nil {
+	if err := requireActor(ctx); err != nil {
 		return nil, err
 	}
+
+	if request.GetCurrentPosition() == nil {
+		return nil, status.Error(codes.InvalidArgument, "current_position required")
+	}
+
+	saved, err := h.service.GetRoute(ctx, request.GetId())
+	if err != nil {
+		return nil, mapError(err)
+	}
+
+	ticket, err := h.authorizeTicket(ctx, saved.TicketID, true)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := requireOpenTicket(ticket); err != nil {
+		return nil, err
+	}
+
+	stops, err := readCompletedWaypoints(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	destination := models.Point{Latitude: ticket.GetLatitude(), Longitude: ticket.GetLongitude()}
+
 	route, err := h.service.RecalculateRoute(ctx, &models.RecalculateRouteInput{
-		ID:              request.GetId(),
-		CurrentPosition: pointFromProto(request.GetCurrentPosition()),
+		ID:                 request.GetId(),
+		CurrentPosition:    pointFromProto(request.GetCurrentPosition()),
+		Destination:        &destination,
+		CompletedWaypoints: stops,
 	})
 
 	if err != nil {
@@ -192,6 +231,56 @@ func (h *Handler) RecalculateRoute(
 	}
 
 	return &routingv1.RecalculateRouteResponse{Route: routeToProto(route)}, nil
+}
+
+// readDispatchRouteID читает идентификатор маршрута одной попытки назначения, если его прислал Dispatch.
+func readDispatchRouteID(ctx context.Context) (string, error) {
+	values := metadata.ValueFromIncomingContext(ctx, "x-dispatch-route-id")
+	if len(values) == 0 {
+		return "", nil
+	}
+
+	if len(values) != 1 {
+		return "", status.Error(codes.InvalidArgument, "invalid dispatch route id")
+	}
+
+	id, err := uuid.Parse(values[0])
+	if err != nil || id == uuid.Nil {
+		return "", status.Error(codes.InvalidArgument, "invalid dispatch route id")
+	}
+
+	return id.String(), nil
+}
+
+// readCompletedWaypoints читает совместимое расширение закреплённого protobuf-контракта.
+func readCompletedWaypoints(ctx context.Context) (*int, error) {
+	values := metadata.ValueFromIncomingContext(ctx, "x-route-completed-waypoints")
+	if len(values) == 0 {
+		return nil, nil
+	}
+
+	if len(values) != 1 {
+		return nil, status.Error(codes.InvalidArgument, "expected one completed_waypoints value")
+	}
+
+	count, err := strconv.Atoi(values[0])
+	if err != nil || count < 0 {
+		return nil, status.Error(codes.InvalidArgument, "invalid completed_waypoints")
+	}
+
+	return &count, nil
+}
+
+// requireOpenTicket применяется к планированию, но не мешает чтению истории закрытой заявки.
+func requireOpenTicket(ticket *ticketv1.Ticket) error {
+	switch ticket.GetStatus() {
+	case ticketv1.TicketStatus_TICKET_STATUS_NEW,
+		ticketv1.TicketStatus_TICKET_STATUS_ASSIGNED,
+		ticketv1.TicketStatus_TICKET_STATUS_IN_PROGRESS:
+		return nil
+	default:
+		return status.Error(codes.FailedPrecondition, "ticket is not open for routing")
+	}
 }
 
 // SetRouteStatus преобразует protobuf-статус и передаёт изменение сервису.

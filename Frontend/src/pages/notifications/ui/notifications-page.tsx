@@ -41,6 +41,10 @@ const notificationCopy: Record<string, { title: string; body: string }> = {
     title: "Статус заявки изменён",
     body: "По вашей заявке появился новый статус.",
   },
+  "ticket.report_settled": {
+    title: "Результат обращения",
+    body: "По вашему обращению появился результат работ.",
+  },
   "ticket.completed": {
     title: "Заявка выполнена",
     body: "Работы по заявке завершены.",
@@ -55,7 +59,7 @@ const notificationCopy: Record<string, { title: string; body: string }> = {
   },
   "ticket.completion_report.failed.v1": {
     title: "Отчёт задерживается",
-    body: "Не удалось сформировать отчёт. Система повторит попытку.",
+    body: "Не удалось сформировать отчёт. Откройте заявку, чтобы проверить состояние акта.",
   },
 };
 
@@ -85,8 +89,8 @@ function userFacingNotification(item: Notification) {
 
 function notificationTitle(item: Notification) {
   return (
-    notificationCopy[item.event_type?.toLowerCase() || ""]?.title ||
     item.title ||
+    notificationCopy[item.event_type?.toLowerCase() || ""]?.title ||
     "Обновление заявки"
   );
 }
@@ -409,7 +413,7 @@ export function NotificationsPage({
       in_app_enabled: form.has("in_app_enabled"),
       push_enabled: form.has("push_enabled"),
       email_enabled: form.has("email_enabled"),
-      sms_enabled: form.has("sms_enabled"),
+      sms_enabled: false,
     };
 
     if (!demo) {
@@ -516,14 +520,15 @@ export function NotificationsPage({
                 ["in_app_enabled", "В приложении"],
                 ["push_enabled", "Push"],
                 ["email_enabled", "Email"],
-                ["sms_enabled", "SMS"],
+                ["sms_enabled", "SMS (недоступно)"],
               ] as const
             ).map(([key, label]) => (
               <label key={key}>
                 <input
                   type="checkbox"
                   name={key}
-                  checked={preferences[key]}
+                  disabled={key === "sms_enabled"}
+                  checked={key === "sms_enabled" ? false : preferences[key]}
                   onChange={(event) =>
                     setPreferences((current) => ({
                       ...current,

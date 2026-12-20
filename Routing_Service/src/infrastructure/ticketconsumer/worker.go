@@ -2,10 +2,10 @@ package ticketconsumer
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"routing/pkg/telemetry"
+	"routing/src/core/repository"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,15 +35,6 @@ type Worker struct {
 	topic     string
 	logger    *zap.Logger
 	closeOnce sync.Once
-}
-
-type routeEvent struct {
-	ID        string    `json:"id"`
-	TicketID  string    `json:"ticket_id"`
-	BrigadeID string    `json:"brigade_id"`
-	Status    string    `json:"status"`
-	Revision  int32     `json:"revision"`
-	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func New(db *pgxpool.Pool, cfg Config, logger *zap.Logger) (*Worker, error) {
@@ -148,43 +139,13 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 		return fmt.Errorf("invalid event_id: %w", err)
 	}
 
-	eventType := header(message.Headers, "event_type")
-
-	if eventType == "" {
-		return errors.New("ticket event misses event_type")
-	}
-
-	// Routing отвечает только за реакцию на финальные события жизненного цикла заявки.
-	// События категорий, создания, обновления и назначения используют тот же топик,
-	// поэтому их нужно подтверждать, а не считать проблемными сообщениями.
-	if eventType != "ticket.canceled" && eventType != "ticket.completed" {
-		return nil
-	}
-
-	var event routeEvent
-
-	if err = json.Unmarshal(message.Value, &event); err != nil {
-		return fmt.Errorf("decode ticket event: %w", err)
-	}
-
-	ticketIDValue := event.TicketID
-
-	if ticketIDValue == "" {
-		ticketIDValue = event.ID
-	}
-
-	ticketID, err := uuid.Parse(ticketIDValue)
-
+	terminal, err := decodeTerminalTicket(header(message.Headers, "event_type"), message.Value)
 	if err != nil {
-		return fmt.Errorf("invalid ticket_id: %w", err)
+		return err
 	}
 
-	target := ""
-	switch eventType {
-	case "ticket.canceled":
-		target = "CANCELLED"
-	case "ticket.completed":
-		target = "COMPLETED"
+	if terminal.eventType == "" {
+		return nil
 	}
 
 	tx, err := w.db.BeginTx(ctx, pgx.TxOptions{})
@@ -194,10 +155,15 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 	}
 
 	defer tx.Rollback(ctx)
+
+	if err := repository.LockTicketLifecycle(ctx, tx, terminal.ticketID.String()); err != nil {
+		return err
+	}
+
 	var inserted uuid.UUID
 	err = tx.QueryRow(ctx, `INSERT INTO ticket_inbox_events(event_id,event_type,topic,partition_id,message_offset,payload)
 		VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT DO NOTHING RETURNING event_id`,
-		eventID, eventType, message.Topic, message.Partition, message.Offset, message.Value).Scan(&inserted)
+		eventID, terminal.eventType, message.Topic, message.Partition, message.Offset, message.Value).Scan(&inserted)
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return tx.Commit(ctx)
@@ -207,28 +173,31 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) error {
 		return err
 	}
 
-	if target != "" {
-		var routeID uuid.UUID
-		err = tx.QueryRow(ctx, `UPDATE routes SET status=$2,updated_at=now()
-			WHERE ticket_id=$1 AND status IN ('PLANNED','ACTIVE') RETURNING id`, ticketID, target).Scan(&routeID)
-
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-
-		if err == nil {
-			_, err = tx.Exec(ctx, `INSERT INTO outbox_events(aggregate_id,event_type,payload)
-				SELECT id,'routing.route.status_changed.v1',to_jsonb(routes) FROM routes WHERE id=$1`, routeID)
-
-			if err != nil {
-				return err
-			}
-
-		}
-
+	if err := finishRoute(ctx, tx, terminal); err != nil {
+		return err
 	}
 
 	return tx.Commit(ctx)
+}
+
+// finishRoute закрывает существующий маршрут и пишет его outbox в той же транзакции, что и inbox.
+func finishRoute(ctx context.Context, tx pgx.Tx, terminal terminalTicket) error {
+	var routeID uuid.UUID
+	err := tx.QueryRow(ctx, `UPDATE routes SET status=$2,updated_at=now()
+		WHERE ticket_id=$1 AND status IN ('PLANNED','ACTIVE') RETURNING id`,
+		terminal.ticketID, terminal.routeStatus).Scan(&routeID)
+
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.Exec(ctx, `INSERT INTO outbox_events(aggregate_id,event_type,payload)
+		SELECT id,'routing.route.status_changed.v1',to_jsonb(routes) FROM routes WHERE id=$1`, routeID)
+	return err
 }
 
 func (w *Worker) retryOrDLQ(ctx context.Context, message kafka.Message, processErr error) error {

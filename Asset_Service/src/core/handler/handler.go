@@ -9,6 +9,7 @@ import (
 	assetv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/asset/v1"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"strings"
@@ -207,7 +208,8 @@ func (h *Handler) CompleteRepair(c context.Context, q *assetv1.CompleteRepairReq
 }
 
 // RecordInspection разбирает UUID объекта и инспектора и передаёт результаты осмотра
-// сервису; без времени подставляет текущее UTC. Возвращает осмотр и прогноз риска.
+// сервису. Плановый осмотр требует явного ID плана и стабильного inspected_at;
+// только для осмотра вне плана допустимо подставить текущее время.
 func (h *Handler) RecordInspection(c context.Context, q *assetv1.RecordInspectionRequest) (*assetv1.InspectionResponse, error) {
 	id, a, e := ids(q.AssetId, q.InspectorUserId)
 
@@ -215,7 +217,22 @@ func (h *Handler) RecordInspection(c context.Context, q *assetv1.RecordInspectio
 		return nil, bad(e)
 	}
 
+	var planID *uuid.UUID
+	if values := metadata.ValueFromIncomingContext(c, "x-asset-maintenance-plan-id"); len(values) != 0 {
+		if len(values) != 1 || q.InspectedAt == nil || !q.InspectedAt.IsValid() {
+			return nil, bad(errors.New("planned inspection requires one plan id and a valid inspected_at"))
+		}
+
+		parsed, err := uuid.Parse(values[0])
+		if err != nil || parsed == uuid.Nil {
+			return nil, bad(errors.New("invalid maintenance plan id"))
+		}
+
+		planID = &parsed
+	}
+
 	inspection := models.Inspection{
+		PlanID:         planID,
 		AssetID:        id,
 		InspectorID:    a,
 		Kind:           q.Kind,
@@ -359,7 +376,7 @@ func bad(e error) error {
 }
 
 // mapErr сохраняет nil, переводит отсутствие объекта в NotFound, ErrForbidden —
-// в PermissionDenied, остальные ошибки — в InvalidArgument.
+// в PermissionDenied, конфликт версии фактов — в Aborted, остальные ошибки — в InvalidArgument.
 func mapErr(e error) error {
 
 	if e == nil {
@@ -368,6 +385,10 @@ func mapErr(e error) error {
 
 	if repository.IsNotFound(e) {
 		return status.Error(codes.NotFound, "asset not found")
+	}
+
+	if errors.Is(e, models.ErrRiskFactsChanged) {
+		return status.Error(codes.Aborted, e.Error())
 	}
 
 	if errors.Is(e, models.ErrForbidden) {

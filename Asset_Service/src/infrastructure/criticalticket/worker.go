@@ -27,8 +27,15 @@ type Config struct {
 	RequestTimeout time.Duration
 }
 
+// eventReader позволяет проверять порядок чтения и подтверждения без брокера.
+type eventReader interface {
+	FetchMessage(context.Context) (kafka.Message, error)
+	CommitMessages(context.Context, ...kafka.Message) error
+	Close() error
+}
+
 type Worker struct {
-	reader *kafka.Reader
+	reader eventReader
 	ticket ticketv1.TicketServiceClient
 	config Config
 	logger *zap.Logger
@@ -65,8 +72,13 @@ func New(config Config, ticket ticketv1.TicketServiceClient, logger *zap.Logger)
 		return nil, errors.New("critical ticket worker: brokers, topic and group id are required")
 	}
 
-	if config.CategoryID == "" || config.RequesterID == "" {
-		return nil, errors.New("critical ticket worker: category id and requester id are required")
+	category, err := uuid.Parse(config.CategoryID)
+	if err != nil || category == uuid.Nil {
+		return nil, errors.New("critical ticket worker: valid inspection category id is required")
+	}
+	requester, err := uuid.Parse(config.RequesterID)
+	if err != nil || requester == uuid.Nil {
+		return nil, errors.New("critical ticket worker: valid inspection requester id is required")
 	}
 
 	if ticket == nil {
@@ -103,6 +115,8 @@ func (w *Worker) Close() error {
 	return w.reader.Close()
 }
 
+// Run не переходит к следующему offset до подтверждения текущей записи.
+// Невалидное сообщение останавливает прогресс до вмешательства оператора.
 func (w *Worker) Run(ctx context.Context) error {
 	for {
 		message, err := w.reader.FetchMessage(ctx)
@@ -117,9 +131,19 @@ func (w *Worker) Run(ctx context.Context) error {
 			continue
 		}
 
-		if err = w.apply(ctx, message); err != nil {
-			w.logger.Warn("critical risk event processing failed", zap.Int64("offset", message.Offset), zap.Error(err))
-			continue
+		for {
+			err = w.apply(ctx, message)
+			if err == nil {
+				break
+			}
+
+			w.logger.Warn("critical risk event pending", zap.Int("partition", message.Partition),
+				zap.Int64("offset", message.Offset), zap.Error(err))
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(time.Second):
+			}
 		}
 
 		if err = w.reader.CommitMessages(ctx, message); err != nil {

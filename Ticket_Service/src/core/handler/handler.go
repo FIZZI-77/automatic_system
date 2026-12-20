@@ -23,12 +23,13 @@ import (
 	"ticket/src/core/service"
 )
 
-// Compatibility bridge for pinned contracts which do not yet have Ticket.dispatch_kind.
-// One byte per row, in response order. Old clients simply ignore the response header.
+// setDispatchKinds передаёт роль каждой карточки одним байтом в порядке ответа.
+// Заголовок обеспечивает совместимость до добавления поля во внешний protobuf.
 func setDispatchKinds(ctx context.Context, tickets []*models.Ticket) {
 	if len(tickets) == 0 || len(tickets) > 1000 || grpc.ServerTransportStreamFromContext(ctx) == nil {
 		return
 	}
+
 	kinds := make([]byte, len(tickets))
 	for i, t := range tickets {
 		kinds[i] = 'L'
@@ -46,6 +47,7 @@ func setDispatchKinds(ctx context.Context, tickets []*models.Ticket) {
 			kinds[i] = 'S'
 		}
 	}
+
 	_ = grpc.SetHeader(ctx, metadata.Pairs("x-ticket-dispatch-kinds", string(kinds)))
 }
 
@@ -433,6 +435,12 @@ func (t *TicketHandler) GetTicket(ctx context.Context, req *ticketv1.GetTicketRe
 	)
 
 	setDispatchKinds(ctx, []*models.Ticket{res.Ticket})
+
+	// Передаём только публичный статус ремонта, не атрибуты чужого сообщения.
+	if res.WorkStatus != "" && grpc.ServerTransportStreamFromContext(ctx) != nil {
+		_ = grpc.SetHeader(ctx, metadata.Pairs("x-ticket-work-status", string(res.WorkStatus)))
+	}
+
 	return &ticketv1.GetTicketResponse{
 		Ticket: ToProtoTicket(res.Ticket),
 	}, nil
@@ -1321,7 +1329,10 @@ func (t *TicketHandler) CreateRequest(
 		return nil, ticketStatusError("CreateRequest", err)
 	}
 
-	if userID != *actor.UserID && !containsRole(actor.Roles, "admin") && !containsRole(actor.Roles, "dispatcher") {
+	isAdmin := containsRole(actor.Roles, "admin")
+	managesDepartment := isAdmin || (containsRole(actor.Roles, "dispatcher") && actor.DepartmentID != nil && *actor.DepartmentID == departmentID)
+
+	if userID != *actor.UserID && !managesDepartment {
 		return nil, ticketStatusError("CreateRequest", models.ErrPermissionDenied)
 	}
 
@@ -1336,16 +1347,19 @@ func (t *TicketHandler) CreateRequest(
 	if len(intake) > 0 {
 		kind = intake[0]
 	}
-	staff := containsRole(actor.Roles, "admin") || containsRole(actor.Roles, "dispatcher")
+
 	if kind != "" && kind != "REPORT" && kind != "WORK_PART" {
 		return nil, ticketStatusError("CreateRequest", models.ErrValidation)
 	}
-	if kind == "WORK_PART" && !containsRole(actor.Roles, "admin") && (!containsRole(actor.Roles, "dispatcher") || actor.DepartmentID == nil || *actor.DepartmentID != departmentID) {
+
+	if kind == "WORK_PART" && !managesDepartment {
 		return nil, ticketStatusError("CreateRequest", models.ErrPermissionDenied)
 	}
+
 	result, err := t.service.CreateRequest(ctx, &models.CreateRequestInput{
+		ActorUserID:  actor.UserID,
 		IntakeKind:   kind,
-		ReportOnly:   kind == "REPORT" || !staff,
+		ReportOnly:   kind == "REPORT" || !managesDepartment,
 		DepartmentID: departmentID,
 		CategoryID:   categoryID,
 		UserID:       userID,
@@ -1876,7 +1890,10 @@ func ticketErrorCode(err error) codes.Code {
 		errors.Is(err, models.ErrRequestAlreadyAttached),
 		errors.Is(err, models.ErrIncidentPartsIncomplete):
 		return codes.FailedPrecondition
-	case errors.Is(err, models.ErrCategoryInactive),
+	case errors.Is(err, models.ErrDepartmentUnavailable):
+		return codes.Unavailable
+	case errors.Is(err, models.ErrDepartmentInactive),
+		errors.Is(err, models.ErrCategoryInactive),
 		errors.Is(err, models.ErrInvalidStatusTransition),
 		errors.Is(err, models.ErrTicketTerminalState),
 		errors.Is(err, models.ErrBrigadeBusy):

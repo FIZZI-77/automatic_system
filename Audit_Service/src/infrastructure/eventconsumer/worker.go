@@ -92,7 +92,16 @@ func (w *Worker) Run(ctx context.Context) error {
 			action = "unknown." + strconv.FormatInt(message.Offset, 10)
 		}
 
-		event := models.Event{ID: id, Type: action, Topic: w.topic, Payload: payload, Headers: headers, Timestamp: message.Time}
+		event := models.Event{
+			ID:           id,
+			Type:         action,
+			Topic:        w.topic,
+			Payload:      payload,
+			Headers:      headers,
+			AggregateKey: string(message.Key),
+			Timestamp:    message.Time,
+		}
+
 		err = retryCurrent(messageCtx, func() error { return w.service.Consume(messageCtx, event) }, func(attempt int, retryErr error) {
 			w.logger.Error("event processing failed; retrying current offset", zap.String("topic", w.topic), zap.Int("attempt", attempt), zap.Int64("offset", message.Offset), zap.Error(retryErr))
 		})
