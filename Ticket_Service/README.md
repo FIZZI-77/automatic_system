@@ -80,6 +80,16 @@ stateDiagram-v2
 
 `dispatch_kind` на чтении и `intake_kind` при создании передаются через совместимые gRPC metadata, пока закреплённый внешний protobuf-контракт не имеет этих полей. UI не должен использовать роль карточки как механизм защиты: ограничения действуют и на сервере.
 
+При закрытии или отмене время перехода берётся один раз из транзакции PostgreSQL. Этим же временем датируются статус сообщений, история и событие `ticket.report_settled`; все изменения сохраняются вместе.
+
+Для проверки завершения и отмены на распределённых таблицах запустите из каталога `Ticket_Service` при работающем Docker:
+
+```bash
+TICKET_TEST_CITUS_IMAGE=citusdata/citus:13.0.2-pg16 go test -count=1 -run 'TestTicketGRPCIntegration_(CancelIncidentSettlesOnlyOpenReports|MultiDepartmentIncidentLifecycle)$' ./src/integration
+```
+
+Тесты поднимают отдельный одноузловой Citus. Без `TICKET_TEST_CITUS_IMAGE` они используют обычный PostgreSQL.
+
 ### Команды выезда и публичный статус
 
 - `ASSIGNED` выставляет только `AssignBrigade`: передаётся конкретная бригада, а занятость проверяется в транзакции. `ChangeTicketStatus(IN_PROGRESS)` начинает уже назначенную работу.

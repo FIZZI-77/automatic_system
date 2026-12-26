@@ -809,12 +809,20 @@ func (t *TicketRepoStruct) settleIncidentReports(ctx context.Context, q Querier,
 	}
 
 	departments, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-	if err != nil {
+
+	if err != nil || len(departments) == 0 {
 		return err
 	}
 
+	// Фиксируем исходное бизнес-время транзакции на координаторе Citus.
+	var settledAt time.Time
+
+	if err := q.QueryRow(ctx, `SELECT transaction_timestamp()`).Scan(&settledAt); err != nil {
+		return fmt.Errorf("read incident settlement time: %w", err)
+	}
+
 	for _, department := range departments {
-		if err := t.settleDepartmentReports(ctx, q, incident, department, actor); err != nil {
+		if err := t.settleDepartmentReports(ctx, q, incident, department, actor, settledAt); err != nil {
 			return err
 		}
 	}
@@ -823,19 +831,36 @@ func (t *TicketRepoStruct) settleIncidentReports(ctx context.Context, q Querier,
 }
 
 // settleDepartmentReports меняет только открытые сообщения одного ведомства.
+// Время результата вычислено один раз на всю транзакцию; nullable параметры
+// позволяют Citus выполнить UPDATE без вызова функции в ветках CASE.
 // RETURNING ограничивает историю и уведомления фактически изменёнными строками.
-// Параметр статуса явно типизирован как varchar и в SET, и в сравнениях CASE.
-func (t *TicketRepoStruct) settleDepartmentReports(ctx context.Context, q Querier, incident *models.Ticket, department, actor uuid.UUID) error {
+func (t *TicketRepoStruct) settleDepartmentReports(
+	ctx context.Context,
+	q Querier,
+	incident *models.Ticket,
+	department, actor uuid.UUID,
+	settledAt time.Time,
+) error {
+	var completedAt, canceledAt *time.Time
+
+	switch incident.Status {
+	case models.TicketStatusDone:
+		completedAt = &settledAt
+	case models.TicketStatusCanceled:
+		canceledAt = &settledAt
+	}
+
 	const updateReports = `
 		UPDATE tickets
 		SET status = $3::varchar,
-		    completed_at = CASE WHEN $3::varchar = 'DONE' THEN now() END,
-		    canceled_at = CASE WHEN $3::varchar = 'CANCELED' THEN now() END,
-		    updated_at = now()
+		    completed_at = $4::timestamptz,
+		    canceled_at = $5::timestamptz,
+		    updated_at = $6::timestamptz
 		WHERE department_id = $1 AND incident_id = $2 AND dispatch_kind = 'REPORT' AND status = 'NEW'
 		RETURNING id, user_id`
 
-	rows, err := q.Query(ctx, updateReports, department, incident.ID, string(incident.Status))
+	rows, err := q.Query(ctx, updateReports, department, incident.ID, string(incident.Status), completedAt, canceledAt, settledAt)
+
 	if err != nil {
 		return err
 	}
@@ -846,12 +871,14 @@ func (t *TicketRepoStruct) settleDepartmentReports(ctx context.Context, q Querie
 	}
 
 	reports, err := pgx.CollectRows(rows, pgx.RowToStructByPos[recipient])
+
 	if err != nil || len(reports) == 0 {
 		return err
 	}
 
 	ids := make([]uuid.UUID, len(reports))
 	owners := make([]uuid.UUID, len(reports))
+
 	for i, report := range reports {
 		ids[i] = report.ID
 		owners[i] = report.Owner
@@ -859,10 +886,10 @@ func (t *TicketRepoStruct) settleDepartmentReports(ctx context.Context, q Querie
 
 	const insertHistory = `
 		INSERT INTO ticket_status_history(id, department_id, ticket_id, old_status, new_status, changed_by, comment, created_at)
-		SELECT gen_random_uuid(), $1::uuid, id, 'NEW', $3::varchar, $4::uuid, 'Outcome of linked incident', now()
+		SELECT gen_random_uuid(), $1::uuid, id, 'NEW', $3::varchar, $4::uuid, 'Outcome of linked incident', $5::timestamptz
 		FROM unnest($2::uuid[]) AS u(id)`
 
-	if _, err := q.Exec(ctx, insertHistory, department, ids, string(incident.Status), actor); err != nil {
+	if _, err := q.Exec(ctx, insertHistory, department, ids, string(incident.Status), actor, settledAt); err != nil {
 		return err
 	}
 
@@ -874,11 +901,12 @@ func (t *TicketRepoStruct) settleDepartmentReports(ctx context.Context, q Querie
 		           'ticket_id', id, 'user_id', owner, 'department_id', $3::uuid,
 		           'incident_id', $4::uuid, 'category_id', $5::uuid, 'status', $6::text,
 		           'ticket_type', 'REQUEST', 'dispatch_kind', 'REPORT',
-		           'actor_id', $7::uuid, 'aggregate_id', id, 'occurred_at', now()
-		       ), 'PENDING', 0, now()
+		           'actor_id', $7::uuid, 'aggregate_id', id, 'occurred_at', $8::timestamptz
+		       ), 'PENDING', 0, $8::timestamptz
 		FROM unnest($1::uuid[], $2::uuid[]) AS u(id, owner)`
 
-	_, err = q.Exec(ctx, publish, ids, owners, department, incident.ID, incident.CategoryID, string(incident.Status), actor)
+	_, err = q.Exec(ctx, publish, ids, owners, department, incident.ID, incident.CategoryID, string(incident.Status), actor, settledAt)
+
 	return err
 }
 
