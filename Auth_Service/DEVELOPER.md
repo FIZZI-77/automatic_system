@@ -24,7 +24,7 @@ Auth Service владеет учетными записями, паролями,
 
 Принимает `email`, `password`, `username`.
 
-Логика:
+Логика: 
 
 1. Валидирует email/password/username.
 2. Проверяет уникальность email на уровне repository/DB.
