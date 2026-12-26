@@ -1,6 +1,6 @@
 {
   "annotations": {"list": []},
-  "description": "Бизнес-аналитика городских обращений по событиям Analytics Service в ClickHouse.",
+  "description": "Бизнес-аналитика городских обращений по событиям ClickHouse и текущему срезу из базы Ticket.",
   "editable": false,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -44,7 +44,7 @@
     {
       "datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse-analytics"},
       "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"axisCenteredZero": false, "axisColorMode": "text", "axisLabel": "", "axisPlacement": "auto", "drawStyle": "line", "fillOpacity": 20, "gradientMode": "none", "lineInterpolation": "smooth", "lineWidth": 2, "pointSize": 3, "showPoints": "auto", "spanNulls": false, "stacking": {"group": "A", "mode": "none"}}, "unit": "short"}, "overrides": []},
-      "gridPos": {"h": 9, "w": 16, "x": 0, "y": 5}, "id": 5,
+      "gridPos": {"h": 9, "w": 10, "x": 0, "y": 5}, "id": 5,
       "options": {"legend": {"calcs": [], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"hideZeros": false, "mode": "multi", "sort": "desc"}},
       "targets": [{"datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse-analytics"}, "editorType": "sql", "format": 0, "queryType": "timeSeries", "rawSql": "SELECT toStartOfDay(occurred_at) AS time, event_type AS metric, count() AS value FROM analytics.domain_events FINAL WHERE occurred_at >= $__fromTime AND occurred_at <= $__toTime AND ('$department' = 'all' OR department_id = '$department') AND ('$priority' = 'all' OR priority = '$priority') GROUP BY time, metric ORDER BY time", "refId": "A"}],
       "title": "События по дням", "type": "timeseries"
@@ -52,10 +52,22 @@
     {
       "datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse-analytics"},
       "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "unit": "short"}, "overrides": []},
-      "gridPos": {"h": 9, "w": 8, "x": 16, "y": 5}, "id": 6,
+      "gridPos": {"h": 9, "w": 7, "x": 10, "y": 5}, "id": 6,
       "options": {"displayLabels": ["name", "percent"], "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "pieType": "donut", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": true}, "tooltip": {"hideZeros": false, "mode": "single", "sort": "none"}},
-      "targets": [{"datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse-analytics"}, "editorType": "sql", "format": 1, "queryType": "table", "rawSql": "SELECT if(empty(status), 'не указан', status) AS name, count() AS value FROM analytics.domain_events FINAL WHERE occurred_at >= $__fromTime AND occurred_at <= $__toTime AND ('$department' = 'all' OR department_id = '$department') AND ('$priority' = 'all' OR priority = '$priority') GROUP BY name ORDER BY value DESC", "refId": "A"}],
-      "title": "Статусы", "type": "piechart"
+      "targets": [{"datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse-analytics"}, "editorType": "sql", "format": 1, "queryType": "table", "rawSql": "SELECT if(empty(status), 'Без поля status', status) AS name, count() AS value FROM analytics.domain_events FINAL WHERE occurred_at >= $__fromTime AND occurred_at <= $__toTime AND ('$department' = 'all' OR department_id = '$department') AND ('$priority' = 'all' OR priority = '$priority') GROUP BY name ORDER BY value DESC", "refId": "A"}],
+      "description": "Считает события всех сервисов за выбранный период с учётом подразделения и приоритета. Одна заявка может породить несколько событий. «Без поля status» означает, что событие не передало статус, а не что у заявки нет статуса.",
+      "title": "Статусы в событиях", "type": "piechart"
+    },
+    {
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "description": "Последний доступный срез из базы Ticket на правую границу выбранного диапазона. Обращения, инциденты и их отдельные работы, включая архивные записи, учитываются по одной строке Ticket. Начало диапазона и фильтры подразделения и приоритета не влияют на этот общий срез. Если нет замера не старше 100 секунд, выводится «Нет данных».",
+      "fieldConfig": {"defaults":{"color":{"mode":"palette-classic"},"unit":"short","decimals":0,"noValue":"Нет данных"},"overrides":[]},
+      "gridPos": {"h":9,"w":7,"x":17,"y":5},
+      "id": 10,
+      "options": {"displayLabels":["name","percent"],"legend":{"displayMode":"list","placement":"bottom","showLegend":true,"values":["value"]},"pieType":"donut","reduceOptions":{"calcs":["lastNotNull"],"fields":"","values":false},"tooltip":{"hideZeros":false,"mode":"single","sort":"none"}},
+      "targets": [{"datasource":{"type":"prometheus","uid":"prometheus"},"editorMode":"code","expr":"max by (status) (\n  ticket_current_status_count{job=\"application-services\",namespace=\"automatic-system\",service=\"ticket-service\"}\n  and on (namespace, pod)\n  topk(1,\n    (ticket_current_status_snapshot_timestamp_seconds{job=\"application-services\",namespace=\"automatic-system\",service=\"ticket-service\"} > time() - 100)\n    and on (namespace, pod)\n    (up{job=\"application-services\",namespace=\"automatic-system\",service=\"ticket-service\"} == 1)\n  )\n)","instant":true,"range":false,"legendFormat":"{{status}}","refId":"A"}],
+      "title": "Текущие статусы заявок · общий срез",
+      "type": "piechart"
     },
     {
       "datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse-analytics"},

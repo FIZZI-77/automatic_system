@@ -61,7 +61,12 @@ if (-not $goLint.Contains("golangci-lint@$lintVersion") -or $goLint -notmatch '\
     throw 'go-lint must use the pinned version and shared configuration'
 }
 
+$ghcr = Invoke-Make @('ghcr-token', 'DRY_RUN=1', 'ENV=prod')
+if ($ghcr -notmatch 'gh secret set GHCR_PULL_TOKEN --env production') { throw 'Wrong GHCR environment' }
+
 $invalidCases = @(
+    @('ghcr-token', 'DRY_RUN=1', 'ENV=local'),
+    @('report-token', 'DRY_RUN=1', 'NAMESPACE=arc-runners'),
     @('coverage', 'DRY_RUN=1', 'SERVICE=ticket'),
     @('test', 'DRY_RUN=1', 'SERVICE=not-a-service'),
     @('deploy', 'DRY_RUN=1', 'ENV=unknown'),

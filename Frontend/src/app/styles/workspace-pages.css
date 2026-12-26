@@ -5219,7 +5219,12 @@
 @media (max-width: 760px) {
   .workspace > header {
     align-items: flex-start;
+    flex-wrap: wrap;
     gap: 16px;
+  }
+  .workspace > header > div:first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .header-actions {
     max-width: 100%;

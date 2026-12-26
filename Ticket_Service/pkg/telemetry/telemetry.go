@@ -35,9 +35,10 @@ const defaultSampleRatio = 1.0
 
 // Providers хранит общие для процесса провайдеры OpenTelemetry.
 type Providers struct {
-	tracerProvider *sdktrace.TracerProvider
-	meterProvider  *metric.MeterProvider
-	metricsServer  *http.Server
+	tracerProvider  *sdktrace.TracerProvider
+	meterProvider   *metric.MeterProvider
+	metricsServer   *http.Server
+	metricsRegistry *prometheus.Registry
 }
 
 // Init настраивает экспорт трассировок через OTLP и endpoint метрик Prometheus.
@@ -117,9 +118,10 @@ func Init(ctx context.Context, serviceName string) (*Providers, error) {
 	}
 
 	return &Providers{
-		tracerProvider: tracerProvider,
-		meterProvider:  meterProvider,
-		metricsServer:  metricsServer,
+		tracerProvider:  tracerProvider,
+		meterProvider:   meterProvider,
+		metricsServer:   metricsServer,
+		metricsRegistry: registry,
 	}, nil
 }
 

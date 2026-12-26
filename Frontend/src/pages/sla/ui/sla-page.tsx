@@ -1,8 +1,6 @@
 "use client";
 
-/* eslint-disable react-hooks/set-state-in-effect */
-
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { api, type Session } from "@/shared/api";
 import { config } from "@/shared/config";
@@ -39,9 +37,6 @@ const slaPriorities: Record<string, string> = {
 };
 
 const slaStatuses: Record<string, string> = {
-  "1": "Активно",
-  "2": "Завершено",
-  "3": "Отменено",
   ACTIVE: "Активно",
   COMPLETED: "Завершено",
   CANCELLED: "Отменено",
@@ -72,9 +67,16 @@ function slaPriorityLabel(value: unknown) {
   const key = String(value).toUpperCase().replace("TICKET_PRIORITY_", "");
   return slaPriorities[key] || String(value ?? "—");
 }
+function slaStatusKey(value: unknown) {
+  const key = String(value).toUpperCase().replace(/^(SLA_STATUS_|TICKET_STATUS_)/, "");
+  if (key === "1") return "ACTIVE";
+  if (key === "2") return "COMPLETED";
+  if (key === "3") return "CANCELLED";
+  return key;
+}
 
 function slaStatusLabel(value: unknown) {
-  const key = String(value).toUpperCase().replace(/^(SLA_STATUS_|TICKET_STATUS_)/, "");
+  const key = slaStatusKey(value);
   return slaStatuses[key] || statusNames[key] || String(value ?? "—");
 }
 
@@ -116,8 +118,7 @@ export function SLAPage({
   const demo = session.accessToken === "demo",
     scopeDepartment =
       role === "dispatcher" ? session.user?.department_id || "" : "";
-  const [rows, setRows] = useState<TicketSLA[]>([]),
-    [selected, setSelected] = useState<{
+  const [selected, setSelected] = useState<{
       sla: Record<string, unknown>;
       history: Record<string, unknown>[];
     }>(),
@@ -127,69 +128,67 @@ export function SLAPage({
       breached: "",
     });
   const [slaQuery, setSlaQuery] = useState("");
+  const departmentId = scopeDepartment || slaFilters.department_id;
+  const { status, breached: breachFilter } = slaFilters;
+  const request = useMemo(
+    () => ({ departmentId, status, breachFilter, token: session.accessToken }),
+    [departmentId, status, breachFilter, session.accessToken],
+  );
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{
+    request: typeof request;
+    attempt: number;
+    data: { rows: TicketSLA[] } | { error: string };
+  }>();
+
   useEffect(() => {
-    if (demo) {
-      setRows(
-        tickets.map((ticket) => ({
-          id: `sla-${ticket.id}`,
-          ticket_id: ticket.id,
-          priority: ticket.priority,
-          status: ticket.status,
-          response_breached: false,
-          resolution_breached: false,
-          response_warning_sent: false,
-          resolution_warning_sent: false,
-        })),
-      );
-      return;
-    }
-    let active = true;
+    if (request.token === "demo") return;
+
+    const controller = new AbortController();
     api<{ slas: TicketSLA[] }>(
       config.endpoints.slaList,
       {
         limit: 100,
         offset: 0,
-        ...(scopeDepartment || slaFilters.department_id
-          ? { department_id: scopeDepartment || slaFilters.department_id }
-          : {}),
-        ...(slaFilters.status ? { status: slaFilters.status } : {}),
-        ...(slaFilters.breached
-          ? { breached: slaFilters.breached === "true" }
-          : {}),
+        ...(request.departmentId ? { department_id: request.departmentId } : {}),
+        ...(request.status ? { status: request.status } : {}),
+        ...(request.breachFilter ? { breached: request.breachFilter === "true" } : {}),
       },
       "GET",
-      session.accessToken,
+      request.token,
+      { signal: controller.signal },
     )
-      .then((result) => {
-        if (active) setRows(result.slas || []);
+      .then(({ slas }) => {
+        if (!controller.signal.aborted) {
+          setResult({ request, attempt, data: { rows: slas || [] } });
+        }
       })
-      .catch((error) => {
-        if (active)
-          onNotice(
-            error instanceof Error ? error.message : "Не удалось загрузить SLA",
-          );
+      .catch((cause) => {
+        if (!controller.signal.aborted) {
+          const error = cause instanceof Error ? cause.message : "Не удалось выполнить запрос";
+          setResult({ request, attempt, data: { error } });
+        }
       });
-    return () => {
-      active = false;
-    };
-  }, [
-    demo,
-    onNotice,
-    scopeDepartment,
-    session.accessToken,
-    slaFilters,
-    tickets,
-  ]);
-  const breached = rows.filter(
-      (row) => row.response_breached || row.resolution_breached,
-    ).length,
-    risk = rows.filter(
-      (row) =>
-        !row.response_breached &&
-        !row.resolution_breached &&
-        (row.response_warning_sent || row.resolution_warning_sent),
-    ).length,
-    normal = rows.length - breached - risk;
+    return () => controller.abort();
+  }, [request, attempt]);
+
+  // Пока нет ответа именно на текущий запрос, старые строки не являются его результатом.
+  const data = result?.request === request && result.attempt === attempt ? result.data : undefined;
+  const ready = demo || Boolean(data && "rows" in data);
+  const error = !demo && data && "error" in data ? data.error : undefined;
+  const rows: TicketSLA[] = demo
+    ? tickets.map((ticket) => ({
+        id: `sla-${ticket.id}`,
+        ticket_id: ticket.id,
+        priority: ticket.priority,
+        status: ticket.status === "DONE" ? "COMPLETED" : ticket.status === "CANCELED" ? "CANCELLED" : "ACTIVE",
+        response_breached: false,
+        resolution_breached: false,
+        response_warning_sent: false,
+        resolution_warning_sent: false,
+      }))
+    : data && "rows" in data ? data.rows : [];
+
   const deadline = (value: TicketSLA["resolution_deadline"]) => {
     if (!value) return "—";
     const date =
@@ -242,7 +241,7 @@ export function SLAPage({
               tickets.find((ticket) => ticket.id === row.ticket_id)
                 ?.department_id === slaFilters.department_id) &&
             (!slaFilters.status ||
-              String(row.status).toUpperCase() === slaFilters.status) &&
+              slaStatusKey(row.status) === slaFilters.status) &&
             (!slaFilters.breached ||
               (row.response_breached || row.resolution_breached) ===
                 (slaFilters.breached === "true")),
@@ -266,6 +265,19 @@ export function SLAPage({
       )
     );
   });
+  const activeCount = visibleRows.filter(
+    (row) => slaStatusKey(row.status) === "ACTIVE",
+  ).length;
+  const breached = visibleRows.filter(
+    (row) => row.response_breached || row.resolution_breached,
+  ).length;
+  const risk = visibleRows.filter(
+    (row) =>
+      !row.response_breached &&
+      !row.resolution_breached &&
+      (row.response_warning_sent || row.resolution_warning_sent),
+  ).length;
+  const normal = visibleRows.length - breached - risk;
   return (
     <section className="content-page sla-page">
       <div className="page-toolbar">
@@ -341,13 +353,18 @@ export function SLAPage({
         >
           Сбросить
         </button>
+        {!demo && (
+          <button disabled={!data} onClick={() => setAttempt((value) => value + 1)}>
+            {error ? "Повторить загрузку" : "Обновить"}
+          </button>
+        )}
       </div>
-      <div className="sla-summary">
+      {ready && <div className="sla-summary">
         <article>
           <span>В нормативе</span>
           <b>{normal}</b>
           <small>
-            {rows.length ? Math.round((normal / rows.length) * 100) : 100}%
+            {visibleRows.length ? Math.round((normal / visibleRows.length) * 100) : 0}%
             заявок
           </small>
         </article>
@@ -362,17 +379,17 @@ export function SLAPage({
           <small>требуют эскалации</small>
         </article>
         <article>
-          <span>Всего под контролем</span>
-          <b>{rows.length}</b>
-          <small>активных записей SLA</small>
+          <span>Активные SLA</span>
+          <b>{activeCount}</b>
+          <small>Всего в выборке: {visibleRows.length}</small>
         </article>
-      </div>
-      <div className="sla-table">
+      </div>}
+      <div className="sla-table" aria-busy={!ready && !error}>
         <div className="sla-table-head">
           <span>Заявка</span>
           <span>Приоритет</span>
           <span>Дедлайн</span>
-          <span>Статус</span>
+          <span>Статус SLA</span>
           <span>Состояние</span>
         </div>
         {visibleRows.map((row) => {
@@ -387,7 +404,10 @@ export function SLAPage({
             <button key={row.id} onClick={() => void openSLA(row)}>
               <div>
                 <b>{ticket?.title || row.ticket_id}</b>
-                <small>{ticket?.address || "Адрес заявки"}</small>
+                <small>
+                  {ticket && statusNames[ticket.status] && `${statusNames[ticket.status]} · `}
+                  {ticket?.address || "Адрес заявки"}
+                </small>
               </div>
               <span>{slaPriorityLabel(row.priority)}</span>
               <span>{deadline(row.resolution_deadline)}</span>
@@ -402,6 +422,9 @@ export function SLAPage({
             </button>
           );
         })}
+        {error && <p role="alert">Не удалось загрузить список SLA. {error}</p>}
+        {!ready && !error && <p role="status">Загружаем список SLA…</p>}
+        {ready && !visibleRows.length && <p role="status">По выбранным условиям записей SLA нет.</p>}
       </div>
       {selected && (
         <div

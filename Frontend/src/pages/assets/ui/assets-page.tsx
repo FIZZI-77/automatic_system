@@ -9,7 +9,7 @@ import { config } from "@/shared/config";
 
 import { ReadableDetails, type Notice, Empty, Modal } from "@/shared/ui";
 
-import { type Dict, text, timestamp, enumLabel } from "@/shared/lib/format";
+import { type Dict, text, timestamp, enumLabel, pluralRu } from "@/shared/lib/format";
 
 const predictionRiskNames: Record<string, string> = {
   UNKNOWN: "Не определён",
@@ -173,6 +173,50 @@ type Asset = {
   geometry_geo_json?: string;
 };
 
+const emptyAssetFilters = {
+  department_id: "",
+  type: "",
+  district: "",
+  status: "",
+  risk_level: "",
+};
+
+const demoAssets: Asset[] = [
+  {
+    id: "asset-demo-1",
+    department_id: "dep-roads",
+    type: "STREET_LIGHT",
+    name: "Опора освещения №124",
+    address: "Тверская улица, 12",
+    district: "Тверской",
+    status: "ACTIVE",
+    risk_level: "LOW",
+    criticality: 0.35,
+  },
+  {
+    id: "asset-demo-2",
+    department_id: "dep-utilities",
+    type: "FIRE_HYDRANT",
+    name: "Пожарный гидрант №77",
+    address: "Большая Дмитровка, 18",
+    district: "Тверской",
+    status: "DAMAGED",
+    risk_level: "HIGH",
+    criticality: 0.9,
+  },
+  {
+    id: "asset-demo-3",
+    department_id: "dep-roads",
+    type: "ROAD_SIGN",
+    name: "Дорожный знак 3.27",
+    address: "Страстной бульвар, 6",
+    district: "Тверской",
+    status: "UNDER_REPAIR",
+    risk_level: "MEDIUM",
+    criticality: 0.55,
+  },
+];
+
 export function AssetsPage({
   session,
   onNotice,
@@ -181,7 +225,7 @@ export function AssetsPage({
   onNotice: Notice;
 }) {
   const demo = session.accessToken === "demo";
-  const [assets, setAssets] = useState<Asset[]>([]);
+  const [assets, setAssets] = useState<Asset[]>(demo ? demoAssets : []);
   const [selected, setSelected] = useState<Asset>();
   const [incidentHistory, setIncidentHistory] = useState<{ incidents: AssetIncident[]; total: number }>();
   const [historyOffset, setHistoryOffset] = useState(0);
@@ -196,13 +240,7 @@ export function AssetsPage({
     "other",
   );
   const [filter, setFilter] = useState("");
-  const [assetFilters, setAssetFilters] = useState({
-    department_id: "",
-    type: "",
-    district: "",
-    status: "",
-    risk_level: "",
-  });
+  const [assetFilters, setAssetFilters] = useState(emptyAssetFilters);
   const assetID = selected?.id;
   const assetDepartment = selected?.department_id;
   useEffect(() => {
@@ -238,44 +276,7 @@ export function AssetsPage({
     return () => controller.abort();
   }, [assetID, demo, historyOffset, historyRevision, session.accessToken]);
   const load = useCallback(async () => {
-    if (demo) {
-      setAssets([
-        {
-          id: "asset-demo-1",
-          department_id: "dep-roads",
-          type: "STREET_LIGHT",
-          name: "Опора освещения №124",
-          address: "Тверская улица, 12",
-          district: "Тверской",
-          status: "ACTIVE",
-          risk_level: "LOW",
-          criticality: 0.35,
-        },
-        {
-          id: "asset-demo-2",
-          department_id: "dep-utilities",
-          type: "FIRE_HYDRANT",
-          name: "Пожарный гидрант №77",
-          address: "Большая Дмитровка, 18",
-          district: "Тверской",
-          status: "DEGRADED",
-          risk_level: "HIGH",
-          criticality: 0.9,
-        },
-        {
-          id: "asset-demo-3",
-          department_id: "dep-roads",
-          type: "ROAD_SIGN",
-          name: "Дорожный знак 3.27",
-          address: "Страстной бульвар, 6",
-          district: "Тверской",
-          status: "UNDER_REPAIR",
-          risk_level: "MEDIUM",
-          criticality: 0.55,
-        },
-      ]);
-      return;
-    }
+    if (demo) return;
     try {
       const result = await api<{
         assets: (Asset & { status?: unknown; risk_level?: unknown })[];
@@ -541,11 +542,20 @@ export function AssetsPage({
     setDetails(result);
     onNotice("Сводка Asset Analytics загружена");
   }
-  const visible = assets.filter((item) =>
-    `${item.id} ${item.name} ${item.type} ${item.address} ${item.department_id || ""}`
+  const query = filter.trim().toLocaleLowerCase("ru-RU");
+  const visible = assets.filter((item) => {
+    if (demo) {
+      const matches = Object.entries(assetFilters).every(([key, value]) => {
+        if (!value.trim()) return true;
+        const field = item[key as keyof typeof assetFilters] || "";
+        return field.toLocaleLowerCase("ru-RU") === value.trim().toLocaleLowerCase("ru-RU");
+      });
+      if (!matches) return false;
+    }
+    return `${item.id} ${item.name} ${item.type} ${item.address} ${item.department_id || ""}`
       .toLocaleLowerCase("ru-RU")
-      .includes(filter.trim().toLocaleLowerCase("ru-RU")),
-  );
+      .includes(query);
+  });
   return (
     <section className="ops-page asset-page">
       <div className="ops-head">
@@ -613,7 +623,7 @@ export function AssetsPage({
           >
             <option value="">Все</option>
             {assetStatuses.slice(1).map((value) => (
-              <option key={value}>{value}</option>
+              <option key={value} value={value}>{assetStatusNames[value]}</option>
             ))}
           </select>
         </label>
@@ -627,20 +637,16 @@ export function AssetsPage({
           >
             <option value="">Все</option>
             {riskLevels.slice(1).map((value) => (
-              <option key={value}>{value}</option>
+              <option key={value} value={value}>{predictionRiskNames[value]}</option>
             ))}
           </select>
         </label>
         <button
-          onClick={() =>
-            setAssetFilters({
-              department_id: "",
-              type: "",
-              district: "",
-              status: "",
-              risk_level: "",
-            })
-          }
+          onClick={() => {
+            setFilter("");
+            setSelected(undefined);
+            setAssetFilters(emptyAssetFilters);
+          }}
         >
           Сбросить
         </button>
@@ -651,7 +657,9 @@ export function AssetsPage({
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
-        <b>{visible.length} объектов</b>
+        <b>
+          {visible.length} {pluralRu(visible.length, "объект", "объекта", "объектов")}
+        </b>
       </div>
       <div className={`ops-layout ${selected ? "selected" : ""}`}>
         <div className="ops-grid">
@@ -676,7 +684,7 @@ export function AssetsPage({
               </p>
               <small>{item.address || "Адрес не задан"}</small>
               <div>
-                <b>Риск: {item.risk_level || "—"}</b>
+                <b>Риск: {predictionRiskNames[item.risk_level || ""] || item.risk_level || "—"}</b>
                 <span>
                   Критичность {Math.round((item.criticality || 0) * 100)}%
                 </span>
@@ -684,7 +692,7 @@ export function AssetsPage({
             </button>
           ))}
         </div>
-        {!visible.length && <Empty>В реестре пока нет объектов.</Empty>}
+        {!visible.length && <Empty>По заданным условиям объекты не найдены.</Empty>}
         {selected && (
           <aside className="ops-detail asset-detail">
             <button

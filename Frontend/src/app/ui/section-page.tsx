@@ -21,7 +21,11 @@ import { AuditPage } from "@/pages/audit";
 import { CreateTicketPage } from "@/pages/create-ticket";
 import { NotificationsPage } from "@/pages/notifications";
 import { ProfilePage } from "@/pages/profile";
-import { ReportsPage } from "@/pages/reports";
+import {
+  ReportsPage,
+  type GeneratedReport,
+  type TicketReportExample,
+} from "@/pages/reports";
 import { SLAPage } from "@/pages/sla";
 
 import { AssetsPage } from "@/pages/assets";
@@ -40,6 +44,10 @@ export function SectionPage({
   zones,
   session,
   role,
+  reportExamples,
+  onReportExample,
+  ticketReportExamples,
+  onTicketReportExample,
   onTicketUpdate,
   onTicketCreated,
   onNotice,
@@ -52,6 +60,10 @@ export function SectionPage({
   zones: BrigadeZoneRecord[];
   session: Session;
   role: Role;
+  reportExamples: GeneratedReport[];
+  onReportExample: (report: GeneratedReport) => void;
+  ticketReportExamples: TicketReportExample[];
+  onTicketReportExample: (report: TicketReportExample) => void;
   onTicketUpdate: (ticket: Ticket) => void;
   onTicketCreated: (ticket: Ticket) => void;
   onNotice: (text: string) => void;
@@ -110,6 +122,10 @@ export function SectionPage({
   if (section === "reports")
     return (
       <ReportsPage
+        examples={reportExamples}
+        onExample={onReportExample}
+        ticketExamples={ticketReportExamples}
+        onTicketExample={onTicketReportExample}
         session={session}
         tickets={tickets}
         role={role}

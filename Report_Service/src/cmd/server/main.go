@@ -128,8 +128,16 @@ func main() {
 			logger.Fatal("completion consumer initialization failed", zap.Error(consumerErr))
 		}
 
-		defer func() { _ = consumer.Close() }() // Best effort cleanup after the operation.
-		go run(ctx, "completion consumer", consumer.Run, logger)
+		consumerDone := make(chan struct{})
+		go func() {
+			defer close(consumerDone)
+			superviseCompletion(ctx, consumer.Run, hs, logger)
+		}()
+
+		defer func() {
+			<-consumerDone
+			_ = consumer.Close()
+		}()
 	}
 
 	internalServer := completionhttp.HTTPServer(
@@ -208,4 +216,18 @@ func duration(k string, d time.Duration) time.Duration {
 	}
 
 	return v
+}
+
+// superviseCompletion снимает статус готовности, если обязательный consumer
+// остановился до штатного завершения. Пробы Kubernetes обнаружат отказ;
+// перезапуск не выполняется в тесном цикле внутри приложения.
+func superviseCompletion(ctx context.Context, runConsumer func(context.Context) error, healthServer *health.Server, logger *zap.Logger) {
+	err := runConsumer(ctx)
+
+	if ctx.Err() != nil {
+		return
+	}
+
+	healthServer.SetServingStatus("", healthv1.HealthCheckResponse_NOT_SERVING)
+	logger.Error("completion consumer stopped; report service is not serving", zap.Error(err))
 }

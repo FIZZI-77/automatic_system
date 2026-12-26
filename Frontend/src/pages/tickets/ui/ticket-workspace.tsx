@@ -131,6 +131,16 @@ export function TicketWorkspace({
   const brigades = loadBrigades().filter(
     (item) => !["INACTIVE", "OFFLINE", "ARCHIVED"].includes(item.status),
   );
+  function canAssign(item: (typeof brigades)[number]) {
+    if (item.status !== "AVAILABLE" || item.department_id !== selected?.department_id) {
+      return false;
+    }
+    return !demo || !tickets.some(
+      (ticket) =>
+        ticket.brigade_id === item.id &&
+        (ticket.status === "ASSIGNED" || ticket.status === "IN_PROGRESS"),
+    );
+  }
   const selectedIncidentID =
     selected?.ticket_type === "INCIDENT" ? selected.id : selected?.incident_id;
   const isReport = selected?.dispatch_kind === "REPORT";
@@ -730,7 +740,16 @@ export function TicketWorkspace({
   }, [selected, session.accessToken, demo, role, isReport, isRequestBackedIncident, attemptRevision]);
 
   async function autoAssign() {
-    if (!selected || demo) return;
+    if (!selected) return;
+    if (demo) {
+      const available = brigades.find(canAssign);
+      if (!available) {
+        onNotice("В этом департаменте нет свободных бригад");
+        return;
+      }
+      await assign(available.id);
+      return;
+    }
     setBusy(true);
     try {
       const result = await api<{ operation: { brigade_id?: string; status: string | number; failure_reason?: string } }>(
@@ -1229,10 +1248,10 @@ export function TicketWorkspace({
                 <label>
                   Приоритет
                   <select name="priority" defaultValue={selected.priority}>
-                    <option>LOW</option>
-                    <option>MEDIUM</option>
-                    <option>HIGH</option>
-                    <option>EMERGENCY</option>
+                    <option value="LOW">Низкий</option>
+                    <option value="MEDIUM">Средний</option>
+                    <option value="HIGH">Высокий</option>
+                    <option value="EMERGENCY">Экстренный</option>
                   </select>
                 </label>
                 <div>
@@ -1448,9 +1467,7 @@ export function TicketWorkspace({
                               Boolean(item),
                             )
                         : brigades.filter((item) =>
-                            item.id === selected.brigade_id ||
-                            (item.status === "AVAILABLE" &&
-                              item.department_id === selected.department_id),
+                            item.id === selected.brigade_id || canAssign(item),
                           )
                       ).map((brigade) => (
                         <option key={brigade.id} value={brigade.id}>

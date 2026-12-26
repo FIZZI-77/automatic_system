@@ -39,6 +39,7 @@ import { TicketCards } from "@/widgets/ticket-cards";
 
 import { VehicleGroups } from "@/widgets/vehicle-groups";
 
+import type { GeneratedReport, TicketReportExample } from "@/pages/reports";
 import { SectionPage } from "./section-page";
 import { NavigationIcon } from "./navigation-icon";
 
@@ -68,6 +69,8 @@ export function DashboardV2({
   );
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const demoTicketsLoaded = useRef(false);
+  const [reportExamples, setReportExamples] = useState<Partial<Record<Role, GeneratedReport[]>>>({});
+  const [ticketReportExamples, setTicketReportExamples] = useState<Partial<Record<Role, TicketReportExample[]>>>({});
   const [vehicles, setVehicles] = useState<Position[]>([]);
   const [loadedBrigades, setLoadedBrigades] = useState<BrigadeRecord[]>([]);
   const [selected, setSelected] = useState<string>();
@@ -899,6 +902,20 @@ export function DashboardV2({
           </>
         ) : (
           <SectionPage
+            reportExamples={demo ? reportExamples[role] ?? [] : []}
+            onReportExample={(example) => {
+              if (demo) setReportExamples((current) => ({
+                ...current,
+                [role]: [example, ...(current[role] ?? [])],
+              }));
+            }}
+            ticketReportExamples={demo ? ticketReportExamples[role] ?? [] : []}
+            onTicketReportExample={(example) => {
+              if (demo) setTicketReportExamples((current) => ({
+                ...current,
+                [role]: [example, ...(current[role] ?? [])],
+              }));
+            }}
             section={section}
             tickets={visibleTickets}
             vehicles={vehicles}

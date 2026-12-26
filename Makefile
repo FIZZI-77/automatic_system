@@ -57,12 +57,17 @@ TASKS := help doctor bootstrap deps-go deps-frontend go-build fmt fmt-check vet 
  cluster-check cluster-status status logs rollout-status cluster-verify \
  cluster-delete mesh-install metrics-install ingress-setup flux-install \
  flux-sync flux-status observability observability-password pgadmin-setup \
+ runner-token report-token transponder-token ghcr-token \
  funnel-setup dashboards-generate dashboards-import kibana-setup transponders-apply \
  seed seed-analytics openapi openapi-check manifests-render helm-check \
  docs-context load-prepare load load-suite test-chaos test-k6-chaos
 
 .PHONY: $(TASKS)
 deploy-local: ENV=local
+runner-token: NAMESPACE=arc-runners
+runner-token report-token transponder-token: CONTEXT=docker-desktop
+report-token transponder-token: NAMESPACE=automatic-system
+ghcr-token: ENV=dev
 deploy-ha deploy-infra test-ui-ha test-chaos test-k6-chaos: ENV=local-ha
 $(TASKS):
 	@"$(POWERSHELL)" -NoProfile -ExecutionPolicy Bypass -File "$(ROOT)/scripts/project.ps1" -Task "$@"
