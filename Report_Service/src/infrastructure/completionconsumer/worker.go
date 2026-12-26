@@ -5,15 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"report/pkg/telemetry"
+	"io"
+	"net"
 	"strings"
+	"syscall"
 	"time"
+
+	"report/models"
+	"report/pkg/telemetry"
 
 	"github.com/google/uuid"
 	"github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel/attribute"
 	"go.uber.org/zap"
-	"report/models"
 )
 
 const (
@@ -26,9 +30,26 @@ type Processor interface {
 	Compensate(context.Context, models.CompletionCompensation) error
 }
 
+type requestReader interface {
+	FetchMessage(context.Context) (kafka.Message, error)
+	CommitMessages(context.Context, ...kafka.Message) error
+	Close() error
+}
+
+type resultWriter interface {
+	writeMessage(context.Context, kafka.Message) error
+	Close() error
+}
+
+type tracedWriter struct{ *kafka.Writer }
+
+func (w tracedWriter) writeMessage(ctx context.Context, message kafka.Message) error {
+	return telemetry.WriteKafka(ctx, w.Writer, message)
+}
+
 type Worker struct {
-	reader        *kafka.Reader
-	writer        *kafka.Writer
+	reader        requestReader
+	writer        resultWriter
 	processor     Processor
 	requestTopic  string
 	resultTopic   string
@@ -68,7 +89,7 @@ func New(
 
 	return &Worker{
 		reader:        reader,
-		writer:        writer,
+		writer:        tracedWriter{writer},
 		processor:     processor,
 		requestTopic:  requestTopic,
 		resultTopic:   resultTopic,
@@ -81,38 +102,135 @@ func (w *Worker) Close() error {
 	return errors.Join(w.reader.Close(), w.writer.Close())
 }
 
+// Run читает следующее сообщение только после обработки и подтверждения предыдущего.
 func (w *Worker) Run(ctx context.Context) error {
-	for {
+	for ctx.Err() == nil {
 		message, err := w.reader.FetchMessage(ctx)
 
 		if err != nil {
-
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			if ctx.Err() != nil {
 				return nil
 			}
 
 			w.logger.Warn("fetch completion request failed; retrying", zap.Error(err))
-			select {
-			case <-ctx.Done():
+
+			if !waitForRetry(ctx, time.Second) {
 				return nil
-			case <-time.After(time.Second):
-				continue
 			}
+
+			continue
 		}
 
-		if err = telemetry.TraceKafkaConsumer(
-			ctx,
-			message,
-			w.consumerGroup,
-			w.handle,
-		); err != nil {
+		if err = telemetry.TraceKafkaConsumer(ctx, message, w.consumerGroup, w.handle); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+
 			return err
 		}
 
-		if err = w.reader.CommitMessages(ctx, message); err != nil {
-			return fmt.Errorf("commit completion request: %w", err)
+		if err = w.commitProcessed(ctx, message); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+
+			return fmt.Errorf("commit completion request %s/%d/%d: %w", message.Topic, message.Partition, message.Offset, err)
+		}
+	}
+
+	return nil
+}
+
+// commitProcessed повторяет только подтверждение того же offset, не генерацию PDF.
+// Пока координатор меняется, следующий offset не читается. Ошибки полномочий
+// и потеря поколения передаются владельцу воркера, а не маскируются ретраями.
+func (w *Worker) commitProcessed(ctx context.Context, message kafka.Message) error {
+	const (
+		attemptTimeout = 10 * time.Second
+		maxDelay       = 5 * time.Second
+	)
+
+	delay := 250 * time.Millisecond
+
+	for ctx.Err() == nil {
+		attempt, cancel := context.WithTimeout(ctx, attemptTimeout)
+		err := w.reader.CommitMessages(attempt, message)
+		cancel()
+
+		if err == nil {
+			return nil
 		}
 
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		if !retryableBrokerError(err) {
+			return err
+		}
+
+		w.logger.Warn(
+			"retry completion offset commit",
+			zap.String("topic", message.Topic),
+			zap.Int("partition", message.Partition),
+			zap.Int64("offset", message.Offset),
+			zap.Duration("retry_in", delay),
+			zap.Error(err),
+		)
+
+		if !waitForRetry(ctx, delay) {
+			break
+		}
+
+		delay = min(2*delay, maxDelay)
+	}
+
+	return ctx.Err()
+}
+
+func retryableBrokerError(err error) bool {
+	var writes kafka.WriteErrors
+
+	if errors.As(err, &writes) {
+		hasError := false
+
+		for _, cause := range writes {
+			if cause == nil {
+				continue
+			}
+
+			if !retryableBrokerError(cause) {
+				return false
+			}
+
+			hasError = true
+		}
+
+		return hasError
+	}
+
+	var brokerErr kafka.Error
+
+	if errors.As(err, &brokerErr) {
+		return brokerErr.Temporary()
+	}
+
+	var netErr net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE) ||
+		errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func waitForRetry(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return ctx.Err() == nil
 	}
 }
 
@@ -140,6 +258,11 @@ func (w *Worker) handle(ctx context.Context, message kafka.Message) (err error) 
 	}
 
 	result, processErr := w.processor.Process(ctx, input)
+
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
 	eventType, payload := resultEvent(input, result, processErr)
 
 	if processErr != nil {
@@ -193,6 +316,10 @@ func (w *Worker) handleCompensation(ctx context.Context, message kafka.Message) 
 	}
 
 	if err := w.processor.Compensate(ctx, input); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
 		eventType = "ticket.completion_report.compensation_failed.v1"
 		payload["error"] = truncate(err.Error(), 2000)
 		w.logger.Error(
@@ -217,16 +344,41 @@ func (w *Worker) publishDLQ(ctx context.Context, message kafka.Message, processE
 		Value: []byte(truncate(processErr.Error(), 1000)),
 	})
 
-	return telemetry.WriteKafka(ctx, w.writer, kafka.Message{
+	deadLetter := kafka.Message{
 		Topic:   w.requestTopic + ".dlq",
 		Key:     message.Key,
 		Value:   message.Value,
 		Headers: headers,
 		Time:    time.Now().UTC(),
-	})
+	}
+
+	for ctx.Err() == nil {
+		err := w.writer.writeMessage(ctx, deadLetter)
+
+		if err == nil || !retryableBrokerError(err) {
+			return err
+		}
+
+		w.logger.Warn(
+			"retry completion dead letter publication",
+			zap.Int("partition", message.Partition),
+			zap.Int64("offset", message.Offset),
+			zap.Error(err),
+		)
+
+		if !waitForRetry(ctx, time.Second) {
+			break
+		}
+	}
+
+	return ctx.Err()
 }
 
 func (w *Worker) publish(ctx context.Context, topic, eventType, key string, payload any, headers []kafka.Header) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
 	value, err := json.Marshal(payload)
 
 	if err != nil {
@@ -245,9 +397,7 @@ func (w *Worker) publish(ctx context.Context, topic, eventType, key string, payl
 		Time:    time.Now().UTC(),
 	}
 
-	return publishResult(ctx, message, w.logger, func(ctx context.Context, msg kafka.Message) error {
-		return telemetry.WriteKafka(ctx, w.writer, msg)
-	})
+	return publishResult(ctx, message, w.logger, w.writer.writeMessage)
 }
 
 // publishResult повторяет тот же event_id до подтверждения или отмены контекста.

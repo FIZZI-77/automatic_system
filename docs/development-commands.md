@@ -163,6 +163,33 @@ Deployment; после продвижения Flagger журналы primary д�
 policy. Параметры `ResetData` и `ResetSecrets` HA-скрипта намеренно не включены
 в обычное развёртывание.
 
+## Обновление токенов
+
+Запускайте команды по одной из корня проекта. Введите новое значение в скрытом
+приглашении. Для просмотра команды без запроса токена добавьте `DRY_RUN=1`.
+
+| Команда | Где обновляется значение |
+| --- | --- |
+| `make runner-token` | GitHub PAT раннера в `arc-runners/github-runner-secret`, поле `github_token` |
+| `make ghcr-token` | `GHCR_PULL_TOKEN` в GitHub Actions, окружение `development` |
+| `make ghcr-token ENV=prod` | `GHCR_PULL_TOKEN` в GitHub Actions, окружение `production` |
+| `make report-token` | `REPORT_INTERNAL_TOKEN` для API Gateway, Report Service и File Service |
+| `make transponder-token` | `TRANSPONDER_API_KEY` для Location Service и симуляторов |
+
+Для `ghcr-token` нужен GitHub CLI (`gh auth login`) с доступом к секретам
+окружения текущего репозитория. Следующий деплой с этим секретом обновит
+`ghcr-pull`. Шаг выполняется только для приватных образов с заданным токеном.
+
+Команды Kubernetes проверяют текущий контекст (по умолчанию `docker-desktop`).
+Для другого кластера явно укажите `CONTEXT=...`. Команды `report-token` и
+`transponder-token` меняют одно поле в `automatic-system/runtime-secrets`.
+Flagger отслеживает этот секрет и обновляет основные реплики после проверки.
+При отдельном запуске симуляторов перезапустите их с тем же ключом.
+Для обычного локального развёртывания синхронизируйте значение с
+`k8s/overlays/local/secrets/runtime.env`, для Compose — с `.env`.
+В production источником служит полный `RUNTIME_ENV_B64` в GitHub Actions,
+который CI применяет при каждом деплое.
+
 ## Данные, нагрузка и документация
 
 ```powershell

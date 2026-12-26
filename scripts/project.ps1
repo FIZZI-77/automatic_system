@@ -90,6 +90,10 @@ $descriptions = [ordered]@{
     'flux-install' = 'Install Flux controllers without enabling Git sync'
     'flux-sync' = 'Install Flux and enable existing local HA Git sync'
     'flux-status' = 'Show Flux sources, kustomizations and Helm releases'
+    'runner-token' = 'Update the GitHub Actions runner PAT using a hidden prompt'
+    'ghcr-token' = 'Update GHCR_PULL_TOKEN in GitHub Actions (ENV=dev or prod)'
+    'report-token' = 'Update REPORT_INTERNAL_TOKEN in Kubernetes runtime-secrets'
+    'transponder-token' = 'Update TRANSPONDER_API_KEY in Kubernetes runtime-secrets'
     observability = 'Open existing public observability URL in browser'
     'observability-password' = 'Set Basic Auth password using hidden prompt'
     'pgadmin-setup' = 'Install/configure pgAdmin using existing script'
@@ -375,6 +379,20 @@ function Invoke-Task([string]$Name) {
         'flux-install' { Show-ClusterTarget; Invoke-Script 'k8s/scripts/install-flux.ps1' }
         'flux-sync' { Require-Namespace 'automatic-system'; Show-ClusterTarget; Invoke-Script 'k8s/scripts/install-flux.ps1' @{ ConfigureLocalHASync = $true } }
         'flux-status' { Show-ClusterTarget; Invoke-Tool 'kubectl' @('-n', 'flux-system', 'get', 'gitrepositories,kustomizations,helmreleases') }
+        { $_ -in @('runner-token', 'report-token', 'transponder-token') } {
+            if ($Name -eq 'runner-token') { Require-Namespace 'arc-runners' }
+            else { Require-Namespace 'automatic-system' }
+            Show-ClusterTarget
+            Invoke-Script 'k8s/scripts/update-cluster-token.ps1' @{ Task = $Name; Context = Get-Option 'CONTEXT' 'docker-desktop' }
+        }
+        'ghcr-token' {
+            $githubEnvironment = switch ($environment) {
+                'dev' { 'development' }
+                'prod' { 'production' }
+                default { throw 'ghcr-token requires ENV=dev or ENV=prod' }
+            }
+            Invoke-Tool 'gh' @('secret', 'set', 'GHCR_PULL_TOKEN', '--env', $githubEnvironment)
+        }
         'observability' { Invoke-Script 'k8s/scripts/open-observability.ps1' @{ PublicUrl = Get-Option 'PUBLIC_URL' 'https://fizzi.tail2c9430.ts.net' } }
         'observability-password' { Show-ClusterTarget; Invoke-Script 'k8s/scripts/set-observability-password.ps1' @{ Username = Get-Option 'USERNAME' 'admin' } }
         'pgadmin-setup' { Show-ClusterTarget; Invoke-Script 'k8s/scripts/setup-pgadmin.ps1' @{ Namespace = $namespace } }

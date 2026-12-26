@@ -1,1 +1,5 @@
-export { ReportsPage } from "./ui/reports-page";
+export {
+  ReportsPage,
+  type GeneratedReport,
+  type TicketReportExample,
+} from "./ui/reports-page";

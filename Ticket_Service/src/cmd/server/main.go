@@ -14,6 +14,7 @@ import (
 
 	ticketv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/ticket/v1"
 	"github.com/joho/godotenv"
+	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
@@ -111,6 +112,19 @@ func main() {
 	startReportConsumer(writeDB, dependencies, logger)
 	startCompletionSaga(writeDB, dependencies, logger)
 	startTicketRetention(writeDB, dependencies, logger)
+
+	if envBool("TICKET_STATUS_SNAPSHOT_ENABLED", true) {
+		stopStatusSnapshot, err := telemetryProviders.StartTicketStatusSnapshot(writeDB, logger)
+
+		if err != nil {
+			logger.Warn("failed to start ticket status snapshot", zap.Error(err))
+		} else {
+			dependencies.Add("ticket status snapshot", func() error {
+				stopStatusSnapshot()
+				return nil
+			})
+		}
+	}
 
 	grpcPort := os.Getenv("GRPC_PORT")
 

@@ -211,3 +211,144 @@ for (const theme of ["light", "dark"]) {
     await section.screenshot({ path: testInfo.outputPath(`analytics-mobile-${theme}.png`) });
   });
 }
+
+test("Демо: автоназначение учитывает департамент и доступность бригады", async ({ page }) => {
+  await openDemo(page);
+  await navigate(page, "Заявки");
+  const dialog = page.getByRole("dialog");
+  const noBrigade = page.getByText("В этом департаменте нет свободных бригад");
+  const dismissNotice = page.getByRole("button", { name: "Закрыть уведомление" });
+  await page.locator(".work-ticket-list").getByText("Яма на дороге").click();
+  await dialog.getByText("Назначить автоматически").click();
+  await expect(noBrigade).toBeVisible();
+  await dismissNotice.click();
+  await expect(dialog.getByText("Новая", { exact: true }).first()).toBeVisible();
+  await dialog.getByRole("button", { name: "Закрыть" }).click();
+
+  await page.locator(".work-ticket-list").getByText("Упавшее дерево").click();
+  await dialog.getByRole("button", { name: "Изменить данные заявки" }).click();
+  const priority = dialog.getByLabel("Приоритет");
+  await expect(priority).toHaveValue("HIGH");
+  await expect(priority.locator("option:checked")).toHaveText("Высокий");
+  await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+  await expect(dialog.locator('select option[value="b-14"]')).toHaveCount(0);
+  await dialog.getByText("Назначить автоматически").click();
+  await expect(noBrigade).toBeVisible();
+  await dismissNotice.click();
+  await expect(dialog.getByText("Новая", { exact: true }).first()).toBeVisible();
+  await dialog.getByRole("button", { name: "Закрыть" }).click();
+
+  await page.locator(".work-ticket-list").getByText("Повреждение водопровода").click();
+  await dialog.getByLabel("Причина отмены").fill("Остановить работы на тестовом стенде");
+  await dialog.getByRole("button", { name: "Отменить заявку" }).click();
+  await expect(dialog.getByText("Отменена", { exact: true }).first()).toBeVisible();
+  await dismissNotice.click();
+  await dialog.getByRole("button", { name: "Закрыть" }).click();
+
+  await page.locator(".work-ticket-list").getByText("Упавшее дерево").click();
+  await dialog.getByText("Назначить автоматически").click();
+  await expect(dialog.getByText("Назначена", { exact: true }).first()).toBeVisible();
+  await expect(dialog.locator("select")).toHaveValue("b-14");
+});
+
+test("Демо: аналитический отчёт появляется в списке с выбранным форматом", async ({ page }) => {
+  await openDemo(page);
+  await navigate(page, "Отчёты");
+  const form = page.locator(".report-builder");
+  await form.getByLabel("Название").fill("Проверка CSV");
+  await form.getByLabel("Формат").selectOption("csv");
+  await form.getByRole("button", { name: "Сформировать полный отчёт" }).click();
+  const row = page.locator(".report-table article").filter({ hasText: "Проверка CSV" });
+  await expect(row).toContainText("CSV");
+  await expect(row).toContainText("Пример");
+  await expect(row.getByRole("button", { name: "Скачать" })).toHaveCount(0);
+  await page.locator(".report-history-head input").fill("Несуществующее название");
+  await expect(row).toHaveCount(0);
+  await page.locator(".report-history-head button").click();
+  await expect(row).toBeVisible();
+  await navigate(page, "Аудит");
+  await navigate(page, "Отчёты");
+  await expect(row).toBeVisible();
+});
+
+test("Демо: пример акта по заявке остаётся после перехода в другой раздел", async ({ page }) => {
+  await openDemo(page);
+  await navigate(page, "Отчёты");
+  await page.getByRole("button", { name: "По заявке", exact: true }).click();
+  const form = page.locator(".ticket-report-builder");
+  await form.getByLabel("Заявка").selectOption("inc-1042");
+  await form.getByLabel("Что было выполнено").fill("Восстановлен участок водопровода");
+  await form.getByRole("button", { name: "Сформировать по заявке" }).click();
+
+  const row = page.locator(".ticket-artifacts article").filter({
+    hasText: "Повреждение водопровода",
+  });
+  await expect(row).toContainText("PDF доступен после входа");
+  await expect(row.getByRole("button", { name: "Скачать PDF" })).toHaveCount(0);
+  await navigate(page, "Аудит");
+  await navigate(page, "Отчёты");
+  await expect(row).toBeVisible();
+
+  await page.locator(".demo-bar").getByRole("button", { name: "Диспетчер", exact: true }).click();
+  await navigate(page, "Отчёты");
+  await expect(row).toHaveCount(0);
+  await page.locator(".demo-bar").getByRole("button", { name: "Администратор", exact: true }).click();
+  await navigate(page, "Отчёты");
+  await expect(row).toBeVisible();
+});
+
+test("Демо: фильтр SLA и сводка учитывают статусы заявок", async ({ page }) => {
+  await openDemo(page, "Диспетчер");
+  await navigate(page, "Инциденты");
+  await page.locator(".work-ticket-list").getByText("Яма на дороге").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Причина отмены").fill("Проверка отмены в демо");
+  await dialog.getByRole("button", { name: "Отменить заявку" }).click();
+  await expect(dialog.getByText("Отменена", { exact: true }).first()).toBeVisible();
+  await dialog.getByRole("button", { name: "Закрыть" }).click();
+  await navigate(page, "SLA");
+  const state = page.getByRole("combobox", { name: "Статус", exact: true });
+  await state.selectOption("ACTIVE");
+  const rows = page.locator(".sla-table > button");
+  await expect(rows).toHaveCount(3);
+  await expect(page.locator(".sla-summary article").last().locator("b")).toHaveText("3");
+  await state.selectOption("CANCELLED");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Яма на дороге");
+  await expect(page.locator(".sla-summary article").last().locator("b")).toHaveText("0");
+  await state.selectOption("COMPLETED");
+  await expect(rows).toHaveCount(0);
+  await expect(page.locator(".sla-table [role=status]")).toBeVisible();
+  await expect(page.locator(".sla-summary article").last().locator("b")).toHaveText("0");
+});
+
+test("Демо: риск, состояние, поиск и сброс в реестре объектов", async ({ page }) => {
+  await openDemo(page);
+  await navigate(page, "Инфраструктура");
+  const registry = page.locator(".asset-page");
+  await registry.getByRole("combobox", { name: "Риск", exact: true }).selectOption("HIGH");
+  await expect(registry.locator(".ops-grid > button")).toHaveCount(1);
+  await expect(registry.getByText("1 объект", { exact: true })).toBeVisible();
+  await registry.getByRole("button", { name: /Пожарный гидрант №77/ }).click();
+  await expect(registry.locator(".asset-detail").getByRole("combobox", { name: "Состояние" })).toHaveValue("DAMAGED");
+  await registry.getByPlaceholder(/название, тип или адрес/).fill("гидрант");
+  await registry.getByRole("button", { name: "Сбросить" }).click();
+  await expect(registry.getByPlaceholder(/название, тип или адрес/)).toHaveValue("");
+  await expect(registry.getByText("3 объекта", { exact: true })).toBeVisible();
+  await registry.getByRole("combobox", { name: "Состояние", exact: true }).selectOption("ACTIVE");
+  await expect(registry.locator(".ops-grid > button")).toHaveCount(1);
+});
+
+test("Уведомления жителя помещаются в узкий экран", async ({ page }) => {
+  await openDemo(page, "Житель");
+  await navigate(page, "Уведомления");
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const dimensions = await page.evaluate(() => ({
+      page: document.documentElement.scrollWidth,
+      available: document.documentElement.clientWidth,
+    }));
+    expect(dimensions.page).toBeLessThanOrEqual(dimensions.available);
+    await expect(page.getByRole("button", { name: "Открыть профиль" })).toBeInViewport({ ratio: 1 });
+  }
+});

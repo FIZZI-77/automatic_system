@@ -2,7 +2,7 @@
 
 /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { api, type Session } from "@/shared/api";
 import { config } from "@/shared/config";
@@ -13,7 +13,15 @@ import type { Ticket, Category } from "@/entities/ticket";
 import type { Notice } from "@/shared/ui";
 import type { Department } from "@/entities/department";
 
-type GeneratedReport = {
+const demoReport = {
+  id: "demo-report",
+  name: "Сводка обращений",
+  type: "TICKET_OVERVIEW",
+  format: "PDF",
+  status: "DEMO",
+};
+
+export type GeneratedReport = {
   id: string;
   name: string;
   type: string | number;
@@ -21,6 +29,12 @@ type GeneratedReport = {
   status: string | number;
   error?: string;
   created_at?: string;
+};
+
+export type TicketReportExample = {
+  id: string;
+  name: string;
+  ticketTitle: string;
 };
 
 const reportTypes = [
@@ -49,11 +63,19 @@ function reportEnum(value: string | number, labels: string[]): string {
 export function ReportsPage({
   session,
   tickets,
+  examples,
+  onExample,
+  ticketExamples,
+  onTicketExample,
   role,
   onNotice,
 }: {
   session: Session;
   tickets: Ticket[];
+  examples: GeneratedReport[];
+  onExample: (report: GeneratedReport) => void;
+  ticketExamples: TicketReportExample[];
+  onTicketExample: (report: TicketReportExample) => void;
   role: Role;
   onNotice: Notice;
 }) {
@@ -73,60 +95,59 @@ export function ReportsPage({
   const reportAttempt = useRef<{ signature: string; key: string }>(undefined);
   const [departments, setDepartments] = useState<Department[]>([]),
     [categories, setCategories] = useState<Category[]>([]);
-  const [ticketArtifacts, setTicketArtifacts] = useState<
-    Array<{
-      file_id: string;
-      name: string;
-      ticket_id: string;
-      ticket_title: string;
-    }>
-  >([]);
   const activeTickets = tickets.filter((ticket) =>
     ["ASSIGNED", "IN_PROGRESS"].includes(ticket.status) && !["REPORT", "SUMMARY"].includes(ticket.dispatch_kind || ""),
   );
 
-  async function load() {
-    if (demo) {
-      setItems([
-        {
-          id: "demo-report",
-          name: "Сводка обращений",
-          type: "TICKET_OVERVIEW",
-          format: "PDF",
-          status: "COMPLETED",
-        },
-      ]);
-      return;
-    }
-    try {
-      const result = await api<{ reports: GeneratedReport[] }>(
-        config.endpoints.reportsList,
-        {
-          limit: 100,
-          offset: 0,
-          ...(statusFilter ? { status: statusFilter.toLowerCase() } : {}),
-        },
-        "GET",
-        session.accessToken,
-      );
-      setItems(
-        (result.reports || []).map((item) => ({
+  const [listRevision, setListRevision] = useState(0);
+  const scope = useRef<AbortController | null>(null);
+
+  // Результат действия принадлежит роли и сессии, в которой его начали.
+  useLayoutEffect(() => {
+    const current = new AbortController();
+    scope.current = current;
+    setBusy(false);
+    return () => current.abort();
+  }, [role, session.accessToken, session.user?.user_id, scopeDepartment]);
+
+  // При смене фильтра отменяем старый GET. Даже если ответ пришёл одновременно
+  // с отменой, он не должен перезаписать список или показать устаревшую ошибку.
+  useLayoutEffect(() => {
+    setItems([]);
+    if (demo || role === "worker") return;
+
+    const request = new AbortController();
+    async function readReports() {
+      try {
+        const result = await api<{ reports: GeneratedReport[] }>(
+          config.endpoints.reportsList,
+          {
+            limit: 100,
+            offset: 0,
+            ...(statusFilter ? { status: statusFilter.toLowerCase() } : {}),
+          },
+          "GET",
+          session.accessToken,
+          { signal: request.signal },
+        );
+        if (request.signal.aborted) return;
+
+        setItems((result.reports || []).map((item) => ({
           ...item,
           type: reportEnum(item.type, reportTypes),
           format: reportEnum(item.format, reportFormats),
           status: reportEnum(item.status, reportStatuses),
-        })),
-      );
-    } catch (error) {
-      setItems([]);
-      onNotice(
-        error instanceof Error ? error.message : "Не удалось загрузить отчёты",
-      );
+        })));
+      } catch (error) {
+        if (!request.signal.aborted) {
+          onNotice(error instanceof Error ? error.message : "Не удалось загрузить отчёты");
+        }
+      }
     }
-  }
-  useEffect(() => {
-    if (role !== "worker") void load();
-  }, [demo, role, session.accessToken, statusFilter]);
+
+    void readReports();
+    return () => request.abort();
+  }, [demo, role, session.accessToken, session.user?.user_id, scopeDepartment, statusFilter, listRevision, onNotice]);
   useEffect(() => {
     if (role === "worker") return;
     if (demo) {
@@ -142,6 +163,7 @@ export function ReportsPage({
       ]);
       return;
     }
+    const requestScope = scope.current?.signal;
     let active = true;
     Promise.all([
       api<{ departments: Department[] }>(
@@ -158,7 +180,7 @@ export function ReportsPage({
       ),
     ])
       .then(([departmentResult, categoryResult]) => {
-        if (active) {
+        if (active && !requestScope?.aborted) {
           setDepartments(
             (departmentResult.departments || []).filter(
               (item) => !scopeDepartment || item.id === scopeDepartment,
@@ -168,7 +190,7 @@ export function ReportsPage({
         }
       })
       .catch((error) => {
-        if (active)
+        if (active && !requestScope?.aborted)
           onNotice(
             error instanceof Error
               ? error.message
@@ -178,7 +200,7 @@ export function ReportsPage({
     return () => {
       active = false;
     };
-  }, [demo, onNotice, role, scopeDepartment, session.accessToken]);
+  }, [demo, onNotice, role, scopeDepartment, session.accessToken, session.user?.user_id]);
 
   async function createFull(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -200,30 +222,47 @@ export function ReportsPage({
         ? { priority: String(form.get("priority")) }
         : {}),
     };
+    const owner = scope.current?.signal;
+    if (!owner || owner.aborted) return;
     setBusy(true);
     try {
-      if (!demo)
-        await api(
-          config.endpoints.reportsCreate,
-          {
-            name: String(form.get("name")),
-            type: String(form.get("type")),
-            format: String(form.get("format")),
-            filter,
-          },
-          "POST",
-          session.accessToken,
-        );
+      if (demo) {
+        const preview = {
+          id: crypto.randomUUID(),
+          name: String(form.get("name")),
+          type: String(form.get("type")).toUpperCase(),
+          format: String(form.get("format")).toUpperCase(),
+          status: "DEMO",
+        };
+        onExample(preview);
+        setStatusFilter("");
+        setReportQuery("");
+        onNotice("Пример добавлен в список. Для создания файла войдите в систему.");
+        return;
+      }
+      await api(
+        config.endpoints.reportsCreate,
+        {
+          name: String(form.get("name")),
+          type: String(form.get("type")),
+          format: String(form.get("format")),
+          filter,
+        },
+        "POST",
+        session.accessToken,
+      );
+      if (owner.aborted) return;
       onNotice("Полный аналитический отчёт поставлен в очередь");
-      await load();
+      setListRevision((revision) => revision + 1);
     } catch (error) {
+      if (owner.aborted) return;
       onNotice(
         error instanceof Error
           ? error.message
           : "Не удалось создать полный отчёт",
       );
     } finally {
-      setBusy(false);
+      if (!owner.aborted) setBusy(false);
     }
   }
 
@@ -238,19 +277,18 @@ export function ReportsPage({
       onNotice("Выберите заявку");
       return;
     }
+    const owner = scope.current?.signal;
+    if (!owner || owner.aborted) return;
     setBusy(true);
     try {
       const fileIds = demo ? [] : await uploadAttachments(files, session.accessToken, confirmed.current);
+      if (owner.aborted) return;
       if (demo) {
-        setTicketArtifacts((current) => [
-          {
-            file_id: "demo-ticket-report-" + Date.now(),
-            name: "Отчёт " + ticket.id + ".pdf",
-            ticket_id: ticket.id,
-            ticket_title: ticket.title,
-          },
-          ...current,
-        ]);
+        onTicketExample({
+          id: crypto.randomUUID(),
+          name: "Отчёт " + ticket.id + ".pdf",
+          ticketTitle: ticket.title,
+        });
       } else {
         const signature = JSON.stringify([ticket.id, description, fileIds]);
         if (reportAttempt.current?.signature !== signature) reportAttempt.current = { signature, key: crypto.randomUUID() };
@@ -262,25 +300,27 @@ export function ReportsPage({
           { idempotencyKey: reportAttempt.current.key },
         );
       }
+      if (owner.aborted) return;
       setFiles([]);
       setDraftTicketID("");
       reportAttempt.current = undefined;
       formElement.reset();
       onNotice(
         demo
-          ? "PDF по заявке «" + ticket.title + "» сформирован"
+          ? "Пример акта по заявке «" + ticket.title + "» добавлен. Скачать PDF можно после входа"
           : "Акт по заявке «" +
               ticket.title +
               "» поставлен в очередь. PDF появится в карточке заявки после обработки",
       );
     } catch (error) {
+      if (owner.aborted) return;
       onNotice(
         error instanceof Error
           ? error.message
           : "Не удалось сформировать отчёт по заявке",
       );
     } finally {
-      setBusy(false);
+      if (!owner.aborted) setBusy(false);
     }
   }
 
@@ -292,52 +332,42 @@ export function ReportsPage({
       onNotice("Действие доступно после входа");
       return;
     }
-    if (kind === "download") {
-      const result = await api<{ download_url: string }>(
-        config.endpoints.reportsDownload,
-        { report_id: item.id },
-        "GET",
-        session.accessToken,
-      );
-      window.open(result.download_url, "_blank", "noopener,noreferrer");
-    } else {
-      await api(
-        kind === "retry"
-          ? config.endpoints.reportsRetry
-          : config.endpoints.reportsCancel,
-        { report_id: item.id },
-        "POST",
-        session.accessToken,
-      );
-      await load();
-    }
-  }
-  async function downloadTicketArtifact(fileId: string) {
-    if (demo) {
-      onNotice("Скачивание доступно после входа");
-      return;
-    }
+    const owner = scope.current?.signal;
+    if (!owner || owner.aborted) return;
+
     try {
-      const result = await api<{ download_url: string }>(
-        config.endpoints.filesDownload,
-        { file_id: fileId },
-        "GET",
-        session.accessToken,
-      );
-      window.open(result.download_url, "_blank", "noopener,noreferrer");
+      if (kind === "download") {
+        const result = await api<{ download_url: string }>(
+          config.endpoints.reportsDownload,
+          { report_id: item.id },
+          "GET",
+          session.accessToken,
+          { signal: owner },
+        );
+        if (!owner.aborted) window.open(result.download_url, "_blank", "noopener,noreferrer");
+      } else {
+        await api(
+          kind === "retry" ? config.endpoints.reportsRetry : config.endpoints.reportsCancel,
+          { report_id: item.id },
+          "POST",
+          session.accessToken,
+        );
+        if (!owner.aborted) setListRevision((revision) => revision + 1);
+      }
     } catch (error) {
-      onNotice(
-        error instanceof Error ? error.message : "Не удалось скачать отчёт",
-      );
+      if (!owner.aborted) {
+        onNotice(error instanceof Error ? error.message : "Не удалось выполнить действие с отчётом");
+      }
     }
   }
 
+  const history = demo ? [...examples, demoReport] : items;
   const visibleItems = (
     demo && statusFilter
-      ? items.filter(
+      ? history.filter(
           (item) => String(item.status).toUpperCase() === statusFilter,
         )
-      : items
+      : history
   ).filter(
     (item) =>
       !reportQuery.trim() ||
@@ -452,16 +482,18 @@ export function ReportsPage({
               Приоритет
               <select name="priority">
                 <option value="">Все приоритеты</option>
-                <option>LOW</option>
-                <option>MEDIUM</option>
-                <option>HIGH</option>
-                <option>EMERGENCY</option>
+                <option value="LOW">Низкий</option>
+                <option value="MEDIUM">Средний</option>
+                <option value="HIGH">Высокий</option>
+                <option value="EMERGENCY">Экстренный</option>
               </select>
             </label>
           </div>
           <div className="report-submit">
             <small>
-              Если условия не выбраны, отчёт охватит все доступные данные.
+              {demo
+                ? "В демо можно проверить форму и увидеть пример в списке. Создание файлов доступно после входа."
+                : "Если условия не выбраны, отчёт охватит все доступные данные."}
             </small>
             <button className="primary" disabled={busy}>
               {busy ? "Формируем…" : "Сформировать полный отчёт"}
@@ -548,18 +580,16 @@ export function ReportsPage({
           </div>
         </form>
       )}
-      {ticketArtifacts.length > 0 && (
+      {demo && ticketExamples.length > 0 && (
         <div className="ticket-artifacts">
-          <h3>Сформированные отчёты по заявкам</h3>
-          {ticketArtifacts.map((item) => (
-            <article key={item.file_id}>
+          <h3>Примеры актов по заявкам</h3>
+          {ticketExamples.map((item) => (
+            <article key={item.id}>
               <div>
-                <b>{item.ticket_title}</b>
+                <b>{item.ticketTitle}</b>
                 <small>{item.name}</small>
               </div>
-              <button onClick={() => void downloadTicketArtifact(item.file_id)}>
-                Скачать PDF
-              </button>
+              <small>Демо · PDF доступен после входа</small>
             </article>
           ))}
         </div>
@@ -584,11 +614,11 @@ export function ReportsPage({
                   onChange={(event) => setStatusFilter(event.target.value)}
                 >
                   <option value="">Все</option>
-                  <option>PENDING</option>
-                  <option>PROCESSING</option>
-                  <option>COMPLETED</option>
-                  <option>FAILED</option>
-                  <option>CANCELED</option>
+                  {demo ? (
+                    <option value="DEMO">Пример</option>
+                  ) : (
+                    reportStatuses.slice(1).map((value) => <option key={value}>{value}</option>)
+                  )}
                 </select>
               </label>
               <button
@@ -610,7 +640,7 @@ export function ReportsPage({
                     {String(item.type)} · {String(item.format)}
                   </small>
                 </div>
-                <em>{String(item.status)}</em>
+                <em>{demo ? "Пример" : String(item.status)}</em>
                 <div>
                   {item.status === "COMPLETED" && (
                     <button onClick={() => action(item, "download")}>
