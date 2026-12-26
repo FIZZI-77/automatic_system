@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,17 +36,33 @@ func newTestApp(t *testing.T) *testApp {
 
 	ctx := context.Background()
 
-	container, err := postgres.Run(ctx,
-		"postgres:16-alpine",
+	// Явно выбранный Citus-образ прогоняет те же сценарии на распределённых таблицах.
+	citusImage := strings.TrimSpace(os.Getenv("TICKET_TEST_CITUS_IMAGE"))
+	image := "postgres:16-alpine"
+
+	if citusImage != "" {
+		image = citusImage
+	}
+
+	options := []testcontainers.ContainerCustomizer{
 		postgres.WithDatabase("ticket_test"),
 		postgres.WithUsername("test"),
 		postgres.WithPassword("test"),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).
-				WithStartupTimeout(60*time.Second),
+				WithStartupTimeout(60 * time.Second),
 		),
-	)
+	}
+
+	if citusImage != "" {
+		options = append(options,
+			testcontainers.WithEntrypoint("/usr/local/bin/docker-entrypoint.sh"),
+			testcontainers.WithCmd("postgres", "-c", "shared_preload_libraries=citus"),
+		)
+	}
+
+	container, err := postgres.Run(ctx, image, options...)
 
 	if err != nil {
 
@@ -82,6 +99,13 @@ func newTestApp(t *testing.T) *testApp {
 	waitForDB(t, ctx, db)
 	runGooseMigrations(t, db)
 
+	if citusImage != "" {
+		if err := configureTicketTestCitus(ctx, db); err != nil {
+			cleanup()
+			t.Fatalf("distribute ticket tables on disposable Citus: %v", err)
+		}
+	}
+
 	pool, err := pgxpool.New(ctx, connStr)
 
 	if err != nil {
@@ -109,6 +133,36 @@ func newTestApp(t *testing.T) *testApp {
 		service: service.NewService(repo, zap.NewNop()),
 		cleanup: cleanup,
 	}
+}
+
+// configureTicketTestCitus воспроизводит схему распределения Ticket на одном узле.
+func configureTicketTestCitus(ctx context.Context, db *sql.DB) error {
+	statements := []string{
+		"CREATE EXTENSION IF NOT EXISTS citus",
+		"SELECT citus_set_coordinator_host('localhost', 5432)",
+		"SELECT citus_set_node_property('localhost', 5432, 'shouldhaveshards', true)",
+		"ALTER TABLE tickets DROP CONSTRAINT tickets_category_id_fkey",
+		"ALTER TABLE ticket_status_history DROP CONSTRAINT ticket_status_history_ticket_fkey",
+		"ALTER TABLE ticket_reports DROP CONSTRAINT ticket_reports_ticket_fkey",
+		"ALTER TABLE ticket_report_files DROP CONSTRAINT ticket_report_files_report_fkey",
+		"SELECT create_reference_table('ticket_categories')",
+		"SELECT create_distributed_table('tickets', 'department_id')",
+		"SELECT create_distributed_table('ticket_status_history', 'department_id', colocate_with => 'tickets')",
+		"SELECT create_distributed_table('ticket_reports', 'department_id', colocate_with => 'tickets')",
+		"SELECT create_distributed_table('ticket_report_files', 'department_id', colocate_with => 'tickets')",
+		"ALTER TABLE tickets ADD CONSTRAINT tickets_category_id_fkey FOREIGN KEY (category_id) REFERENCES ticket_categories(id)",
+		"ALTER TABLE ticket_status_history ADD CONSTRAINT ticket_status_history_ticket_fkey FOREIGN KEY (department_id, ticket_id) REFERENCES tickets(department_id, id) ON DELETE CASCADE",
+		"ALTER TABLE ticket_reports ADD CONSTRAINT ticket_reports_ticket_fkey FOREIGN KEY (department_id, ticket_id) REFERENCES tickets(department_id, id) ON DELETE CASCADE",
+		"ALTER TABLE ticket_report_files ADD CONSTRAINT ticket_report_files_report_fkey FOREIGN KEY (department_id, report_id) REFERENCES ticket_reports(department_id, id) ON DELETE CASCADE",
+	}
+
+	for _, statement := range statements {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("%s: %w", statement, err)
+		}
+	}
+
+	return nil
 }
 
 func runGooseMigrations(t *testing.T, db *sql.DB) {

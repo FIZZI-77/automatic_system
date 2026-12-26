@@ -2,6 +2,7 @@ package integration
 
 import (
 	"testing"
+	"time"
 
 	ticketv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/ticket/v1"
 	"github.com/google/uuid"
@@ -93,36 +94,70 @@ func createResidentReport(t *testing.T, client ticketv1.TicketServiceClient, own
 	return res
 }
 
-// assertReportOutcome сверяет состояние, историю и адресата события после фиксации транзакции.
+// assertReportOutcome сверяет состояние, единое время перехода и адресата события после коммита.
 func assertReportOutcome(t *testing.T, app *testApp, report *ticketv1.CreateRequestResponse, owner, actor uuid.UUID, want string) {
 	t.Helper()
 
-	const query = `
-		SELECT r.status, r.completed_at IS NOT NULL, r.canceled_at IS NOT NULL,
-		       (SELECT count(*) FROM ticket_status_history h
-		        WHERE h.ticket_id = r.id AND h.old_status = 'NEW' AND h.new_status = r.status AND h.changed_by = $2::uuid),
-		       (SELECT count(*) FROM outbox_events e
-		        WHERE e.aggregate_id = r.id AND e.event_type = 'ticket.report_settled'),
-		       (SELECT count(*) FROM outbox_events e
-		        WHERE e.aggregate_id = r.id AND e.event_type = 'ticket.report_settled'
-		          AND e.payload->>'user_id' = $3::text AND e.payload->>'actor_id' = ($2::uuid)::text
-		          AND e.payload->>'incident_id' = r.incident_id::text AND e.payload->>'status' = r.status)
-		FROM tickets r WHERE r.id = $1::uuid AND r.dispatch_kind = 'REPORT'`
+	ctx := t.Context()
+	requestID := report.GetRequest().GetId()
+	incidentID := report.GetIncident().GetId()
+
+	const reportQuery = `
+		SELECT status, updated_at, completed_at, canceled_at
+		FROM tickets
+		WHERE id = $1::uuid AND dispatch_kind = 'REPORT'`
 
 	var got string
-	var completed, canceled bool
-	var history, events, addressed int
-	err := app.db.QueryRow(t.Context(), query, report.GetRequest().GetId(), actor, owner.String()).Scan(
-		&got, &completed, &canceled, &history, &events, &addressed,
-	)
+	var settledAt, incidentAt time.Time
+	var completedAt, canceledAt *time.Time
+
+	err := app.db.QueryRow(ctx, reportQuery, requestID).Scan(&got, &settledAt, &completedAt, &canceledAt)
+
 	if err != nil {
 		t.Fatalf("read settled report: %v", err)
 	}
 
-	if got != want || completed != (want == "DONE") || canceled != (want == "CANCELED") {
-		t.Errorf("report status=%s completed=%t canceled=%t, want only %s", got, completed, canceled, want)
+	if got != want || (completedAt != nil) != (want == "DONE") || (canceledAt != nil) != (want == "CANCELED") {
+		t.Errorf("report status=%s completed=%v canceled=%v, want only %s", got, completedAt, canceledAt, want)
 	}
-	if history != 1 || events != 1 || addressed != 1 {
-		t.Errorf("transition history=%d settlement events=%d for correct recipient=%d, want 1 each", history, events, addressed)
+
+	if (completedAt != nil && !completedAt.Equal(settledAt)) || (canceledAt != nil && !canceledAt.Equal(settledAt)) {
+		t.Errorf("report completed=%v canceled=%v, want settlement time %v", completedAt, canceledAt, settledAt)
+	}
+
+	if err := app.db.QueryRow(ctx, "SELECT updated_at FROM tickets WHERE id = $1::uuid", incidentID).Scan(&incidentAt); err != nil {
+		t.Fatalf("read incident settlement time: %v", err)
+	}
+
+	if !incidentAt.Equal(settledAt) {
+		t.Errorf("report settlement time = %v, want incident time %v", settledAt, incidentAt)
+	}
+
+	const historyQuery = `
+		SELECT count(*), count(*) FILTER (WHERE created_at = $4::timestamp)
+		FROM ticket_status_history
+		WHERE ticket_id = $1::uuid AND old_status = 'NEW' AND new_status = $2 AND changed_by = $3`
+	var history, timedHistory int
+
+	if err := app.db.QueryRow(ctx, historyQuery, requestID, want, actor, settledAt).Scan(&history, &timedHistory); err != nil {
+		t.Fatalf("read settlement status history: %v", err)
+	}
+
+	const eventQuery = `
+		SELECT count(*), count(*) FILTER (
+			WHERE payload->>'user_id' = $2 AND payload->>'actor_id' = $3
+			  AND payload->>'incident_id' = $4 AND payload->>'status' = $5
+			  AND created_at = $6::timestamp AND (payload->>'occurred_at')::timestamptz::timestamp = created_at
+		)
+		FROM outbox_events
+		WHERE aggregate_id = $1::uuid AND event_type = 'ticket.report_settled'`
+	var events, addressed int
+
+	if err := app.db.QueryRow(ctx, eventQuery, requestID, owner.String(), actor.String(), incidentID, want, settledAt).Scan(&events, &addressed); err != nil {
+		t.Fatalf("read settlement outbox: %v", err)
+	}
+
+	if history != 1 || timedHistory != 1 || events != 1 || addressed != 1 {
+		t.Errorf("history=%d with settlement time=%d, events=%d addressed with settlement time=%d; want 1 each", history, timedHistory, events, addressed)
 	}
 }
