@@ -1,6 +1,6 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { gatewayUrl } from "./support/environment";
 import {
   bearer,
   createEphemeralAccount,
@@ -58,12 +58,12 @@ test.describe("Reports API: очередь, генерация, retry/cancel и 
   test("все report endpoints меняют ожидаемые строки и отдают артефакт", async ({
     request,
   }) => {
-    const post = async (
+    const callGateway = async (
       path: string,
       data: unknown = {},
       headers: Record<string, string> = {},
     ) => {
-      const response = await request.post(`${gatewayUrl}${path}`, {
+      const response = await gatewayRequest(request, path, {
         headers: { ...bearer(admin.token), ...headers },
         data,
       });
@@ -76,7 +76,7 @@ test.describe("Reports API: очередь, генерация, retry/cancel и 
     );
     expect(
       (
-        await post("/reports/create", {
+        await callGateway("/reports/create", {
           name: "x",
           type: "unknown",
           format: "txt",
@@ -86,7 +86,7 @@ test.describe("Reports API: очередь, генерация, retry/cancel и 
     expect(
       queryPlatformPostgres("report", "SELECT count(*) FROM reports"),
     ).toBe(before);
-    const created = await post("/reports/create", {
+    const created = await callGateway("/reports/create", {
       name: "Gateway E2E ticket overview",
       type: "ticket_overview",
       format: "csv",
@@ -97,12 +97,12 @@ test.describe("Reports API: очередь, генерация, retry/cancel и 
     reportIDs.push(generatedID);
     expect(
       (
-        await post("/reports/get", { report_id: generatedID })
+        await callGateway("/reports/get", { report_id: generatedID })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post("/reports/list", { limit: 100, offset: 0 })
+        await callGateway("/reports/list", { limit: 100, offset: 0 })
       ).response.status(),
     ).toBe(200);
     await expect
@@ -127,7 +127,7 @@ test.describe("Reports API: очередь, генерация, retry/cancel и 
         `SELECT status||'|'||resource_type||'|'||resource_id FROM files WHERE id='${fileID}'`,
       ),
     ).toBe(`LINKED|report|${generatedID}`);
-    const download = await post("/reports/download-url", {
+    const download = await callGateway("/reports/download-url", {
       report_id: generatedID,
     });
     expect(download.response.status(), JSON.stringify(download.body)).toBe(200);
@@ -136,12 +136,12 @@ test.describe("Reports API: очередь, генерация, retry/cancel и 
     expect((await artifact.body()).length).toBeGreaterThan(0);
     expect(
       (
-        await post("/reports/cancel", { report_id: generatedID })
+        await callGateway("/reports/cancel", { report_id: generatedID })
       ).response.status(),
     ).toBe(409);
     expect(
       (
-        await post("/reports/retry", { report_id: generatedID })
+        await callGateway("/reports/retry", { report_id: generatedID })
       ).response.status(),
     ).toBe(409);
     const pendingID = randomUUID();
@@ -150,7 +150,7 @@ test.describe("Reports API: очередь, генерация, retry/cancel и 
       "report",
       `INSERT INTO reports(id,requested_by,actor_roles,name,type,format,status,filter) VALUES('${pendingID}','${admin.userID}',ARRAY['admin'],'E2E cancel','TICKET_OVERVIEW','CSV','PENDING','{}')`,
     );
-    const cancelled = await post("/reports/cancel", { report_id: pendingID });
+    const cancelled = await callGateway("/reports/cancel", { report_id: pendingID });
     expect(cancelled.response.status(), JSON.stringify(cancelled.body)).toBe(
       200,
     );
@@ -166,7 +166,7 @@ test.describe("Reports API: очередь, генерация, retry/cancel и 
       "report",
       `INSERT INTO reports(id,requested_by,actor_roles,name,type,format,status,filter,error,attempts) VALUES('${failedID}','${admin.userID}',ARRAY['admin'],'E2E retry','TICKET_OVERVIEW','CSV','FAILED','{}','fixture failure',1)`,
     );
-    const retried = await post("/reports/retry", { report_id: failedID });
+    const retried = await callGateway("/reports/retry", { report_id: failedID });
     expect(retried.response.status(), JSON.stringify(retried.body)).toBe(200);
     await expect
       .poll(
@@ -183,7 +183,7 @@ test.describe("Reports API: очередь, генерация, retry/cancel и 
       `SELECT file_id FROM reports WHERE id='${failedID}'`,
     );
     generatedFileIDs.push(retryFileID);
-    const completion = await post(
+    const completion = await callGateway(
       "/reports/completion/create",
       {
         ticket_id: progressTicketID,
@@ -204,7 +204,7 @@ test.describe("Reports API: очередь, генерация, retry/cancel и 
     for (const generatedFileID of generatedFileIDs) {
       expect(
         (
-          await post("/files/delete", { file_id: generatedFileID })
+          await callGateway("/files/delete", { file_id: generatedFileID })
         ).response.status(),
       ).toBe(200);
       expect(

@@ -29,7 +29,9 @@ Asset Service может создавать заявку в Ticket Service пр�
 `applications.asset.criticalRiskTicket.enabled=false`. Для включения нужно
 задать существующую категорию заявки и системного requester-а:
 `applications.asset.criticalRiskTicket.categoryId` и
-`applications.asset.criticalRiskTicket.requesterId`.
+`applications.asset.criticalRiskTicket.requesterId`. При выключенной генерации
+не очищайте эти идентификаторы: они нужны для классификации старых заданий
+в истории Asset.
 
 ## Миграции
 

@@ -101,7 +101,8 @@ func (r *DepartmentRepoStruct) createDepartment(ctx context.Context, q Querier, 
 	return department, nil
 }
 
-// GetDepartmentByID читает ведомство по ID, включая архивное, из пула чтения.
+// GetDepartmentByID читает ведомство, включая архивное, с primary: при приёме
+// новых обращений отставание реплики не должно возвращать уже снятый статус ACTIVE.
 // Отсутствие записи возвращает как ошибку, оборачивающую ErrNotFound.
 func (r *DepartmentRepoStruct) GetDepartmentByID(ctx context.Context, id uuid.UUID) (*models.Department, error) {
 	const query = `
@@ -110,7 +111,7 @@ func (r *DepartmentRepoStruct) GetDepartmentByID(ctx context.Context, id uuid.UU
 		WHERE id = $1
 	`
 
-	department, err := scanDepartment(r.readPool.QueryRow(ctx, query, id))
+	department, err := scanDepartment(r.writePool.QueryRow(ctx, query, id))
 
 	if err != nil {
 		return nil, fmt.Errorf("repository: GetDepartmentByID(): %w", err)
@@ -222,6 +223,18 @@ func (r *DepartmentRepoStruct) UpdateDepartment(ctx context.Context, in *models.
 // Отсутствие даёт ErrNotFound, нарушение уникальности — ErrAlreadyExists;
 // nil поля сохраняют прежние значения.
 func (r *DepartmentRepoStruct) updateDepartment(ctx context.Context, q Querier, in *models.UpdateDepartmentInput) (*models.Department, error) {
+	const lockQuery = `SELECT id, name, description, status, created_at, updated_at
+		FROM departments WHERE id = $1 FOR UPDATE`
+	previous, err := scanDepartment(q.QueryRow(ctx, lockQuery, in.ID))
+	if err != nil {
+		return nil, fmt.Errorf("lock department: %w", err)
+	}
+
+	event := departmentChangeEvent(previous, in)
+	if event == "" {
+		return previous, nil
+	}
+
 	const query = `
 		UPDATE departments
 		SET
@@ -244,7 +257,7 @@ func (r *DepartmentRepoStruct) updateDepartment(ctx context.Context, q Querier, 
 		return nil, fmt.Errorf("repository: UpdateDepartment(): %w", err)
 	}
 
-	if err = insertOutboxEvent(ctx, q, "department", department.ID, "department.updated", department); err != nil {
+	if err = insertOutboxEvent(ctx, q, "department", department.ID, event, department); err != nil {
 		return nil, fmt.Errorf("repository: UpdateDepartment(): insert outbox event: %w", err)
 	}
 
@@ -278,26 +291,26 @@ func (r *DepartmentRepoStruct) DeleteDepartment(ctx context.Context, in *models.
 // deleteDepartment сохраняет ARCHIVED и событие department.archived через q.
 // Повторное архивирование допустимо; отсутствие ведомства даёт ErrNotFound.
 func (r *DepartmentRepoStruct) deleteDepartment(ctx context.Context, q Querier, in *models.DeleteDepartmentInput) (*models.Department, error) {
-	const query = `
-		UPDATE departments
-		SET
-			status = $1,
-			updated_at = now()
-		WHERE id = $2
-		RETURNING id, name, description, status, created_at, updated_at
-	`
+	archived := models.DepartmentStatusArchived
+	return r.updateDepartment(ctx, q, &models.UpdateDepartmentInput{ID: in.ID, Status: &archived})
+}
 
-	department, err := scanDepartment(q.QueryRow(ctx, query, models.DepartmentStatusArchived, in.ID))
+// departmentChangeEvent описывает переход, а не способ вызова. Повтор команды
+// без фактических изменений не трогает updated_at и не создаёт второе событие.
+func departmentChangeEvent(previous *models.Department, in *models.UpdateDepartmentInput) string {
+	if in.Status != nil && *in.Status != previous.Status {
+		if *in.Status == models.DepartmentStatusArchived {
+			return "department.archived"
+		}
 
-	if err != nil {
-		return nil, fmt.Errorf("repository: DeleteDepartment(): %w", err)
+		return "department.updated"
 	}
 
-	if err = insertOutboxEvent(ctx, q, "department", department.ID, "department.archived", department); err != nil {
-		return nil, fmt.Errorf("repository: DeleteDepartment(): insert outbox event: %w", err)
+	if in.Name != nil && *in.Name != previous.Name || in.Description != nil && *in.Description != previous.Description {
+		return "department.updated"
 	}
 
-	return department, nil
+	return ""
 }
 
 // scanDepartment читает ведомство из строки и заменяет pgx.ErrNoRows на ErrNotFound.

@@ -10,13 +10,17 @@ import (
 )
 
 type Config struct {
-	VehicleID      string
-	BrigadeID      string
-	DeviceID       string
-	TargetURL      string
-	APIKey         string
-	RouteFile      string
-	Interval       time.Duration
+	VehicleID string
+	BrigadeID string
+	DeviceID  string
+	TargetURL string
+	APIKey    string
+	RouteFile string
+	Interval  time.Duration
+	// ReplayStart задаёт UTC-время первого архивного измерения; пустое время включает реальный темп.
+	ReplayStart time.Time
+	// SequenceStart задаёт начальный счётчик конкретного устройства; ноль выбирает его по часам.
+	SequenceStart  uint64
 	RequestTimeout time.Duration
 	RetryCount     int
 	LoopRoute      bool
@@ -70,6 +74,24 @@ func LoadConfig() (Config, error) {
 
 	if cfg.AccuracyMeters < 0 {
 		return Config{}, errors.New("GPS_ACCURACY_METERS cannot be negative")
+	}
+
+	if value := strings.TrimSpace(os.Getenv("REPLAY_START")); value != "" {
+		start, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil || start.After(time.Now()) {
+			return Config{}, errors.New("REPLAY_START must be an RFC3339 timestamp in the past")
+		}
+
+		cfg.ReplayStart = start.UTC()
+	}
+
+	if value := strings.TrimSpace(os.Getenv("SEQUENCE_START")); value != "" {
+		start, err := strconv.ParseUint(value, 10, 63)
+		if err != nil || start == 0 {
+			return Config{}, errors.New("SEQUENCE_START must be a positive signed 64-bit integer")
+		}
+
+		cfg.SequenceStart = start
 	}
 
 	return cfg, nil

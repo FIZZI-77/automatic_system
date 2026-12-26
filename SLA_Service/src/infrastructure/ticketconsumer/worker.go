@@ -53,6 +53,8 @@ func (w *Worker) Close() error {
 }
 
 type payload struct {
+	DispatchKind string    `json:"dispatch_kind"`
+	OccurredAt   time.Time `json:"occurred_at"`
 	EventID      string    `json:"event_id"`
 	EventType    string    `json:"event_type"`
 	ID           string    `json:"id"`
@@ -85,66 +87,31 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 
 		messageCtx, span := telemetry.StartKafkaConsumer(ctx, m, w.group)
-		var p payload
+		event, relevant, parseErr := decodeTicketEvent(m)
+		if parseErr != nil {
+			telemetry.End(span, parseErr)
+			w.log.Error("invalid ticket event", zap.Error(parseErr))
 
-		if e = json.Unmarshal(m.Value, &p); e != nil {
-			telemetry.End(span, e)
-			w.log.Error("invalid ticket event", zap.Error(e))
-
-			if e = w.publishDLQ(messageCtx, m, e); e != nil {
-				return e
+			if err := w.publishDLQ(messageCtx, m, parseErr); err != nil {
+				return err
 			}
-
-			if e = w.reader.CommitMessages(ctx, m); e != nil {
-				return e
-			}
-
-			continue
-		}
-
-		if p.EventID == "" {
-			p.EventID = header(m, "event_id")
-		}
-
-		if p.EventType == "" {
-			p.EventType = header(m, "event_type")
-		}
-
-		if p.TicketID == "" {
-			p.TicketID = p.ID
-		}
-
-		tid, e1 := uuid.Parse(p.TicketID)
-		did, e2 := uuid.Parse(p.DepartmentID)
-		cid, e3 := uuid.Parse(p.CategoryID)
-
-		if e1 != nil || e2 != nil || e3 != nil {
-			identifierErr := fmt.Errorf("invalid ticket event identifiers: %w", errors.Join(e1, e2, e3))
-			telemetry.End(span, identifierErr)
-			w.log.Error("invalid ticket event identifiers")
-
-			if e = w.publishDLQ(messageCtx, m, identifierErr); e != nil {
-				return e
-			}
-
-			if e = w.reader.CommitMessages(ctx, m); e != nil {
-				return e
+			if err := w.reader.CommitMessages(ctx, m); err != nil {
+				return err
 			}
 
 			continue
 		}
 
-		event := models.TicketEvent{
-			EventID:      p.EventID,
-			EventType:    p.EventType,
-			TicketID:     tid,
-			DepartmentID: did,
-			CategoryID:   cid,
-			Priority:     models.Priority(strings.ToUpper(p.Priority)),
-			Status:       p.Status,
-			CreatedAt:    p.CreatedAt,
-			UpdatedAt:    p.UpdatedAt,
+		if !relevant {
+			if err := w.reader.CommitMessages(ctx, m); err != nil {
+				telemetry.End(span, err)
+				return err
+			}
+
+			telemetry.End(span, nil)
+			continue
 		}
+
 		e = retryCurrent(messageCtx, func() error { return w.s.Consume(messageCtx, event) }, func(attempt int, retryErr error) {
 			w.log.Error("ticket event processing failed; retrying current offset", zap.Int("attempt", attempt), zap.Int64("offset", m.Offset), zap.Error(retryErr))
 		})
@@ -161,6 +128,85 @@ func (w *Worker) Run(ctx context.Context) error {
 
 		telemetry.End(span, nil)
 	}
+}
+
+// decodeTicketEvent отделяет рабочие переходы от остальных сообщений общего топика.
+// Для закрытия известного таймера достаточно ID заявки: старое событие может
+// не содержать ведомство, категорию и данные для повторного подбора правила.
+func decodeTicketEvent(message kafka.Message) (models.TicketEvent, bool, error) {
+	var p payload
+	if err := json.Unmarshal(message.Value, &p); err != nil {
+		return models.TicketEvent{}, false, err
+	}
+
+	if p.EventType == "" {
+		p.EventType = header(message, "event_type")
+	}
+
+	switch p.EventType {
+	case "ticket.created", "ticket.updated", "ticket.assigned",
+		"ticket.status_changed", "ticket.completed", "ticket.canceled":
+		// Только эти события описывают жизненный цикл заявки.
+	case "":
+		return models.TicketEvent{}, false, errors.New("ticket event type is missing")
+	default:
+		return models.TicketEvent{}, false, nil
+	}
+
+	if p.EventID == "" {
+		p.EventID = header(message, "event_id")
+	}
+	if p.EventID == "" {
+		return models.TicketEvent{}, false, errors.New("ticket event ID is missing")
+	}
+
+	if p.TicketID == "" {
+		p.TicketID = p.ID
+	}
+
+	ticket, err := uuid.Parse(p.TicketID)
+	if err != nil || ticket == uuid.Nil {
+		return models.TicketEvent{}, false, fmt.Errorf("invalid ticket ID: %q", p.TicketID)
+	}
+
+	department, err := optionalEventUUID(p.DepartmentID)
+	if err != nil {
+		return models.TicketEvent{}, false, fmt.Errorf("department ID: %w", err)
+	}
+
+	category, err := optionalEventUUID(p.CategoryID)
+	if err != nil {
+		return models.TicketEvent{}, false, fmt.Errorf("category ID: %w", err)
+	}
+
+	updated := p.UpdatedAt
+	if !p.OccurredAt.IsZero() {
+		updated = p.OccurredAt
+	}
+
+	event := models.TicketEvent{
+		EventID:      p.EventID,
+		EventType:    p.EventType,
+		TicketID:     ticket,
+		DispatchKind: p.DispatchKind,
+		DepartmentID: department,
+		CategoryID:   category,
+		Priority:     models.Priority(strings.ToUpper(p.Priority)),
+		Status:       p.Status,
+		CreatedAt:    p.CreatedAt,
+		UpdatedAt:    updated,
+	}
+	return event, true, nil
+}
+
+// optionalEventUUID разрешает отсутствие критерия старого события,
+// но не считает некорректный переданный UUID отсутствующим.
+func optionalEventUUID(value string) (uuid.UUID, error) {
+	if value == "" {
+		return uuid.Nil, nil
+	}
+
+	return uuid.Parse(value)
 }
 
 func (w *Worker) publishDLQ(ctx context.Context, message kafka.Message, processErr error) error {

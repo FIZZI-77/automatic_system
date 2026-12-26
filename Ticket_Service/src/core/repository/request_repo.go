@@ -36,7 +36,8 @@ const ticketWithRelationColumns = `
 	ticket_type,
 	incident_id,
 	external_system_id,
-	external_id
+	external_id,
+	dispatch_kind
 `
 
 // CreateRequest сохраняет обращение и связывает его с подходящим активным инцидентом
@@ -94,6 +95,10 @@ func (t *TicketRepoStruct) CreateRequest(
 	}
 
 	duplicateMatched := incident != nil
+	incidentKind, childKind, err := in.ResolveDispatchKinds(incident)
+	if err != nil {
+		return nil, err
+	}
 
 	if incident == nil {
 		incident, err = t.insertRequestTicket(ctx, tx, requestTicketInsert{
@@ -102,6 +107,7 @@ func (t *TicketRepoStruct) CreateRequest(
 			CategoryID:   in.CategoryID,
 			UserID:       in.UserID,
 			Type:         models.TicketTypeIncident,
+			DispatchKind: incidentKind,
 			Title:        in.Title,
 			Description:  in.Description,
 			Priority:     in.Priority,
@@ -115,7 +121,7 @@ func (t *TicketRepoStruct) CreateRequest(
 			return nil, fmt.Errorf("repository: CreateRequest(): create incident: %w", err)
 		}
 
-		if err = t.recordCreatedTicket(ctx, tx, incident, "Incident created from request", true); err != nil {
+		if err = t.recordCreatedTicket(ctx, tx, incident, "Incident created from request", true, in.ActorUserID); err != nil {
 			return nil, fmt.Errorf("repository: CreateRequest(): record incident: %w", err)
 		}
 
@@ -127,6 +133,7 @@ func (t *TicketRepoStruct) CreateRequest(
 		CategoryID:       in.CategoryID,
 		UserID:           in.UserID,
 		Type:             models.TicketTypeRequest,
+		DispatchKind:     childKind,
 		IncidentID:       &incident.ID,
 		Title:            in.Title,
 		Description:      in.Description,
@@ -143,7 +150,7 @@ func (t *TicketRepoStruct) CreateRequest(
 		return nil, fmt.Errorf("repository: CreateRequest(): create request: %w", err)
 	}
 
-	if err = t.recordCreatedTicket(ctx, tx, request, "Request created and attached to incident", false); err != nil {
+	if err = t.recordCreatedTicket(ctx, tx, request, "Request created and attached to incident", false, in.ActorUserID); err != nil {
 		return nil, fmt.Errorf("repository: CreateRequest(): record request: %w", err)
 	}
 
@@ -281,6 +288,7 @@ func (t *TicketRepoStruct) findDuplicateIncident(
 		  AND ticket_type = 'INCIDENT'
 		  AND status IN ('NEW', 'ASSIGNED', 'IN_PROGRESS')
 		  AND created_at >= $3
+		  AND ($7::uuid IS NULL OR asset_id = $7)
 		  AND 2 * 6371000 * asin(
 			LEAST(1, sqrt(
 				power(sin(radians(latitude - $4) / 2), 2)
@@ -310,6 +318,7 @@ func (t *TicketRepoStruct) findDuplicateIncident(
 		in.Latitude,
 		in.Longitude,
 		models.DuplicateRadiusMeters,
+		in.AssetID,
 	)
 
 	incident, err := scanTicketWithRelation(row)
@@ -375,6 +384,7 @@ type requestTicketInsert struct {
 	CategoryID   uuid.UUID
 	UserID       uuid.UUID
 	Type         models.TicketType
+	DispatchKind models.DispatchKind
 	IncidentID   *uuid.UUID
 
 	Title       string
@@ -402,14 +412,14 @@ func (t *TicketRepoStruct) insertRequestTicket(
 			title, description, status, priority,
 			address, latitude, longitude,
 			created_at, updated_at, assigned_at, completed_at, canceled_at,
-			asset_id, ticket_type, incident_id, external_system_id, external_id
+			asset_id, ticket_type, incident_id, external_system_id, external_id, dispatch_kind
 		)
 		VALUES (
 			$1, $2, $3, $4, NULL,
 			$5, $6, 'NEW', $7,
 			$8, $9, $10,
 			now(), now(), NULL, NULL, NULL,
-			$11, $12, $13, $14, $15
+			$11, $12, $13, $14, $15, $16
 		)
 		RETURNING
 			` + ticketWithRelationColumns + `
@@ -433,12 +443,13 @@ func (t *TicketRepoStruct) insertRequestTicket(
 		in.IncidentID,
 		in.ExternalSystemID,
 		in.ExternalID,
+		in.DispatchKind,
 	)
 
 	return scanTicketWithRelation(row)
 }
 
-// recordCreatedTicket добавляет начальный статус NEW в историю от имени автора
+// recordCreatedTicket добавляет начальный статус NEW от имени реального исполнителя
 // и событие создания в outbox через тот же exec.
 func (t *TicketRepoStruct) recordCreatedTicket(
 	ctx context.Context,
@@ -446,6 +457,7 @@ func (t *TicketRepoStruct) recordCreatedTicket(
 	ticket *models.Ticket,
 	comment string,
 	fromRequest bool,
+	actor *uuid.UUID,
 ) error {
 	if err := t.insertTicketStatusHistory(
 		ctx,
@@ -454,13 +466,13 @@ func (t *TicketRepoStruct) recordCreatedTicket(
 		ticket.DepartmentID,
 		nil,
 		models.TicketStatusNew,
-		&ticket.UserID,
+		actor,
 		&comment,
 	); err != nil {
 		return err
 	}
 
-	return t.insertTicketCreatedOutboxEvent(ctx, exec, ticket, fromRequest)
+	return t.insertTicketCreatedOutboxEvent(ctx, exec, ticket, fromRequest, actor)
 }
 
 // changeRequestIncident транзакционно меняет связь обращения, записывает событие
@@ -521,6 +533,13 @@ func (t *TicketRepoStruct) changeRequestIncident(
 	if request.Type != models.TicketTypeRequest {
 		return nil, models.ErrInvalidTicketType
 	}
+	if request.DispatchKind == models.DispatchReport && incidentID == nil {
+		return nil, models.ErrInvalidTicketRelation
+	}
+
+	if request.Status != models.TicketStatusNew && request.Status != models.TicketStatusAssigned && request.Status != models.TicketStatusInProgress {
+		return nil, models.ErrTicketTerminalState
+	}
 
 	if incidentID != nil {
 		incident, getErr := t.getTicketWithRelation(ctx, tx, *incidentID, false)
@@ -541,7 +560,7 @@ func (t *TicketRepoStruct) changeRequestIncident(
 			return nil, fmt.Errorf("repository: changeRequestIncident(): get incident: %w", getErr)
 		}
 
-		if incident.Type != models.TicketTypeIncident {
+		if incident.Type != models.TicketTypeIncident || (incident.DispatchKind == models.DispatchIncidentWork && request.DispatchKind != models.DispatchReport) {
 			return nil, models.ErrInvalidTicketRelation
 		}
 
@@ -573,15 +592,21 @@ func (t *TicketRepoStruct) changeRequestIncident(
 	}
 
 	payload := map[string]any{
-		"ticket_id":   updated.ID,
-		"incident_id": updated.IncidentID,
-		"asset_id":    updated.AssetID,
-		"category_id": updated.CategoryID,
-		"title":       updated.Title,
-		"priority":    updated.Priority,
-		"updated_at":  updated.UpdatedAt,
-		"changed_by":  changedBy,
-		"reason":      reason,
+		"ticket_id":     updated.ID,
+		"department_id": updated.DepartmentID,
+		"dispatch_kind": updated.DispatchKind,
+		"ticket_type":   updated.Type,
+		"incident_id":   updated.IncidentID,
+		"asset_id":      updated.AssetID,
+		"category_id":   updated.CategoryID,
+		"title":         updated.Title,
+		"priority":      updated.Priority,
+		"updated_at":    updated.UpdatedAt,
+		"changed_by":    changedBy,
+		"actor_id":      changedBy,
+		"aggregate_id":  updated.ID,
+		"occurred_at":   updated.UpdatedAt,
+		"reason":        reason,
 	}
 
 	if err = t.insertOutboxEvent(ctx, tx, "ticket", updated.ID, eventType, payload); err != nil {
@@ -609,6 +634,22 @@ func (t *TicketRepoStruct) changeRequestIncident(
 	}
 
 	return updated, nil
+}
+
+// lockWorkflowIncident блокирует агрегат до строки заявки. Тот же порядок
+// использует перенос обращения: команды не ждут друг друга в обратном порядке.
+func (t *TicketRepoStruct) lockWorkflowIncident(ctx context.Context, q Querier, id uuid.UUID) error {
+	ticket, err := t.getTicketWithRelation(ctx, q, id, false)
+	if err != nil {
+		return err
+	}
+	if ticket.Type == models.TicketTypeIncident {
+		return lockIncidentAggregations(ctx, q, id)
+	}
+	if ticket.IncidentID != nil {
+		return lockIncidentAggregations(ctx, q, *ticket.IncidentID)
+	}
+	return nil
 }
 
 // lockRequestRelation блокирует изменение связи обращения до конца транзакции exec.
@@ -742,11 +783,107 @@ func (t *TicketRepoStruct) reconcileIncidentCompletion(
 		return err
 	}
 
-	return t.insertOutboxEvent(ctx, exec, "ticket", completed.ID, "ticket.completed", completed)
+	if err = t.settleIncidentReports(ctx, exec, completed, changedBy); err != nil {
+		return err
+	}
+
+	return t.publishTicketTransition(ctx, exec, completed, "ticket.completed", &changedBy)
 }
 
-// incidentPartCounts возвращает число неархивных обращений инцидента и число
-// обращений со статусом, отличным от DONE; отменённые считаются незавершёнными.
+// settleIncidentReports завершает неотозванные сообщения вместе с инцидентом.
+// Группировка по ведомству сохраняет ключ распределения Citus в каждой записи.
+func (t *TicketRepoStruct) settleIncidentReports(ctx context.Context, q Querier, incident *models.Ticket, actor uuid.UUID) error {
+	if incident.Type != models.TicketTypeIncident || (incident.Status != models.TicketStatusDone && incident.Status != models.TicketStatusCanceled) {
+		return nil
+	}
+
+	const departmentsSQL = `
+		SELECT DISTINCT department_id
+		FROM tickets
+		WHERE incident_id = $1 AND dispatch_kind = 'REPORT' AND status = 'NEW'
+		ORDER BY department_id`
+
+	rows, err := q.Query(ctx, departmentsSQL, incident.ID)
+	if err != nil {
+		return err
+	}
+
+	departments, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+
+	for _, department := range departments {
+		if err := t.settleDepartmentReports(ctx, q, incident, department, actor); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// settleDepartmentReports меняет только открытые сообщения одного ведомства.
+// RETURNING ограничивает историю и уведомления фактически изменёнными строками.
+// Параметр статуса явно типизирован как varchar и в SET, и в сравнениях CASE.
+func (t *TicketRepoStruct) settleDepartmentReports(ctx context.Context, q Querier, incident *models.Ticket, department, actor uuid.UUID) error {
+	const updateReports = `
+		UPDATE tickets
+		SET status = $3::varchar,
+		    completed_at = CASE WHEN $3::varchar = 'DONE' THEN now() END,
+		    canceled_at = CASE WHEN $3::varchar = 'CANCELED' THEN now() END,
+		    updated_at = now()
+		WHERE department_id = $1 AND incident_id = $2 AND dispatch_kind = 'REPORT' AND status = 'NEW'
+		RETURNING id, user_id`
+
+	rows, err := q.Query(ctx, updateReports, department, incident.ID, string(incident.Status))
+	if err != nil {
+		return err
+	}
+
+	type recipient struct {
+		ID    uuid.UUID
+		Owner uuid.UUID
+	}
+
+	reports, err := pgx.CollectRows(rows, pgx.RowToStructByPos[recipient])
+	if err != nil || len(reports) == 0 {
+		return err
+	}
+
+	ids := make([]uuid.UUID, len(reports))
+	owners := make([]uuid.UUID, len(reports))
+	for i, report := range reports {
+		ids[i] = report.ID
+		owners[i] = report.Owner
+	}
+
+	const insertHistory = `
+		INSERT INTO ticket_status_history(id, department_id, ticket_id, old_status, new_status, changed_by, comment, created_at)
+		SELECT gen_random_uuid(), $1::uuid, id, 'NEW', $3::varchar, $4::uuid, 'Outcome of linked incident', now()
+		FROM unnest($2::uuid[]) AS u(id)`
+
+	if _, err := q.Exec(ctx, insertHistory, department, ids, string(incident.Status), actor); err != nil {
+		return err
+	}
+
+	// Результат доставляется владельцу сообщения; не считается отдельным ремонтом.
+	const publish = `
+		INSERT INTO outbox_events(id, aggregate_type, aggregate_id, event_type, payload, status, attempts, created_at)
+		SELECT gen_random_uuid(), 'ticket', id, 'ticket.report_settled',
+		       jsonb_build_object(
+		           'ticket_id', id, 'user_id', owner, 'department_id', $3::uuid,
+		           'incident_id', $4::uuid, 'category_id', $5::uuid, 'status', $6::text,
+		           'ticket_type', 'REQUEST', 'dispatch_kind', 'REPORT',
+		           'actor_id', $7::uuid, 'aggregate_id', id, 'occurred_at', now()
+		       ), 'PENDING', 0, now()
+		FROM unnest($1::uuid[], $2::uuid[]) AS u(id, owner)`
+
+	_, err = q.Exec(ctx, publish, ids, owners, department, incident.ID, incident.CategoryID, string(incident.Status), actor)
+	return err
+}
+
+// incidentPartCounts считает только обязательные работы. Отзыв сообщения не мешает
+// закрытию инцидента, а отменённая работа требует решения диспетчера.
 func (t *TicketRepoStruct) incidentPartCounts(
 	ctx context.Context,
 	exec Querier,
@@ -759,6 +896,7 @@ func (t *TicketRepoStruct) incidentPartCounts(
 		FROM tickets
 		WHERE incident_id = $1
 		  AND ticket_type = 'REQUEST'
+		  AND dispatch_kind <> 'REPORT'
 		  AND status <> 'ARCHIVED'
 	`
 
@@ -770,6 +908,33 @@ func (t *TicketRepoStruct) incidentPartCounts(
 	}
 
 	return total, incomplete, nil
+}
+
+// ensureIncidentMayCancel не бросает активные работы при отмене родителя.
+// Отменённая часть SUMMARY не считается успешной, но не запрещает диспетчеру
+// явно отменить весь инцидент после остановки остальных работ.
+func (t *TicketRepoStruct) ensureIncidentMayCancel(ctx context.Context, q Querier, incident *models.Ticket) error {
+	if incident.DispatchKind != models.DispatchSummary {
+		return t.ensureIncidentPartsComplete(ctx, q, incident.ID)
+	}
+
+	const query = `
+		SELECT EXISTS (
+		    SELECT 1 FROM tickets
+		    WHERE incident_id = $1 AND ticket_type = 'REQUEST' AND dispatch_kind <> 'REPORT'
+		      AND status NOT IN ('DONE', 'CANCELED', 'ARCHIVED')
+		)`
+
+	var hasActiveWork bool
+	if err := q.QueryRow(ctx, query, incident.ID).Scan(&hasActiveWork); err != nil {
+		return err
+	}
+
+	if hasActiveWork {
+		return models.ErrIncidentPartsIncomplete
+	}
+
+	return nil
 }
 
 // ensureIncidentPartsComplete возвращает ErrIncidentPartsIncomplete, если у инцидента
@@ -892,6 +1057,7 @@ func scanTicketWithRelationValues(s scanner, withCount bool) (*models.Ticket, in
 		&incidentID,
 		&externalSystemID,
 		&externalID,
+		&ticket.DispatchKind,
 	}
 
 	if withCount {

@@ -35,12 +35,12 @@ func (th *TicketHandler) SubmitFeedback(c *gin.Context) {
 	c.JSON(http.StatusOK, feedbackFromProto(response.GetFeedback()))
 }
 
-// GetFeedback разбирает ID заявки из JSON и запрашивает отзыв с метаданными
+// GetFeedback разбирает ID заявки из строки запроса и запрашивает отзыв с метаданными
 // пользователя и таймаутом 5 секунд; успешный ответ возвращает с HTTP 200.
 func (th *TicketHandler) GetFeedback(c *gin.Context) {
 	var request models.GetTicketFeedbackRequest
 
-	if !bindJSON(c, &request) {
+	if !bindQuery(c, &request) {
 		return
 	}
 

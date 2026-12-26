@@ -136,3 +136,23 @@ func (r *OneTimeTokenRepoStruct) RevokeUnusedTokensByUserIDAndType(ctx context.C
 
 	return nil
 }
+
+// ReplaceDeliveredToken сериализует выдачи по пользователю и назначению. После успешной
+// замены действует одна ссылка этого назначения; при ошибке остаётся предыдущая.
+func (r *OneTimeTokenRepoStruct) ReplaceDeliveredToken(ctx context.Context, token *models.OneTimeToken) error {
+	return withTransaction(ctx, r.writeDB, "ReplaceDeliveredToken", func(tx DBTX) error {
+		// Отдельный замок выдачи не меняет порядок блокировок у потребителя ссылки.
+		scope := token.UserID.String() + ":" + string(token.Type)
+		const lock = `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`
+		if _, err := tx.Exec(ctx, lock, scope); err != nil {
+			return fmt.Errorf("lock link replacement: %w", err)
+		}
+
+		tokens := NewOneTimeTokenRepoStruct(tx)
+		if err := tokens.RevokeUnusedTokensByUserIDAndType(ctx, token.UserID, token.Type); err != nil {
+			return err
+		}
+
+		return tokens.CreateOneTimeToken(ctx, token)
+	})
+}

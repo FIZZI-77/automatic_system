@@ -31,22 +31,22 @@ function params(data, service) {
   return result;
 }
 
-function post(data, service, path, body = { limit: 20 }) {
-  request('POST', path, body, params(data, service));
+function callGateway(data, service, method, path, body = { limit: 20 }) {
+  request(method, path, body, params(data, service));
 }
 
 export function authWorkload(data) { request('GET', '/auth/me', null, params(data, 'auth')); }
-export function ticketWorkload(data) { post(data, 'ticket', '/tickets/list'); }
-export function fileWorkload(data) { post(data, 'file', '/files/list', { resource_type: 'ticket', resource_id: data.ticket }); }
-export function slaWorkload(data) { post(data, 'sla', '/sla/rules/list'); }
-export function notificationWorkload(data) { post(data, 'notification', '/notifications/list'); }
-export function auditWorkload(data) { post(data, 'audit', '/audit/list'); }
-export function analyticsWorkload(data) { post(data, 'analytics', '/analytics/tickets/overview', {}); }
-export function reportWorkload(data) { post(data, 'report', '/reports/list'); }
-export function assetWorkload(data) { post(data, 'asset', '/assets/list'); }
-export function departmentWorkload(data) { post(data, 'department', '/departments/list'); }
-export function brigadeWorkload(data) { post(data, 'brigade', '/brigades/list'); }
-export function locationWorkload(data) { post(data, 'location', '/locations/current-batch', { brigade_ids: [data.brigade], allow_stale: true }); }
-export function routingWorkload(data) { post(data, 'routing', '/routing/list'); }
-export function dispatchWorkload(data) { post(data, 'dispatch', '/dispatch/list'); }
-export function profileWorkload(data) { post(data, 'profile', '/user-profiles/list'); }
+export function ticketWorkload(data) { callGateway(data, 'ticket', 'GET', '/tickets/list'); }
+export function fileWorkload(data) { callGateway(data, 'file', 'GET', '/files/list', { resource_type: 'ticket', resource_id: data.ticket }); }
+export function slaWorkload(data) { callGateway(data, 'sla', 'GET', '/sla/rules/list'); }
+export function notificationWorkload(data) { callGateway(data, 'notification', 'GET', '/notifications/list'); }
+export function auditWorkload(data) { callGateway(data, 'audit', 'GET', '/audit/list'); }
+export function analyticsWorkload(data) { callGateway(data, 'analytics', 'POST', '/analytics/tickets/overview', {}); }
+export function reportWorkload(data) { callGateway(data, 'report', 'GET', '/reports/list'); }
+export function assetWorkload(data) { callGateway(data, 'asset', 'GET', '/assets/list'); }
+export function departmentWorkload(data) { callGateway(data, 'department', 'GET', '/departments/list'); }
+export function brigadeWorkload(data) { callGateway(data, 'brigade', 'GET', '/brigades/list'); }
+export function locationWorkload(data) { callGateway(data, 'location', 'POST', '/locations/current-batch', { brigade_ids: [data.brigade], allow_stale: true }); }
+export function routingWorkload(data) { callGateway(data, 'routing', 'GET', '/routing/list'); }
+export function dispatchWorkload(data) { callGateway(data, 'dispatch', 'GET', '/dispatch/list'); }
+export function profileWorkload(data) { callGateway(data, 'profile', 'GET', '/user-profiles/list'); }

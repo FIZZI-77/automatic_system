@@ -65,7 +65,20 @@ func (r *AssetRepoStruct) RiskFacts(c context.Context, id uuid.UUID, now time.Ti
 	var f RiskFacts
 	var repair, inspection *time.Time
 	from90, from365 := now.AddDate(0, 0, -90), now.AddDate(-1, 0, 0)
-	e := r.db.QueryRow(c, `SELECT a.installation_year,a.service_life_years,a.criticality,a.last_repair_at,a.next_inspection_at,(SELECT count(*) FROM asset_incidents WHERE asset_id=a.id AND occurred_at>$2),(SELECT count(*) FROM asset_incidents WHERE asset_id=a.id AND occurred_at>$3),(SELECT count(*) FROM asset_incidents WHERE asset_id=a.id AND repeated AND occurred_at>$2),(SELECT count(*) FROM asset_incidents WHERE asset_id=a.id AND priority IN('HIGH','EMERGENCY')AND occurred_at>$2),(SELECT condition_score FROM asset_inspections WHERE asset_id=a.id ORDER BY inspected_at DESC LIMIT 1)FROM assets a WHERE id=$1`, id, from90, from365).Scan(&f.InstallationYear, &f.ServiceLifeYears, &f.Criticality, &repair, &inspection, &f.Incidents90, &f.Incidents365, &f.Repeat90, &f.SLAIncidents90, &f.LastCondition)
+	const query = `SELECT
+		a.risk_facts_revision, a.installation_year, a.service_life_years, a.criticality,
+		a.last_repair_at, a.next_inspection_at,
+		(SELECT count(*) FROM asset_incidents WHERE asset_id=a.id AND occurred_at>$2),
+		(SELECT count(*) FROM asset_incidents WHERE asset_id=a.id AND occurred_at>$3),
+		(SELECT count(*) FROM asset_incidents WHERE asset_id=a.id AND repeated AND occurred_at>$2),
+		(SELECT count(*) FROM asset_incidents WHERE asset_id=a.id
+			AND priority IN('HIGH','EMERGENCY') AND occurred_at>$2),
+		(SELECT condition_score FROM asset_inspections WHERE asset_id=a.id ORDER BY inspected_at DESC LIMIT 1)
+	FROM assets a WHERE a.id=$1`
+	e := r.db.QueryRow(c, query, id, from90, from365).Scan(
+		&f.Revision, &f.InstallationYear, &f.ServiceLifeYears, &f.Criticality,
+		&repair, &inspection, &f.Incidents90, &f.Incidents365, &f.Repeat90, &f.SLAIncidents90, &f.LastCondition,
+	)
 
 	if repair != nil {
 		f.DaysSinceRepair = int(now.Sub(*repair).Hours() / 24)
@@ -78,43 +91,59 @@ func (r *AssetRepoStruct) RiskFacts(c context.Context, id uuid.UUID, now time.Ti
 	return f, e
 }
 
-// SavePrediction транзакционно добавляет расчёт риска, обновляет риск объекта
-// и записывает asset.RISK_UPDATED. При входе в CRITICAL дополнительно записывает
-// asset.RISK_BECAME_CRITICAL со снимком объекта; повтор CRITICAL такого события не создаёт.
-func (r *AssetRepoStruct) SavePrediction(c context.Context, p models.Prediction) error {
-	raw, _ := json.Marshal(p.Factors)
-	tx, e := r.db.Begin(c)
-
-	if e != nil {
-		return e
+// SavePrediction сохраняет оценку только для той версии фактов, по которой она
+// рассчитана. Снимок, обновление паспорта и события попадают в одну транзакцию.
+// Повторный CRITICAL не создаёт ещё одного задания на проверку.
+func (r *AssetRepoStruct) SavePrediction(ctx context.Context, prediction models.Prediction) error {
+	factors, err := json.Marshal(prediction.Factors)
+	if err != nil {
+		return err
 	}
 
-	defer func() { _ = tx.Rollback(c) }() // Best effort: the transaction may already be committed.
-	payload, e := r.criticalRiskPayload(c, tx, p)
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 
-	if e != nil {
-		return e
+	var revision int64
+	err = tx.QueryRow(ctx, "SELECT risk_facts_revision FROM assets WHERE id=$1 FOR UPDATE", prediction.AssetID).Scan(&revision)
+	if err != nil {
+		return err
+	}
+	if revision != prediction.FactsRevision {
+		return models.ErrRiskFactsChanged
 	}
 
-	_, e = tx.Exec(c, `INSERT INTO failure_predictions(asset_id,risk_score,risk_level,failure_probability_90d,factors,recommended_action,calculated_at)VALUES($1,$2,$3,$4,$5,$6,$7)`, p.AssetID, p.Score, p.Level, p.Probability, raw, p.Action, p.CalculatedAt)
-
-	if e == nil {
-		_, e = tx.Exec(c, "UPDATE assets SET risk_score=$2,risk_level=$3,updated_at=now()WHERE id=$1", p.AssetID, p.Score, p.Level)
+	critical, err := r.criticalRiskPayload(ctx, tx, prediction)
+	if err != nil {
+		return err
 	}
 
-	if e == nil {
-		e = emit(c, tx, p.AssetID, "asset.RISK_UPDATED", p)
+	_, err = tx.Exec(ctx, `INSERT INTO failure_predictions
+		(asset_id,risk_score,risk_level,failure_probability_90d,factors,recommended_action,calculated_at,facts_revision)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, prediction.AssetID, prediction.Score, prediction.Level,
+		prediction.Probability, factors, prediction.Action, prediction.CalculatedAt, revision)
+	if err != nil {
+		return err
 	}
 
-	if e == nil && payload != nil {
-		e = emit(c, tx, p.AssetID, "asset.RISK_BECAME_CRITICAL", payload)
+	_, err = tx.Exec(ctx, "UPDATE assets SET risk_score=$2,risk_level=$3,updated_at=now() WHERE id=$1",
+		prediction.AssetID, prediction.Score, prediction.Level)
+	if err != nil {
+		return err
 	}
 
-	if e == nil {
-		e = tx.Commit(c)
+	if err := emit(ctx, tx, prediction.AssetID, "asset.RISK_UPDATED", prediction); err != nil {
+		return err
+	}
+	if critical != nil {
+		if err := emit(ctx, tx, prediction.AssetID, "asset.RISK_BECAME_CRITICAL", critical); err != nil {
+			return err
+		}
 	}
 
-	return e
+	return tx.Commit(ctx)
 }
 
 // criticalRiskPayload для CRITICAL блокирует объект и возвращает снимок с точкой
@@ -141,12 +170,18 @@ func (r *AssetRepoStruct) criticalRiskPayload(c context.Context, tx pgx.Tx, p mo
 	return &payload, nil
 }
 
-// GetPrediction возвращает новейший расчёт риска объекта по calculated_at
-// с декодированными факторами; отсутствие даёт pgx.ErrNoRows вместе с выделенной моделью.
+// GetPrediction выбирает оценку только для текущей версии фактов и не старше часа:
+// календарный возраст и окно инцидентов меняются даже без новых записей.
 func (r *AssetRepoStruct) GetPrediction(c context.Context, id uuid.UUID) (*models.Prediction, error) {
 	var p models.Prediction
 	var raw []byte
-	e := r.db.QueryRow(c, `SELECT asset_id,risk_score,risk_level,failure_probability_90d,factors,recommended_action,calculated_at FROM failure_predictions WHERE asset_id=$1 ORDER BY calculated_at DESC LIMIT 1`, id).Scan(&p.AssetID, &p.Score, &p.Level, &p.Probability, &raw, &p.Action, &p.CalculatedAt)
+	e := r.db.QueryRow(c, `SELECT p.asset_id,p.risk_score,p.risk_level,p.failure_probability_90d,
+		p.factors,p.recommended_action,p.calculated_at,p.facts_revision
+		FROM failure_predictions p JOIN assets a ON a.id=p.asset_id
+		WHERE p.asset_id=$1 AND p.facts_revision=a.risk_facts_revision
+			AND p.calculated_at>=now()-interval '1 hour'
+		ORDER BY p.calculated_at DESC LIMIT 1`, id).
+		Scan(&p.AssetID, &p.Score, &p.Level, &p.Probability, &raw, &p.Action, &p.CalculatedAt, &p.FactsRevision)
 
 	if e == nil {
 		e = json.Unmarshal(raw, &p.Factors)

@@ -1,10 +1,13 @@
 package repository
 
 import (
-	"audit/models"
 	"encoding/json"
-	"github.com/google/uuid"
 	"strings"
+	"time"
+
+	"audit/models"
+
+	"github.com/google/uuid"
 )
 
 type row interface {
@@ -46,18 +49,61 @@ func scanEntryWithTotal(r row, total *int64) (*models.Entry, error) {
 	return entry, nil
 }
 
-// eventEntity извлекает тип и ID сущности из полей payload в порядке приоритета.
-// При отсутствии типа использует первый сегмент event.Type без конечной s;
-// пустые значения возвращает как nil.
-func eventEntity(event models.Event) (*string, *string) {
-	kind := strings.TrimSpace(stringValue(event.Payload, "entity_type", "aggregate_type", "resource_type"))
+// eventActor не подменяет исполнителя команды автором карточки.
+// Для старого события без данных об исполнителе в журнале сохраняется NULL.
+func eventActor(event models.Event) *uuid.UUID {
+	return uuidValue(event.Payload,
+		"actor_id",
+		"actor_user_id",
+		"changed_by",
+		"assigned_by",
+		"completed_by",
+		"canceled_by",
+	)
+}
 
+// eventEntity определяет предмет события по явным метаданным outbox. Для старых
+// записей использует ID самой сущности, а не случайный контекст (например, ведомство).
+func eventEntity(event models.Event) (*string, *string) {
+	kind := stringValue(event.Payload, "entity_type", "aggregate_type", "resource_type")
+	if kind == "" {
+		kind = strings.TrimSpace(event.Headers["aggregate_type"])
+	}
 	if kind == "" {
 		kind = strings.TrimSuffix(strings.Split(event.Type, ".")[0], "s")
 	}
 
-	id := stringValue(event.Payload, "entity_id", "aggregate_id", "ticket_id", "department_id", "brigade_id", "profile_id", "user_id", "id")
+	id := stringValue(event.Payload, "entity_id", "aggregate_id")
+	if id == "" && event.Headers["aggregate_type"] != "" {
+		id = strings.TrimSpace(event.AggregateKey)
+	}
+	if id == "" {
+		id = stringValue(event.Payload, kind+"_id", "id")
+	}
+
 	return pointer(kind), pointer(id)
+}
+
+// eventTime отдаёт предпочтение времени действия. Для старых событий изменения
+// никогда не использует дату создания предмета: без бизнес-метки остаётся время Kafka.
+func eventTime(event models.Event) time.Time {
+	keys := []string{"occurred_at", "updated_at"}
+	if strings.HasSuffix(event.Type, ".created") {
+		keys = []string{"occurred_at", "created_at"}
+	}
+
+	for _, key := range keys {
+		value := stringValue(event.Payload, key)
+		if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+			return parsed
+		}
+	}
+
+	if !event.Timestamp.IsZero() {
+		return event.Timestamp
+	}
+
+	return time.Now().UTC()
 }
 
 // uuidValue разбирает первое непустое строковое значение среди keys как UUID.

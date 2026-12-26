@@ -234,53 +234,89 @@ func transition(ctx context.Context, tx pgx.Tx, v *models.TicketSLA, ev models.T
 		now = time.Now().UTC()
 	}
 
-	kind := models.EventType("")
-	details := ""
+	if v.Status != models.StatusActive {
+		return nil
+	}
+
+	wasResponseBreached := v.ResponseBreached
+	wasResolutionBreached := v.ResolutionBreached
+	var kind models.EventType
+	var details string
+
 	switch ev.EventType {
 	case "ticket.assigned", "ticket.status_changed":
-
-		if ev.Status == "ASSIGNED" || ev.Status == "IN_PROGRESS" {
-
-			if v.RespondedAt == nil {
-				v.RespondedAt = &now
-				v.ResponseBreached = now.After(v.ResponseDeadline)
-				kind = models.EventResponseRecorded
-				details = "ticket response recorded"
-			}
-
+		if v.RespondedAt != nil || (ev.Status != "ASSIGNED" && ev.Status != "IN_PROGRESS") {
+			return nil
 		}
+
+		v.RespondedAt = &now
+		v.ResponseBreached = now.After(v.ResponseDeadline)
+		kind, details = models.EventResponseRecorded, "ticket response recorded"
 
 	case "ticket.completed":
 		v.Status = models.StatusCompleted
 		v.CompletedAt = &now
 		v.ResolutionBreached = now.After(v.ResolutionDeadline)
-		kind = models.EventCompleted
-		details = "ticket completed"
+		kind, details = models.EventCompleted, "ticket completed"
+
 	case "ticket.canceled":
 		v.Status = models.StatusCancelled
 		v.CompletedAt = &now
-		kind = models.EventCancelled
-		details = "ticket cancelled"
-	case "ticket.updated":
+		kind, details = models.EventCancelled, "ticket cancelled"
 
-		if rule != nil && rule.ID != v.RuleID {
-			v.RuleID = rule.ID
-			v.Priority = ev.Priority
-			v.ResponseDeadline = v.TicketCreatedAt.Add(rule.ResponseTime)
-			v.ResolutionDeadline = v.TicketCreatedAt.Add(rule.ResolutionTime)
-			kind = models.EventRecalculated
-			details = "SLA rule changed"
+	case "ticket.updated":
+		if rule == nil || rule.ID == v.RuleID {
+			return nil
 		}
 
+		v.RuleID = rule.ID
+		v.Priority = ev.Priority
+		v.ResponseDeadline = v.TicketCreatedAt.Add(rule.ResponseTime)
+		v.ResolutionDeadline = v.TicketCreatedAt.Add(rule.ResolutionTime)
+		kind, details = models.EventRecalculated, "SLA rule changed"
+
+	default:
+		return nil
 	}
 
-	_, e := tx.Exec(ctx, `UPDATE ticket_slas SET rule_id=$2,priority=$3,status=$4,response_deadline=$5,resolution_deadline=$6,responded_at=$7,completed_at=$8,response_breached=$9,resolution_breached=$10,version=version+1,updated_at=now() WHERE id=$1`, v.ID, v.RuleID, v.Priority, v.Status, v.ResponseDeadline, v.ResolutionDeadline, v.RespondedAt, v.CompletedAt, v.ResponseBreached, v.ResolutionBreached)
-
-	if e == nil && kind != "" {
-		e = history(ctx, tx, v, kind, details)
+	// Запоздалое бизнес-событие фиксирует то же нарушение, что и планировщик.
+	// Блокировка строки и переход false → true не дают записать его дважды.
+	if !wasResponseBreached && v.ResponseBreached {
+		if err := history(ctx, tx, v, models.EventResponseBreached, "response deadline breached"); err != nil {
+			return err
+		}
 	}
 
-	return e
+	if !wasResolutionBreached && v.ResolutionBreached {
+		if err := history(ctx, tx, v, models.EventResolutionBreached, "resolution deadline breached"); err != nil {
+			return err
+		}
+	}
+
+	const saveTransition = `
+		UPDATE ticket_slas
+		SET rule_id=$2, priority=$3, status=$4, response_deadline=$5, resolution_deadline=$6,
+		    responded_at=$7, completed_at=$8, response_breached=$9, resolution_breached=$10,
+		    version=version+1, updated_at=now()
+		WHERE id=$1`
+
+	_, err := tx.Exec(ctx, saveTransition,
+		v.ID,
+		v.RuleID,
+		v.Priority,
+		v.Status,
+		v.ResponseDeadline,
+		v.ResolutionDeadline,
+		v.RespondedAt,
+		v.CompletedAt,
+		v.ResponseBreached,
+		v.ResolutionBreached,
+	)
+	if err != nil {
+		return err
+	}
+
+	return history(ctx, tx, v, kind, details)
 }
 
 // CheckDeadlines транзакционно проверяет активные SLA на момент now, пропуская

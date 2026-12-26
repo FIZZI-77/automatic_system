@@ -29,6 +29,7 @@ const swaggerPage = `<!doctype html>
 </html>`
 
 const swaggerInit = `SwaggerUIBundle({ url: './openapi.json', dom_id: '#swagger-ui', deepLinking: true,
+  filter: true, docExpansion: 'none',
   presets: [SwaggerUIBundle.presets.apis] });`
 
 // registerAPIDocs публикует Swagger UI и OpenAPI-спецификацию при включенном SWAGGER_ENABLED.

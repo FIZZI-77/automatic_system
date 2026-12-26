@@ -1,5 +1,10 @@
 # Сервис уведомлений (Notification Service)
 
+## Правила работы с актами
+
+Успех и ошибка формирования акта адресуются только `requested_by`. Поле `ticket_id` указывает, какую заявку открыть, но не даёт её автору права на служебный акт. Старое событие ошибки без получателя не отправляется никому. Шаблоны для IN_APP, EMAIL и PUSH добавляет миграция `20261220000210_work_report_result_templates.sql` (не заменяет настроенные вручную шаблоны). SMS не подключён: чтение настроек возвращает `sms_enabled=false`, включение отклоняется, новые SMS-доставки не ставятся в очередь.
+
+
 ## Ответственность
 
 Durable user notifications и channel deliveries.
@@ -8,7 +13,7 @@ Durable user notifications и channel deliveries.
 
 - PostgreSQL — source of truth; live publisher используется поверх уже сохранённого notification.
 - Ошибка live publish не отменяет DB record; после reconnect клиент может получить уведомление через List.
-- Preferences управляют InApp/Push/Email/SMS delivery independently.
+- Preferences независимо управляют уведомлениями в приложении, push и почтой. SMS пока недоступен.
 - FCM настраивается только при наличии соответствующего service account/key.
 - `Consume` фильтрует события и создаёт уведомления только для разрешённого набора user-facing event types.
 - Собственные события создания, прочтения и результата доставки записываются через PostgreSQL-триггеры в transactional outbox и публикуются в Kafka.

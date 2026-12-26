@@ -1,9 +1,10 @@
 apiVersion: v1
 data:
   CRITICAL_RISK_TICKET_ACTOR_ROLES: {{ (index .Values.applications "asset").criticalRiskTicket.actorRoles | quote }}
-  CRITICAL_RISK_TICKET_CATEGORY_ID: {{ ternary (index .Values.applications "asset").criticalRiskTicket.categoryId "" (index .Values.applications "asset").criticalRiskTicket.enabled | quote }}
+  CRITICAL_RISK_TICKET_CATEGORY_ID: {{ (index .Values.applications "asset").criticalRiskTicket.categoryId | quote }}
+  CRITICAL_RISK_TICKET_ENABLED: {{ (index .Values.applications "asset").criticalRiskTicket.enabled | quote }}
   CRITICAL_RISK_TICKET_GROUP_ID: {{ (index .Values.applications "asset").criticalRiskTicket.groupId | quote }}
-  CRITICAL_RISK_TICKET_REQUESTER_ID: {{ ternary (index .Values.applications "asset").criticalRiskTicket.requesterId "" (index .Values.applications "asset").criticalRiskTicket.enabled | quote }}
+  CRITICAL_RISK_TICKET_REQUESTER_ID: {{ (index .Values.applications "asset").criticalRiskTicket.requesterId | quote }}
   KAFKA_ASSET_TOPIC: "assets.events.v1"
   KAFKA_TICKET_TOPIC: "tickets.events.v1"
   KAFKA_BROKERS: "kafka-1:9092,kafka-2:9092,kafka-3:9092"

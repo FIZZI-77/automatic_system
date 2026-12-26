@@ -1,6 +1,6 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { gatewayUrl } from "./support/environment";
 import {
   bearer,
   createEphemeralAccount,
@@ -39,8 +39,8 @@ test.describe("Files API: presigned upload и фактический объек�
   test("upload/download работают, произвольная привязка запрещена", async ({
     request,
   }) => {
-    const post = async (path: string, data: unknown = {}) => {
-      const response = await request.post(`${gatewayUrl}${path}`, {
+    const callGateway = async (path: string, data: unknown = {}) => {
+      const response = await gatewayRequest(request, path, {
         headers: bearer(user.token),
         data,
       });
@@ -50,7 +50,7 @@ test.describe("Files API: presigned upload и фактический объек�
     const before = queryPlatformPostgres("file", "SELECT count(*) FROM files");
     expect(
       (
-        await post("/files/uploads/create", {
+        await callGateway("/files/uploads/create", {
           name: "bad.exe",
           content_type: "application/octet-stream",
           size: 1,
@@ -60,7 +60,7 @@ test.describe("Files API: presigned upload и фактический объек�
     expect(queryPlatformPostgres("file", "SELECT count(*) FROM files")).toBe(
       before,
     );
-    const created = await post("/files/uploads/create", {
+    const created = await callGateway("/files/uploads/create", {
       name: "gateway-e2e.csv",
       content_type: "text/csv",
       size: payload.length,
@@ -83,7 +83,7 @@ test.describe("Files API: presigned upload и фактический объек�
       data: payload,
     });
     expect(upload.status(), await upload.text()).toBeLessThan(300);
-    const confirmed = await post("/files/uploads/confirm", { file_id: fileID });
+    const confirmed = await callGateway("/files/uploads/confirm", { file_id: fileID });
     expect(confirmed.response.status(), JSON.stringify(confirmed.body)).toBe(
       200,
     );
@@ -95,7 +95,7 @@ test.describe("Files API: presigned upload и фактический объек�
     ).toBe("UPLOADED");
     expect(
       (
-        await post("/files/link", {
+        await callGateway("/files/link", {
           file_id: fileID,
           resource_type: "e2e",
           resource_id: resourceID,
@@ -108,19 +108,19 @@ test.describe("Files API: presigned upload и фактический объек�
         `SELECT status FROM files WHERE id='${fileID}'`,
       ),
     ).toBe("UPLOADED");
-    const listed = await post("/files/list", {
+    const listed = await callGateway("/files/list", {
       resource_type: "e2e",
       resource_id: resourceID,
     });
     expect(listed.response.status()).toBe(200);
     expect(listed.body.files).toEqual([]);
-    const download = await post("/files/download-url", { file_id: fileID });
+    const download = await callGateway("/files/download-url", { file_id: fileID });
     expect(download.response.status(), JSON.stringify(download.body)).toBe(200);
     const bytes = await request.get(download.body.download_url);
     expect(bytes.status()).toBe(200);
     expect(await bytes.body()).toEqual(payload);
     expect(
-      (await post("/files/delete", { file_id: fileID })).response.status(),
+      (await callGateway("/files/delete", { file_id: fileID })).response.status(),
     ).toBe(200);
     expect(
       queryPlatformPostgres(
@@ -130,7 +130,7 @@ test.describe("Files API: presigned upload и фактический объек�
     ).toBe("DELETED");
     expect(
       (
-        await post("/files/download-url", { file_id: fileID })
+        await callGateway("/files/download-url", { file_id: fileID })
       ).response.status(),
     ).toBe(404);
   });

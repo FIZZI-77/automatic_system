@@ -35,7 +35,7 @@ test("parallel 401 responses share refresh and notifications catch up after disc
     const path = new URL(request.url()).pathname;
     const headers = {
       "access-control-allow-origin": "*",
-      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
       "access-control-allow-headers": "authorization, content-type, x-idempotency-key",
     };
     if (request.method() === "OPTIONS") {

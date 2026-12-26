@@ -80,8 +80,8 @@ test.describe("Роли и серверная авторизация", () => {
   }) => {
     const brigadesResponse = page.waitForResponse(
       (response) =>
-        response.url().endsWith("/brigades/list") &&
-        response.request().method() === "POST",
+        new URL(response.url()).pathname === "/brigades/list" &&
+        response.request().method() === "GET",
     );
     await loginThroughUi(page, "dispatcher");
     const payload = (await (await brigadesResponse).json()) as {

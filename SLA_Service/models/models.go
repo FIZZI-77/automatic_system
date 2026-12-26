@@ -119,6 +119,7 @@ type History struct {
 
 // TicketEvent описывает событие ticket.
 type TicketEvent struct {
+	DispatchKind string
 	EventID      string
 	EventType    string
 	TicketID     uuid.UUID

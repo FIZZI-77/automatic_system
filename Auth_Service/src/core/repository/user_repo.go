@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sirupsen/logrus"
 )
 
@@ -105,7 +106,7 @@ func (u *UserRepoStruct) createUser(ctx context.Context, user *models.User) (uui
 	).Scan(&id)
 
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("user_repo: Create() :cant create user: %w", err)
+		return uuid.Nil, registrationInsertError(err)
 	}
 
 	tag, err := u.writeDB.Exec(ctx, `
@@ -216,4 +217,18 @@ func (u *UserRepoStruct) UpdateUser(ctx context.Context, user *models.User) erro
 
 	logrus.Printf("user %s updated", user.ID)
 	return nil
+}
+
+// registrationInsertError распознаёт только два пользовательских ограничения.
+// Именно INSERT, а не предварительное чтение, определяет победителя при гонке.
+func registrationInsertError(err error) error {
+	var conflict *pgconn.PgError
+	if errors.As(err, &conflict) && conflict.Code == "23505" {
+		switch conflict.ConstraintName {
+		case "users_email_key", "users_username_key":
+			return fmt.Errorf("create user: %w", models.ErrUserAlreadyExists)
+		}
+	}
+
+	return fmt.Errorf("insert user: %w", err)
 }

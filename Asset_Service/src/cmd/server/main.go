@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +25,7 @@ import (
 
 	assetv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/asset/v1"
 	ticketv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/ticket/v1"
+	"github.com/google/uuid"
 	"github.com/segmentio/kafka-go"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
@@ -86,14 +88,17 @@ func main() {
 		}()
 		startCriticalTicketWorker(ctx, brokers, l)
 
+		preventiveSource := readPreventiveSource()
 		reader := kafka.NewReader(kafka.ReaderConfig{
-			Brokers: brokers, Topic: env("KAFKA_TICKET_TOPIC", "tickets.events.v1"),
-			GroupID: "asset-ticket-history-v1", StartOffset: kafka.FirstOffset,
+			Brokers:     brokers,
+			Topic:       env("KAFKA_TICKET_TOPIC", "tickets.events.v1"),
+			GroupID:     "asset-ticket-history-v1",
+			StartOffset: kafka.FirstOffset,
 		})
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			tickethistory.Run(ctx, reader, assetRepo, l)
+			tickethistory.Run(ctx, reader, assetRepo, l, preventiveSource)
 		}()
 		defer func() {
 			stop()
@@ -171,12 +176,30 @@ func split(v string) []string {
 	return o
 }
 
-func startCriticalTicketWorker(ctx context.Context, brokers []string, logger *zap.Logger) {
-	categoryID := env("CRITICAL_RISK_TICKET_CATEGORY_ID", "")
-	requesterID := env("CRITICAL_RISK_TICKET_REQUESTER_ID", "")
+// readPreventiveSource сохраняет классификацию уже созданных заданий независимо
+// от того, разрешено ли сейчас создавать новые.
+func readPreventiveSource() tickethistory.PreventiveSource {
+	category, _ := uuid.Parse(env("CRITICAL_RISK_TICKET_CATEGORY_ID", ""))
+	requester, _ := uuid.Parse(env("CRITICAL_RISK_TICKET_REQUESTER_ID", ""))
 
-	if categoryID == "" || requesterID == "" {
+	return tickethistory.PreventiveSource{CategoryID: category, RequesterID: requester}
+}
+
+// criticalTicketWorkerEnabled требует явного включения генерации новых заданий.
+func criticalTicketWorkerEnabled() bool {
+	enabled, _ := strconv.ParseBool(env("CRITICAL_RISK_TICKET_ENABLED", "false"))
+	return enabled
+}
+
+func startCriticalTicketWorker(ctx context.Context, brokers []string, logger *zap.Logger) {
+	if !criticalTicketWorkerEnabled() {
 		logger.Info("critical risk ticket worker disabled")
+		return
+	}
+
+	source := readPreventiveSource()
+	if source.CategoryID == uuid.Nil || source.RequesterID == uuid.Nil {
+		logger.Error("critical risk ticket worker disabled: valid category and requester UUIDs are required")
 		return
 	}
 
@@ -191,8 +214,8 @@ func startCriticalTicketWorker(ctx context.Context, brokers []string, logger *za
 		Brokers:     brokers,
 		Topic:       env("KAFKA_ASSET_TOPIC", "assets.events.v1"),
 		GroupID:     env("CRITICAL_RISK_TICKET_GROUP_ID", "asset-critical-ticket-v1"),
-		CategoryID:  categoryID,
-		RequesterID: requesterID,
+		CategoryID:  source.CategoryID.String(),
+		RequesterID: source.RequesterID.String(),
 		ActorRoles:  env("CRITICAL_RISK_TICKET_ACTOR_ROLES", "dispatcher"),
 	}, ticketv1.NewTicketServiceClient(conn), logger)
 

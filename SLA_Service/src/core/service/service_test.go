@@ -47,16 +47,16 @@ func TestConsume(t *testing.T) {
 	}{
 		{name: "missing event ID", event: models.TicketEvent{TicketID: uuid.New()}, wantErr: models.ErrInvalidArgument},
 		{name: "missing ticket ID", event: models.TicketEvent{EventID: "e"}, wantErr: models.ErrInvalidArgument},
-		{name: "partial event skips matching", event: models.TicketEvent{EventID: "e", TicketID: uuid.New()}, apply: true},
+		{name: "partial event skips matching", event: models.TicketEvent{EventID: "e", TicketID: uuid.New(), EventType: "ticket.created"}, apply: true},
 		{name: "full event matches rule", event: fullEvent(), match: true, apply: true},
 		{name: "match error stops processing", event: fullEvent(), matchErr: failure, wantErr: failure, match: true},
-		{name: "no matching rule", event: fullEvent(), matchErr: models.ErrNotFound, wantErr: models.ErrNotFound, match: true},
+		{name: "no matching rule", event: fullEvent(), matchErr: models.ErrNotFound, match: true, apply: true},
 		{name: "apply error propagates", event: fullEvent(), applyErr: failure, wantErr: failure, match: true, apply: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			r := &eventStore{event: tt.event, matchErr: tt.matchErr, applyErr: tt.applyErr}
-			if tt.match {
+			if tt.match && tt.matchErr == nil {
 				r.rule = &models.Rule{ID: uuid.New()}
 			}
 			err := New(r).Consume(context.Background(), tt.event)
@@ -67,8 +67,50 @@ func TestConsume(t *testing.T) {
 	}
 }
 
+func TestConsumeReportDoesNotStartOrReopenSLA(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"REPORT", "WORK_PART", "INCIDENT_WORK", "SUMMARY", "LEGACY", ""} {
+		for _, eventType := range []string{"ticket.created", "ticket.updated", "ticket.canceled", "ticket.request_attached", "ticket.feedback_submitted"} {
+			t.Run(kind+"/"+eventType, func(t *testing.T) {
+				t.Parallel()
+				event := fullEvent()
+				event.EventType, event.DispatchKind = eventType, kind
+				store := &eventStore{event: event}
+				err := New(store).Consume(context.Background(), event)
+				match := kind != "REPORT" && kind != "SUMMARY" && (eventType == "ticket.created" || eventType == "ticket.updated")
+				apply := match || (kind != "REPORT" && eventType == "ticket.canceled")
+
+				if err != nil || store.matched != match || store.applied != apply {
+					t.Fatalf("Consume(%s, %s): matched=%t applied=%t err=%v; want %t/%t", kind, eventType, store.matched, store.applied, err, match, apply)
+				}
+			})
+		}
+	}
+}
+
+func TestLegacyTerminalTransitionClosesExistingTimerWithoutRule(t *testing.T) {
+	for status, terminal := range map[string]string{"DONE": "ticket.completed", "CANCELED": "ticket.canceled"} {
+		t.Run(status, func(t *testing.T) {
+			incoming := fullEvent()
+			incoming.EventType = "ticket.status_changed"
+			incoming.Status = status
+
+			expected := incoming
+			expected.EventType = terminal
+			r := &eventStore{event: expected}
+
+			if err := New(r).Consume(context.Background(), incoming); err != nil {
+				t.Fatal(err)
+			}
+			if !r.applied || r.matched {
+				t.Fatalf("terminal transition: applied=%t matched=%t", r.applied, r.matched)
+			}
+		})
+	}
+}
+
 func fullEvent() models.TicketEvent {
-	return models.TicketEvent{EventID: "event-1", TicketID: uuid.New(), DepartmentID: uuid.New(), CategoryID: uuid.New(), Priority: models.PriorityHigh}
+	return models.TicketEvent{EventID: "event-1", EventType: "ticket.created", TicketID: uuid.New(), DepartmentID: uuid.New(), CategoryID: uuid.New(), Priority: models.PriorityHigh}
 }
 
 type ruleRecorder struct {

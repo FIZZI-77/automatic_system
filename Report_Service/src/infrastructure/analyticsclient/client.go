@@ -73,18 +73,7 @@ func (c *Client) Build(ctx context.Context, t models.Type, f models.Filter, role
 			return nil, e
 		}
 
-		rows := [][]string{
-			{"Department", "Count", "Percent"},
-		}
-		for _, v := range x.Items {
-			rows = append(rows, []string{
-				v.Key,
-				fmt.Sprint(v.Count),
-				fmt.Sprintf("%.2f%%", v.Percent),
-			})
-		}
-
-		return rows, nil
+		return breakdownRows(x), nil
 	case models.TypeDailyTickets:
 		x, e := c.api.ListDailyTicketMetrics(ctx, &analyticsv1.ListDailyTicketMetricsRequest{
 			Filter: filter,
@@ -129,4 +118,33 @@ func protoFilter(f models.Filter) *analyticsv1.AnalyticsFilter {
 	}
 
 	return x
+}
+
+// breakdownRows сохраняет единый знаменатель для показанных ведомств и нераскрытого остатка.
+func breakdownRows(x *analyticsv1.ListTicketBreakdownResponse) [][]string {
+	rows := [][]string{
+		{"Department (top 100)", "Count", "Percent of all tickets"},
+	}
+	var shown uint64
+	for _, v := range x.Items {
+		shown += v.Count
+		rows = append(rows, []string{
+			v.Key,
+			fmt.Sprint(v.Count),
+			fmt.Sprintf("%.2f%%", v.Percent),
+		})
+	}
+
+	// Analytics считает доли от полного объёма, включая строки без ведомства.
+	if x.Total > shown {
+		remainder := x.Total - shown
+		percent := 100 * float64(remainder) / float64(x.Total)
+		rows = append(rows, []string{
+			"Other / unspecified",
+			fmt.Sprint(remainder),
+			fmt.Sprintf("%.2f%%", percent),
+		})
+	}
+
+	return rows
 }

@@ -1,6 +1,6 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { gatewayUrl } from "./support/environment";
 import {
   bearer,
   createEphemeralAccount,
@@ -29,13 +29,13 @@ type DispatchOperation = {
   version: number;
 };
 
-async function post(
+async function callGateway(
   request: APIRequestContext,
   account: EphemeralAccount,
   path: string,
   data: unknown = {},
 ) {
-  const response = await request.post(`${gatewayUrl}${path}`, {
+  const response = await gatewayRequest(request, path, {
     headers: bearer(account.token),
     data,
   });
@@ -80,7 +80,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     );
     expect(userProfileID).not.toBe("");
 
-    const work = await post(request, admin, "/work-profiles/create", {
+    const work = await callGateway(request, admin, "/work-profiles/create", {
       user_profile_id: userProfileID,
       department_id: departmentID,
       employee_number: `DISPATCH-${suffix}`,
@@ -88,7 +88,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     });
     expect(work.response.status(), JSON.stringify(work.body)).toBe(201);
     workProfileID = work.body.details.work_profile.id;
-    const activated = await post(request, admin, "/work-profiles/set-status", {
+    const activated = await callGateway(request, admin, "/work-profiles/set-status", {
       id: workProfileID,
       status: "active",
       reason: "dispatch e2e",
@@ -100,7 +100,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     await expect
       .poll(
         async () => {
-          const resolved = await post(
+          const resolved = await callGateway(
             request,
             dispatcher,
             "/profile-checks/resolve-working-department",
@@ -129,7 +129,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
       "profile_db",
       `SELECT id FROM user_profiles WHERE user_id='${worker.userID}'`,
     );
-    const workerProfile = await post(request, admin, "/work-profiles/create", {
+    const workerProfile = await callGateway(request, admin, "/work-profiles/create", {
       user_profile_id: workerProfileID,
       department_id: departmentID,
       employee_number: `WORKER-${suffix}`,
@@ -137,13 +137,13 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     });
     expect(workerProfile.response.status(), JSON.stringify(workerProfile.body)).toBe(201);
     workerWorkProfileID = workerProfile.body.details.work_profile.id;
-    const activeWorker = await post(request, admin, "/work-profiles/set-status", {
+    const activeWorker = await callGateway(request, admin, "/work-profiles/set-status", {
       id: workerWorkProfileID,
       status: "active",
       reason: "dispatch E2E worker",
     });
     expect(activeWorker.response.status(), JSON.stringify(activeWorker.body)).toBe(200);
-    const member = await post(request, admin, "/brigade-members/add", {
+    const member = await callGateway(request, admin, "/brigade-members/add", {
       brigade_id: manualBrigadeID,
       user_id: worker.userID,
       profile_id: workerWorkProfileID,
@@ -163,7 +163,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     ] of locations.entries()) {
       const eventID = randomUUID();
       locationEventIDs.push(eventID);
-      const recorded = await post(request, dispatcher, "/locations/record", {
+      const recorded = await callGateway(request, dispatcher, "/locations/record", {
         event_id: eventID,
         event_version: 1,
         occurred_at: new Date().toISOString(),
@@ -267,7 +267,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
   }) => {
     test.setTimeout(120_000);
     const createTicket = async (label: string, author = dispatcher) => {
-      const created = await post(request, author, "/tickets/create", {
+      const created = await callGateway(request, author, "/tickets/create", {
         department_id: departmentID,
         category_id: categoryID,
         user_id: author.userID,
@@ -287,7 +287,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
       "dispatch",
       "SELECT count(*) FROM dispatch_operations",
     );
-    const invalid = await post(request, dispatcher, "/dispatch/reserve", {
+    const invalid = await callGateway(request, dispatcher, "/dispatch/reserve", {
       ticket_id: randomUUID(),
     });
     expect(invalid.response.status()).toBe(400);
@@ -299,7 +299,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     ).toBe(beforeInvalid);
 
     const manualTicketID = await createTicket("manual", resident);
-    const preview = await post(request, dispatcher, "/dispatch/preview", {
+    const preview = await callGateway(request, dispatcher, "/dispatch/preview", {
       ticket_id: manualTicketID,
       limit: 10,
     });
@@ -311,7 +311,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
       ),
     ).toBe(true);
 
-    const reserved = await post(request, dispatcher, "/dispatch/reserve", {
+    const reserved = await callGateway(request, dispatcher, "/dispatch/reserve", {
       ticket_id: manualTicketID,
       brigade_id: manualBrigadeID,
       requested_by: dispatcher.userID,
@@ -341,12 +341,12 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     ).toBe("BUSY");
     expect(
       (
-        await post(request, dispatcher, "/dispatch/get", { id: manual.id })
+        await callGateway(request, dispatcher, "/dispatch/get", { id: manual.id })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post(request, dispatcher, "/dispatch/list", {
+        await callGateway(request, dispatcher, "/dispatch/list", {
           ticket_id: manualTicketID,
           status: "RESERVED",
           limit: 20,
@@ -355,7 +355,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
       ).response.status(),
     ).toBe(200);
 
-    const confirmed = await post(request, dispatcher, "/dispatch/confirm", {
+    const confirmed = await callGateway(request, dispatcher, "/dispatch/confirm", {
       id: manual.id,
       confirmed_by: dispatcher.userID,
       expected_version: manualVersion,
@@ -386,7 +386,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     ).toBe(`ASSIGNED|${manualBrigadeID}`);
 
     const cancelTicketID = await createTicket("cancel");
-    const cancelReserved = await post(
+    const cancelReserved = await callGateway(
       request,
       dispatcher,
       "/dispatch/reserve",
@@ -403,7 +403,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     ).toBe(201);
     const cancellable = cancelReserved.body.operation as DispatchOperation;
     operationIDs.push(cancellable.id);
-    const cancelled = await post(request, dispatcher, "/dispatch/cancel", {
+    const cancelled = await callGateway(request, dispatcher, "/dispatch/cancel", {
       id: cancellable.id,
       cancelled_by: dispatcher.userID,
       expected_version: cancellable.version,
@@ -424,7 +424,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
         `SELECT status FROM brigades WHERE id='${cancelBrigadeID}'`,
       ),
     ).toBe("AVAILABLE");
-    const staleCancel = await post(request, dispatcher, "/dispatch/cancel", {
+    const staleCancel = await callGateway(request, dispatcher, "/dispatch/cancel", {
       id: cancellable.id,
       cancelled_by: dispatcher.userID,
       expected_version: cancellable.version,
@@ -433,7 +433,7 @@ test.describe("Dispatch API: ручное, отменённое и автома�
     expect(staleCancel.response.status()).toBe(409);
 
     const autoTicketID = await createTicket("auto");
-    const automatic = await post(request, dispatcher, "/dispatch/auto", {
+    const automatic = await callGateway(request, dispatcher, "/dispatch/auto", {
       ticket_id: autoTicketID,
       requested_by: dispatcher.userID,
       candidate_limit: 10,
@@ -465,31 +465,31 @@ test.describe("Dispatch API: ручное, отменённое и автома�
       ),
     ).toBe("1");
 
-    const forbidden = await post(request, resident, "/tickets/complete", {
+    const forbidden = await callGateway(request, resident, "/tickets/complete", {
       ticket_id: manualTicketID,
       comment: "resident cannot complete work",
     });
     expect(forbidden.response.status()).toBe(403);
-    const working = await post(request, worker, "/tickets/change-status", {
+    const working = await callGateway(request, worker, "/tickets/change-status", {
       ticket_id: manualTicketID,
       new_status: "in_progress",
       comment: "worker started",
     });
     expect(working.response.status(), JSON.stringify(working.body)).toBe(200);
     for (const status of ["ACTIVE", "COMPLETED"]) {
-      const updated = await post(request, dispatcher, "/routing/set-status", {
+      const updated = await callGateway(request, dispatcher, "/routing/set-status", {
         id: assigned.route_id,
         status,
       });
       expect(updated.response.status(), JSON.stringify(updated.body)).toBe(200);
     }
-    const report = await post(request, worker, "/tickets/reports/create", {
+    const report = await callGateway(request, worker, "/tickets/reports/create", {
       ticket_id: manualTicketID,
       description: "Dispatch E2E work report",
       file_ids: [],
     });
     expect(report.response.status(), JSON.stringify(report.body)).toBe(200);
-    const completed = await post(request, worker, "/tickets/complete", {
+    const completed = await callGateway(request, worker, "/tickets/complete", {
       ticket_id: manualTicketID,
       comment: "worker completed work",
     });

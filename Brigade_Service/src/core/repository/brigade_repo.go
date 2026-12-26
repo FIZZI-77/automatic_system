@@ -522,25 +522,14 @@ func (b *BrigadeRepoStruct) brigadeHasAvailableMemberSkills(ctx context.Context,
 		return true, nil
 	}
 
-	const query = `
-		SELECT COUNT(DISTINCT bms.skill_id)
-		FROM brigade_member_skills bms
-		JOIN brigade_members bm ON bm.id = bms.member_id
-		WHERE bms.brigade_id = $1
-		  AND bms.skill_id = ANY($2)
-		  AND bms.active = true
-		  AND bms.work_profile_active = true
-		  AND (bms.valid_until IS NULL OR bms.valid_until > now())
-		  AND bm.active = true
-		  AND bm.availability_status = 'AVAILABLE'
-	`
-	var count int
+	query := "SELECT " + availableMemberSkillsSQL("$1", "$2")
+	var qualified bool
 
-	if err := b.readPool.QueryRow(ctx, query, brigadeID, requiredSkillIDs).Scan(&count); err != nil {
+	if err := b.readPool.QueryRow(ctx, query, brigadeID, requiredSkillIDs).Scan(&qualified); err != nil {
 		return false, err
 	}
 
-	return count == len(requiredSkillIDs), nil
+	return qualified, nil
 }
 
 // CheckBrigadeReadiness возвращает причины отсутствия активного состава и ролей.
@@ -640,22 +629,7 @@ func (b *BrigadeRepoStruct) brigadeHasAvailableActiveMembers(ctx context.Context
 // и местное время его часового пояса. Учитывает сроки действия и интервалы
 // через полночь в рамках выбранного дня; конец интервала не включается.
 func (b *BrigadeRepoStruct) brigadeIsOnShift(ctx context.Context, brigadeID uuid.UUID) (bool, error) {
-	const query = `
-		SELECT EXISTS (
-			SELECT 1
-			FROM brigade_schedule
-			WHERE brigade_id = $1
-			  AND active = true
-			  AND (valid_from IS NULL OR (now() AT TIME ZONE timezone)::date >= valid_from)
-			  AND (valid_to IS NULL OR (now() AT TIME ZONE timezone)::date <= valid_to)
-			  AND EXTRACT(ISODOW FROM now() AT TIME ZONE timezone)::int = day_of_week
-			  AND (
-				(starts_at < ends_at AND (now() AT TIME ZONE timezone)::time >= starts_at AND (now() AT TIME ZONE timezone)::time < ends_at)
-				OR
-				(starts_at > ends_at AND ((now() AT TIME ZONE timezone)::time >= starts_at OR (now() AT TIME ZONE timezone)::time < ends_at))
-			  )
-		)
-	`
+	query := "SELECT " + brigadeIsOnShiftSQL("$1")
 
 	var exists bool
 
@@ -895,6 +869,19 @@ func (b *BrigadeRepoStruct) setBrigadeStatusWithTx(
 
 	if err = insertOutboxEvent(ctx, tx, "brigade", brigade.ID, eventType, payload, requestID, traceID); err != nil {
 		return nil, fmt.Errorf("insert outbox event: %w", err)
+	}
+
+	if status == models.BrigadeStatusArchived {
+		rows, err := tx.Query(ctx, `SELECT brigade_id, id FROM brigade_members
+			WHERE brigade_id=$1 AND active ORDER BY id FOR UPDATE`, brigadeID)
+		if err != nil {
+			return nil, fmt.Errorf("list members to archive: %w", err)
+		}
+
+		members := NewMemberRepo(b.writePool, b.readPool)
+		if err := members.endActiveMemberships(ctx, tx, rows, "Архивирование бригады", changedBy, requestID, traceID); err != nil {
+			return nil, fmt.Errorf("archive brigade memberships: %w", err)
+		}
 	}
 
 	if err = syncBrigadeShift(ctx, tx, current, brigade, reason, changedBy, requestID, traceID); err != nil {
@@ -1224,4 +1211,20 @@ func isBrigadeNameUniqueViolation(err error) bool {
 	}
 
 	return false
+}
+
+// availableMemberSkillsSQL проверяет каждый требуемый навык как при подборе, так и при брони.
+// В покрытие входят только доступные участники с действующим личным допуском.
+func availableMemberSkillsSQL(brigade, skills string) string {
+	return fmt.Sprintf(`NOT EXISTS (
+		SELECT 1 FROM unnest(%[2]s::uuid[]) AS need(skill_id)
+		WHERE NOT EXISTS (
+			SELECT 1 FROM brigade_member_skills grant_row
+			JOIN brigade_members bm ON bm.id = grant_row.member_id
+			WHERE grant_row.brigade_id = %[1]s AND grant_row.skill_id = need.skill_id
+			  AND grant_row.active AND grant_row.work_profile_active
+			  AND (grant_row.valid_until IS NULL OR grant_row.valid_until > now())
+			  AND bm.active AND bm.availability_status = 'AVAILABLE'
+		)
+	)`, brigade, skills)
 }

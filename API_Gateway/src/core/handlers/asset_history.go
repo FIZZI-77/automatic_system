@@ -18,7 +18,7 @@ func (h *AssetHandler) ListIncidents(c *gin.Context) {
 		return
 	}
 	var in models.ListAssetIncidentsRequest
-	if !bindJSON(c, &in) {
+	if !bindQuery(c, &in) {
 		return
 	}
 	limit := 20

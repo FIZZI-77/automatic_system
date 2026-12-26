@@ -37,23 +37,28 @@ func NewTicketRepository(writePool *pgxpool.Pool, readPool *pgxpool.Pool) *Ticke
 var ErrNotFound = models.ErrNotFound
 
 type ticketCreatedEventPayload struct {
-	EventID      string    `json:"event_id"`
-	EventType    string    `json:"event_type"`
-	TicketID     string    `json:"ticket_id"`
-	DepartmentID string    `json:"department_id"`
-	CategoryID   string    `json:"category_id"`
-	Title        string    `json:"title"`
-	UserID       string    `json:"user_id"`
-	Priority     string    `json:"priority"`
-	Status       string    `json:"status"`
-	Address      string    `json:"address"`
-	Latitude     float64   `json:"latitude"`
-	Longitude    float64   `json:"longitude"`
-	AssetID      *string   `json:"asset_id,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	TicketType   string    `json:"ticket_type"`
-	IncidentID   *string   `json:"incident_id,omitempty"`
-	FromRequest  bool      `json:"incident_created_from_request,omitempty"`
+	EventID          string              `json:"event_id"`
+	EventType        string              `json:"event_type"`
+	TicketID         string              `json:"ticket_id"`
+	DepartmentID     string              `json:"department_id"`
+	CategoryID       string              `json:"category_id"`
+	Title            string              `json:"title"`
+	UserID           string              `json:"user_id"`
+	ActorID          *uuid.UUID          `json:"actor_id,omitempty"`
+	Priority         string              `json:"priority"`
+	Status           string              `json:"status"`
+	Address          string              `json:"address"`
+	Latitude         float64             `json:"latitude"`
+	Longitude        float64             `json:"longitude"`
+	AssetID          *string             `json:"asset_id,omitempty"`
+	CreatedAt        time.Time           `json:"created_at"`
+	TicketType       string              `json:"ticket_type"`
+	IncidentID       *string             `json:"incident_id,omitempty"`
+	FromRequest      bool                `json:"incident_created_from_request,omitempty"`
+	OccurredAt       time.Time           `json:"occurred_at"`
+	AggregateID      uuid.UUID           `json:"aggregate_id"`
+	DispatchRequired bool                `json:"dispatch_required"`
+	DispatchKind     models.DispatchKind `json:"dispatch_kind,omitempty"`
 }
 
 // CreateTicket создаёт заявку NEW в активной категории вместе с историей и outbox
@@ -111,13 +116,13 @@ func (t *TicketRepoStruct) createTicket(ctx context.Context, q Querier, in *mode
 		ticket.DepartmentID,
 		nil,
 		models.TicketStatusNew,
-		&in.UserID,
+		in.ActorUserID,
 		&comment,
 	); err != nil {
 		return nil, fmt.Errorf("repository: CreateTicket(): insert status history: %w", err)
 	}
 
-	if err = t.insertTicketCreatedOutboxEvent(ctx, q, ticket, false); err != nil {
+	if err = t.insertTicketCreatedOutboxEvent(ctx, q, ticket, false, in.ActorUserID); err != nil {
 		return nil, fmt.Errorf("repository: CreateTicket(): insert outbox event: %w", err)
 	}
 
@@ -357,6 +362,10 @@ func (t *TicketRepoStruct) updateTicket(ctx context.Context, q Querier, in *mode
 		return nil, fmt.Errorf("repository: UpdateTicket(): %w", models.ErrTicketTerminalState)
 	}
 
+	if err := validateDestinationChange(currentTicket, in); err != nil {
+		return nil, err
+	}
+
 	addSet("updated_at", time.Now().UTC())
 
 	args = append(args, currentTicket.DepartmentID)
@@ -383,11 +392,29 @@ func (t *TicketRepoStruct) updateTicket(ctx context.Context, q Querier, in *mode
 		return nil, fmt.Errorf("repository: UpdateTicket(): update ticket: %w", err)
 	}
 
-	if err = t.insertOutboxEvent(ctx, q, "ticket", ticket.ID, "ticket.updated", ticket); err != nil {
+	if err = t.publishTicketTransition(ctx, q, ticket, "ticket.updated", in.UpdatedBy); err != nil {
 		return nil, fmt.Errorf("repository: UpdateTicket(): insert outbox event: %w", err)
 	}
 
 	return ticket, nil
+}
+
+// validateDestinationChange не позволяет адресу и точке незаметно разойтись.
+// После назначения изменение цели требует отдельного согласованного переназначения.
+func validateDestinationChange(ticket *models.Ticket, in *models.UpdateTicketInput) error {
+	addressChanged := in.Address != nil && *in.Address != ticket.Address
+	pointProvided := in.Latitude != nil && in.Longitude != nil
+	pointChanged := pointProvided && (*in.Latitude != ticket.Latitude || *in.Longitude != ticket.Longitude)
+
+	if addressChanged && !pointProvided {
+		return fmt.Errorf("%w: changing the address requires both coordinates", models.ErrValidation)
+	}
+
+	if (addressChanged || pointChanged) && (ticket.Status == models.TicketStatusAssigned || ticket.Status == models.TicketStatusInProgress) {
+		return fmt.Errorf("%w: destination cannot change during an assigned trip", models.ErrInvalidStatusTransition)
+	}
+
+	return nil
 }
 
 // ChangeTicketStatus транзакционно применяет разрешённый переход статуса,
@@ -405,6 +432,9 @@ func (t *TicketRepoStruct) ChangeTicketStatus(ctx context.Context, in *models.Ch
 		return nil, fmt.Errorf("repository: ChangeTicketStatus(): lock ticket: %w", err)
 	}
 
+	if err = t.lockWorkflowIncident(ctx, tx, in.TicketID); err != nil {
+		return nil, fmt.Errorf("repository: ChangeTicketStatus(): lock incident: %w", err)
+	}
 	ticket, err := t.changeTicketStatus(ctx, tx, in)
 
 	if err != nil {
@@ -418,80 +448,61 @@ func (t *TicketRepoStruct) ChangeTicketStatus(ctx context.Context, in *models.Ch
 	return ticket, nil
 }
 
-// changeTicketStatus меняет статус заблокированной заявки через q, добавляя историю
-// и событие. Терминальный переход инцидента требует выполнения его обращений;
-// DONE у обращения запускает пересчёт инцидента. Для DONE устанавливает completed_at.
+// changeTicketStatus использует те же команды завершения и отмены, что и отдельные
+// ручки: одна история, одна отметка времени и одно событие на переход.
+// Назначение требует ID бригады и выполняется только через AssignBrigade.
 func (t *TicketRepoStruct) changeTicketStatus(ctx context.Context, q Querier, in *models.ChangeTicketStatusInput) (*models.Ticket, error) {
-	oldTicket, err := t.getTicketByIDForUpdate(ctx, q, in.TicketID)
+	switch in.NewStatus {
+	case models.TicketStatusDone:
+		return t.completeTicket(ctx, q, &models.CompleteTicketInput{
+			TicketID:    in.TicketID,
+			CompletedBy: in.ChangedBy,
+			Comment:     in.Comment,
+		})
 
+	case models.TicketStatusCanceled:
+		if in.Comment == nil || strings.TrimSpace(*in.Comment) == "" {
+			return nil, fmt.Errorf("%w: cancellation requires a reason", models.ErrValidation)
+		}
+
+		return t.cancelTicket(ctx, q, &models.CancelTicketInput{
+			TicketID:   in.TicketID,
+			CanceledBy: in.ChangedBy,
+			Reason:     strings.TrimSpace(*in.Comment),
+		})
+	}
+
+	current, err := t.getTicketByIDForUpdate(ctx, q, in.TicketID)
 	if err != nil {
 		return nil, fmt.Errorf("repository: ChangeTicketStatus(): get ticket: %w", err)
 	}
 
-	if err = validateStatusTransition(oldTicket.Status, in.NewStatus); err != nil {
-		return nil, fmt.Errorf("repository: ChangeTicketStatus(): %w", err)
+	if err := validateStatusTransition(current.Status, in.NewStatus); err != nil {
+		return nil, err
 	}
 
-	if in.NewStatus == models.TicketStatusDone || in.NewStatus == models.TicketStatusCanceled {
-
-		if oldTicket.Type == models.TicketTypeIncident {
-
-			if err = lockIncidentAggregations(ctx, q, oldTicket.ID); err != nil {
-				return nil, fmt.Errorf("repository: ChangeTicketStatus(): lock incident: %w", err)
-			}
-
-			if err = t.ensureIncidentPartsComplete(ctx, q, oldTicket.ID); err != nil {
-				return nil, fmt.Errorf("repository: ChangeTicketStatus(): %w", err)
-			}
-
-		}
-
-		if in.NewStatus == models.TicketStatusDone && oldTicket.Type == models.TicketTypeRequest && oldTicket.IncidentID != nil {
-
-			if err = lockIncidentAggregations(ctx, q, *oldTicket.IncidentID); err != nil {
-				return nil, fmt.Errorf("repository: ChangeTicketStatus(): lock incident: %w", err)
-			}
-
-		}
-
+	if in.NewStatus != models.TicketStatusInProgress || current.BrigadeID == nil ||
+		current.DispatchKind == models.DispatchReport || current.DispatchKind == models.DispatchSummary {
+		return nil, models.ErrInvalidStatusTransition
 	}
 
 	const query = `
 		UPDATE tickets
-		SET status = $1::varchar,
-		    completed_at = CASE WHEN $1::varchar = 'DONE' THEN $4 ELSE completed_at END,
-		    updated_at = $4
-		WHERE department_id = $2
-		  AND id = $3
-		  AND status NOT IN ('DONE', 'CANCELED')
-		RETURNING
-			` + ticketWithRelationColumns + `
-	`
+		SET status = 'IN_PROGRESS', updated_at = now()
+		WHERE department_id = $1 AND id = $2 AND status = 'ASSIGNED'
+		RETURNING ` + ticketWithRelationColumns
 
-	changedAt := time.Now().UTC()
-
-	row := q.QueryRow(ctx, query, string(in.NewStatus), oldTicket.DepartmentID, in.TicketID, changedAt)
-
-	ticket, err := scanTicketWithRelation(row)
-
+	ticket, err := scanTicketWithRelation(q.QueryRow(ctx, query, current.DepartmentID, current.ID))
 	if err != nil {
-		return nil, fmt.Errorf("repository: ChangeTicketStatus(): update ticket: %w", err)
+		return nil, fmt.Errorf("repository: ChangeTicketStatus(): start work: %w", err)
 	}
 
-	if err = t.insertTicketStatusHistory(ctx, q, ticket.ID, ticket.DepartmentID, &oldTicket.Status, in.NewStatus, &in.ChangedBy, in.Comment); err != nil {
-		return nil, fmt.Errorf("repository: ChangeTicketStatus(): insert status history: %w", err)
+	if err := t.insertTicketStatusHistory(ctx, q, ticket.ID, ticket.DepartmentID, &current.Status, ticket.Status, &in.ChangedBy, in.Comment); err != nil {
+		return nil, fmt.Errorf("repository: ChangeTicketStatus(): insert history: %w", err)
 	}
 
-	if err = t.insertOutboxEvent(ctx, q, "ticket", ticket.ID, "ticket.status_changed", ticket); err != nil {
+	if err := t.publishTicketTransition(ctx, q, ticket, "ticket.status_changed", &in.ChangedBy); err != nil {
 		return nil, fmt.Errorf("repository: ChangeTicketStatus(): insert outbox event: %w", err)
-	}
-
-	if in.NewStatus == models.TicketStatusDone && ticket.Type == models.TicketTypeRequest && ticket.IncidentID != nil {
-
-		if err = t.reconcileIncidentCompletion(ctx, q, *ticket.IncidentID, in.ChangedBy); err != nil {
-			return nil, fmt.Errorf("repository: ChangeTicketStatus(): reconcile incident: %w", err)
-		}
-
 	}
 
 	return ticket, nil
@@ -531,6 +542,9 @@ func (t *TicketRepoStruct) assignBrigade(ctx context.Context, q Querier, in *mod
 		return nil, fmt.Errorf("repository: AssignBrigade(): get ticket: %w", err)
 	}
 
+	if oldTicket.DispatchKind == models.DispatchReport || oldTicket.DispatchKind == models.DispatchSummary {
+		return nil, models.ErrInvalidStatusTransition
+	}
 	if err = validateStatusTransition(oldTicket.Status, models.TicketStatusAssigned); err != nil {
 		return nil, fmt.Errorf("repository: AssignBrigade(): %w", err)
 	}
@@ -592,7 +606,7 @@ func (t *TicketRepoStruct) assignBrigade(ctx context.Context, q Querier, in *mod
 		return nil, fmt.Errorf("repository: AssignBrigade(): insert status history: %w", err)
 	}
 
-	if err = t.insertOutboxEvent(ctx, q, "ticket", ticket.ID, "ticket.assigned", ticket); err != nil {
+	if err = t.publishTicketTransition(ctx, q, ticket, "ticket.assigned", &in.AssignedBy); err != nil {
 		return nil, fmt.Errorf("repository: AssignBrigade(): insert outbox event: %w", err)
 	}
 
@@ -600,7 +614,7 @@ func (t *TicketRepoStruct) assignBrigade(ctx context.Context, q Querier, in *mod
 }
 
 // CancelTicket транзакционно отменяет заявку с фиксацией времени, причины,
-// истории и outbox. Отмена инцидента требует завершения всех его неархивных обращений.
+// истории и outbox. Составной инцидент можно отменить после остановки всех его работ.
 func (t *TicketRepoStruct) CancelTicket(ctx context.Context, in *models.CancelTicketInput) (*models.Ticket, error) {
 	tx, err := beginCommandTx(ctx, t.writePool)
 
@@ -614,6 +628,9 @@ func (t *TicketRepoStruct) CancelTicket(ctx context.Context, in *models.CancelTi
 		return nil, fmt.Errorf("repository: CancelTicket(): lock ticket: %w", err)
 	}
 
+	if err = t.lockWorkflowIncident(ctx, tx, in.TicketID); err != nil {
+		return nil, fmt.Errorf("repository: CancelTicket(): lock incident: %w", err)
+	}
 	ticket, err := t.cancelTicket(ctx, tx, in)
 
 	if err != nil {
@@ -646,7 +663,7 @@ func (t *TicketRepoStruct) cancelTicket(ctx context.Context, q Querier, in *mode
 			return nil, fmt.Errorf("repository: CancelTicket(): lock incident: %w", err)
 		}
 
-		if err = t.ensureIncidentPartsComplete(ctx, q, oldTicket.ID); err != nil {
+		if err = t.ensureIncidentMayCancel(ctx, q, oldTicket); err != nil {
 			return nil, fmt.Errorf("repository: CancelTicket(): %w", err)
 		}
 
@@ -676,8 +693,12 @@ func (t *TicketRepoStruct) cancelTicket(ctx context.Context, q Querier, in *mode
 		return nil, fmt.Errorf("repository: CancelTicket(): insert status history: %w", err)
 	}
 
-	if err = t.insertOutboxEvent(ctx, q, "ticket", ticket.ID, "ticket.canceled", ticket); err != nil {
+	if err = t.publishTicketTransition(ctx, q, ticket, "ticket.canceled", &in.CanceledBy); err != nil {
 		return nil, fmt.Errorf("repository: CancelTicket(): insert outbox event: %w", err)
+	}
+
+	if err = t.settleIncidentReports(ctx, q, ticket, in.CanceledBy); err != nil {
+		return nil, fmt.Errorf("settle incident reports: %w", err)
 	}
 
 	return ticket, nil
@@ -698,6 +719,9 @@ func (t *TicketRepoStruct) CompleteTicket(ctx context.Context, in *models.Comple
 		return nil, fmt.Errorf("repository: CompleteTicket(): lock ticket: %w", err)
 	}
 
+	if err = t.lockWorkflowIncident(ctx, tx, in.TicketID); err != nil {
+		return nil, fmt.Errorf("repository: CompleteTicket(): lock incident: %w", err)
+	}
 	ticket, err := t.completeTicket(ctx, tx, in)
 
 	if err != nil {
@@ -721,6 +745,9 @@ func (t *TicketRepoStruct) completeTicket(ctx context.Context, q Querier, in *mo
 		return nil, fmt.Errorf("repository: CompleteTicket(): get ticket: %w", err)
 	}
 
+	if oldTicket.DispatchKind == models.DispatchReport {
+		return nil, models.ErrInvalidStatusTransition
+	}
 	if err = validateStatusTransition(oldTicket.Status, models.TicketStatusDone); err != nil {
 		return nil, fmt.Errorf("repository: CompleteTicket(): %w", err)
 	}
@@ -769,8 +796,12 @@ func (t *TicketRepoStruct) completeTicket(ctx context.Context, q Querier, in *mo
 		return nil, fmt.Errorf("repository: CompleteTicket(): insert status history: %w", err)
 	}
 
-	if err = t.insertOutboxEvent(ctx, q, "ticket", ticket.ID, "ticket.completed", ticket); err != nil {
+	if err = t.publishTicketTransition(ctx, q, ticket, "ticket.completed", &in.CompletedBy); err != nil {
 		return nil, fmt.Errorf("repository: CompleteTicket(): insert outbox event: %w", err)
+	}
+
+	if err = t.settleIncidentReports(ctx, q, ticket, in.CompletedBy); err != nil {
+		return nil, fmt.Errorf("settle incident reports: %w", err)
 	}
 
 	if ticket.Type == models.TicketTypeRequest && ticket.IncidentID != nil {
@@ -1006,27 +1037,32 @@ func (t *TicketRepoStruct) insertTicketStatusHistory(
 
 // insertTicketCreatedOutboxEvent сохраняет событие ticket.created в статусе PENDING
 // через exec; UUID события совпадает в строке outbox и её JSON-полезной нагрузке.
-func (t *TicketRepoStruct) insertTicketCreatedOutboxEvent(ctx context.Context, exec Querier, ticket *models.Ticket, fromRequest bool) error {
+func (t *TicketRepoStruct) insertTicketCreatedOutboxEvent(ctx context.Context, exec Querier, ticket *models.Ticket, fromRequest bool, actor *uuid.UUID) error {
 	eventID := uuid.New()
 
 	payload := ticketCreatedEventPayload{
-		EventID:      eventID.String(),
-		EventType:    "ticket.created",
-		TicketID:     ticket.ID.String(),
-		DepartmentID: ticket.DepartmentID.String(),
-		CategoryID:   ticket.CategoryID.String(),
-		Title:        ticket.Title,
-		UserID:       ticket.UserID.String(),
-		Priority:     string(ticket.Priority),
-		Status:       string(ticket.Status),
-		Address:      ticket.Address,
-		Latitude:     ticket.Latitude,
-		Longitude:    ticket.Longitude,
-		AssetID:      optionalUUIDString(ticket.AssetID),
-		CreatedAt:    ticket.CreatedAt,
-		TicketType:   string(ticket.Type),
-		IncidentID:   optionalUUIDString(ticket.IncidentID),
-		FromRequest:  fromRequest,
+		EventID:          eventID.String(),
+		EventType:        "ticket.created",
+		TicketID:         ticket.ID.String(),
+		DepartmentID:     ticket.DepartmentID.String(),
+		CategoryID:       ticket.CategoryID.String(),
+		Title:            ticket.Title,
+		UserID:           ticket.UserID.String(),
+		Priority:         string(ticket.Priority),
+		Status:           string(ticket.Status),
+		Address:          ticket.Address,
+		Latitude:         ticket.Latitude,
+		Longitude:        ticket.Longitude,
+		AssetID:          optionalUUIDString(ticket.AssetID),
+		CreatedAt:        ticket.CreatedAt,
+		OccurredAt:       ticket.CreatedAt,
+		AggregateID:      ticket.ID,
+		TicketType:       string(ticket.Type),
+		IncidentID:       optionalUUIDString(ticket.IncidentID),
+		FromRequest:      fromRequest,
+		ActorID:          actor,
+		DispatchKind:     ticket.DispatchKind,
+		DispatchRequired: ticket.DispatchKind.RequiresDispatch(fromRequest),
 	}
 
 	payloadBytes, err := json.Marshal(payload)
@@ -1096,6 +1132,27 @@ func (t *TicketRepoStruct) getTicketByIDForUpdate(ctx context.Context, exec Quer
 	}
 
 	return ticket, nil
+}
+
+// ticketTransition оставляет снимок заявки плоским для существующих потребителей.
+// Автор сообщения (UserID) и исполнитель перехода — не одно и то же.
+type ticketTransition struct {
+	*models.Ticket
+	ActorID     *uuid.UUID `json:"actor_id,omitempty"`
+	AggregateID uuid.UUID  `json:"aggregate_id"`
+	OccurredAt  time.Time  `json:"occurred_at"`
+}
+
+// publishTicketTransition записывает бизнес-время из БД, а не время доставки Kafka.
+func (t *TicketRepoStruct) publishTicketTransition(ctx context.Context, q Querier, ticket *models.Ticket, eventType string, actor *uuid.UUID) error {
+	event := ticketTransition{
+		Ticket:      ticket,
+		ActorID:     actor,
+		AggregateID: ticket.ID,
+		OccurredAt:  ticket.UpdatedAt,
+	}
+
+	return t.insertOutboxEvent(ctx, q, "ticket", ticket.ID, eventType, event)
 }
 
 // insertOutboxEvent сериализует payload в JSON и сохраняет событие с новым UUID,

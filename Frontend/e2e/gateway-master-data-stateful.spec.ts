@@ -1,6 +1,6 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { gatewayUrl } from "./support/environment";
 import {
   bearer,
   createEphemeralAccount,
@@ -12,13 +12,13 @@ import {
   queryTicketPostgres,
 } from "./support/cluster-storage";
 
-async function post(
+async function callGateway(
   request: APIRequestContext,
   account: EphemeralAccount,
   path: string,
   data: unknown = {},
 ) {
-  const response = await request.post(`${gatewayUrl}${path}`, {
+  const response = await gatewayRequest(request, path, {
     headers: bearer(account.token),
     data,
   });
@@ -68,7 +68,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     request,
   }) => {
     const invalidName = `x-${suffix}`;
-    const invalid = await post(request, admin, "/departments/create", {
+    const invalid = await callGateway(request, admin, "/departments/create", {
       name: "x",
       description: invalidName,
     });
@@ -80,7 +80,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
       ),
     ).toBe("0");
 
-    const created = await post(request, admin, "/departments/create", {
+    const created = await callGateway(request, admin, "/departments/create", {
       name: `E2E ${suffix}`,
       description: "created",
     });
@@ -95,18 +95,18 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
 
     expect(
       (
-        await post(request, admin, "/departments/get", { id: departmentID })
+        await callGateway(request, admin, "/departments/get", { id: departmentID })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/departments/list", {
+        await callGateway(request, admin, "/departments/list", {
           limit: 100,
           offset: 0,
         })
       ).response.status(),
     ).toBe(200);
-    const updated = await post(request, admin, "/departments/update", {
+    const updated = await callGateway(request, admin, "/departments/update", {
       id: departmentID,
       name: `E2E updated ${suffix}`,
       status: "inactive",
@@ -118,7 +118,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
         `SELECT status FROM departments WHERE id='${departmentID}'`,
       ),
     ).toBe("INACTIVE");
-    const deleted = await post(request, admin, "/departments/delete", {
+    const deleted = await callGateway(request, admin, "/departments/delete", {
       id: departmentID,
     });
     expect(deleted.response.status(), JSON.stringify(deleted.body)).toBe(200);
@@ -134,7 +134,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     request,
   }) => {
     const code = `e2e_${suffix.replaceAll("-", "")}`;
-    const created = await post(request, admin, "/ticket-categories/create", {
+    const created = await callGateway(request, admin, "/ticket-categories/create", {
       code,
       name: `E2E ${suffix}`,
       description: "created",
@@ -147,7 +147,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
       ),
     ).toBe(code);
 
-    const duplicate = await post(request, admin, "/ticket-categories/create", {
+    const duplicate = await callGateway(request, admin, "/ticket-categories/create", {
       code,
       name: "duplicate",
     });
@@ -159,14 +159,14 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     ).toBe("1");
     expect(
       (
-        await post(request, admin, "/ticket-categories/get", {
+        await callGateway(request, admin, "/ticket-categories/get", {
           category_id: categoryID,
         })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/ticket-categories/list", {
+        await callGateway(request, admin, "/ticket-categories/list", {
           limit: 100,
           offset: 0,
         })
@@ -174,7 +174,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/ticket-categories/update", {
+        await callGateway(request, admin, "/ticket-categories/update", {
           category_id: categoryID,
           name: "E2E updated",
           is_active: true,
@@ -188,7 +188,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     ).toBe("E2E updated");
     expect(
       (
-        await post(request, admin, "/ticket-categories/delete", {
+        await callGateway(request, admin, "/ticket-categories/delete", {
           category_id: categoryID,
         })
       ).response.status(),
@@ -204,7 +204,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     request,
   }) => {
     const code = `e2e_${suffix.replaceAll("-", "")}`;
-    const created = await post(request, admin, "/skills/create", {
+    const created = await callGateway(request, admin, "/skills/create", {
       code,
       name: `E2E ${suffix}`,
       description: "created",
@@ -217,7 +217,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
         `SELECT code FROM skills WHERE id='${skillID}'`,
       ),
     ).toBe(code);
-    const duplicate = await post(request, admin, "/skills/create", {
+    const duplicate = await callGateway(request, admin, "/skills/create", {
       code,
       name: "duplicate",
     });
@@ -230,12 +230,12 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     ).toBe("1");
     expect(
       (
-        await post(request, admin, "/skills/list", { limit: 100, offset: 0 })
+        await callGateway(request, admin, "/skills/list", { limit: 100, offset: 0 })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/skills/update", {
+        await callGateway(request, admin, "/skills/update", {
           id: skillID,
           name: "E2E updated",
         })
@@ -249,7 +249,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     ).toBe("E2E updated");
     expect(
       (
-        await post(request, admin, "/skills/deactivate", { id: skillID })
+        await callGateway(request, admin, "/skills/deactivate", { id: skillID })
       ).response.status(),
     ).toBe(200);
     expect(
@@ -264,7 +264,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     request,
   }) => {
     const name = `E2E ${suffix}`;
-    const invalid = await post(request, admin, "/geo-zones/create", {
+    const invalid = await callGateway(request, admin, "/geo-zones/create", {
       department_id: "bad",
       name,
       geo_json: "{}",
@@ -278,7 +278,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     ).toBe("0");
     const polygon =
       '{"type":"Polygon","coordinates":[[[37.60,55.75],[37.62,55.75],[37.62,55.77],[37.60,55.77],[37.60,55.75]]]}';
-    const created = await post(request, admin, "/geo-zones/create", {
+    const created = await callGateway(request, admin, "/geo-zones/create", {
       department_id: "10000000-0000-4000-8000-000000000001",
       name,
       geo_json: polygon,
@@ -293,7 +293,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     ).toBe(name);
     expect(
       (
-        await post(request, admin, "/geo-zones/list", {
+        await callGateway(request, admin, "/geo-zones/list", {
           department_id: "10000000-0000-4000-8000-000000000001",
           limit: 100,
         })
@@ -301,7 +301,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/geo-zones/check-point", {
+        await callGateway(request, admin, "/geo-zones/check-point", {
           latitude: 55.76,
           longitude: 37.61,
           zone_ids: [zoneID],
@@ -310,7 +310,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/geo-zones/update", {
+        await callGateway(request, admin, "/geo-zones/update", {
           id: zoneID,
           name: `${name} updated`,
         })
@@ -324,7 +324,7 @@ test.describe("Справочники Gateway: CRUD и хранилища", () =
     ).toBe(`${name} updated`);
     expect(
       (
-        await post(request, admin, "/geo-zones/delete", { id: zoneID })
+        await callGateway(request, admin, "/geo-zones/delete", { id: zoneID })
       ).response.status(),
     ).toBe(200);
     expect(

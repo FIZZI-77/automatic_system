@@ -96,4 +96,85 @@ func TestResourceLinkCapabilityAndMixedOwnerList(t *testing.T) {
 	if err != nil || len(visible) != 1 || visible[0].ID != first.ID {
 		t.Fatalf("mixed-owner list=%v err=%v", visible, err)
 	}
+
+	deletion := &filev1.DeleteFileRequest{FileId: first.ID.String(), ActorUserId: owner.String(), ActorRoles: []string{"admin"}}
+	if _, err := h.DeleteFile(ctx, deletion); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("ordinary delete of a linked act: %v", err)
+	}
+
+	wrongReport := metadata.NewIncomingContext(ctx, metadata.Pairs("x-report-link-token", "report-test-token", "x-compensate-work-report-id", uuid.NewString()))
+	if _, err := h.DeleteFile(wrongReport, deletion); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("compensation for another act: %v", err)
+	}
+
+	compensation := metadata.NewIncomingContext(ctx, metadata.Pairs("x-report-link-token", "report-test-token", "x-compensate-work-report-id", resource.String()))
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := h.DeleteFile(compensation, deletion); err != nil {
+			t.Fatalf("compensate act file (attempt %d): %v", attempt, err)
+		}
+	}
+
+	t.Run("report bundle", func(t *testing.T) {
+		checkReportBundle(ctx, t, repo, h, owner, other)
+	})
+}
+
+// checkReportBundle проверяет откат всей привязки и повтор после исправления набора.
+func checkReportBundle(ctx context.Context, t *testing.T, repo *repository.Repository, h *Handler, owner, other uuid.UUID) {
+	t.Helper()
+
+	makeUpload := func(owner uuid.UUID, contentType string) uuid.UUID {
+		t.Helper()
+
+		file, err := repo.Create(ctx, models.CreateInput{OwnerUserID: owner, Name: "fixture", ContentType: contentType, Size: 4}, uuid.NewString())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := repo.Confirm(ctx, file.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		return file.ID
+	}
+
+	first := makeUpload(owner, "image/png")
+	second := makeUpload(owner, "image/jpeg")
+	foreign := makeUpload(other, "image/jpeg")
+	document := makeUpload(owner, "application/pdf")
+	report := uuid.New()
+	req := &filev1.LinkFileRequest{
+		FileId: document.String(), ActorUserId: owner.String(), ActorRoles: []string{"worker"},
+		ResourceId: report.String(), ResourceType: "work_report_bundle",
+	}
+
+	badBundle := metadata.NewIncomingContext(ctx, metadata.MD{
+		"x-report-link-token":         {"report-test-token"},
+		"x-work-report-attachment-id": {first.String(), foreign.String()},
+	})
+	if _, err := h.LinkFile(badBundle, req); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("bundle with foreign attachment error=%v", err)
+	}
+
+	for _, id := range []uuid.UUID{first, foreign, document} {
+		file, err := repo.Get(ctx, id)
+		if err != nil || file.Status != models.StatusUploaded || file.ResourceID != nil {
+			t.Fatalf("failed bundle partially linked %s: %v %v", id, file, err)
+		}
+	}
+
+	goodBundle := metadata.NewIncomingContext(ctx, metadata.MD{
+		"x-report-link-token":         {"report-test-token"},
+		"x-work-report-attachment-id": {first.String(), second.String()},
+	})
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := h.LinkFile(goodBundle, req); err != nil {
+			t.Fatalf("bundle attempt %d: %v", attempt, err)
+		}
+	}
+
+	files, err := repo.List(ctx, "work_report", report)
+	if err != nil || len(files) != 3 {
+		t.Fatalf("report lost document or attachments: %v %v", files, err)
+	}
 }

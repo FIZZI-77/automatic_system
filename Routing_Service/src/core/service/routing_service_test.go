@@ -225,3 +225,27 @@ func TestCreateRouteRecordsEngineFailure(t *testing.T) {
 	}
 
 }
+
+// TestWaypointProgressUsesOriginalList проверяет повтор, откат прогресса и отсутствие доказательства проезда.
+func TestWaypointProgressUsesOriginalList(t *testing.T) {
+	route := &models.Route{Waypoints: []models.Point{{Latitude: 1}, {Latitude: 2}, {Latitude: 3}}}
+	route.Calculation.CompletedWaypoints = 1
+
+	if _, _, err := remainingWaypoints(route, nil); !errors.Is(err, models.ErrInvalidArgument) {
+		t.Fatalf("missing progress: %v", err)
+	}
+
+	for _, count := range []int{0, -1, 4} {
+		if _, _, err := remainingWaypoints(route, &count); !errors.Is(err, models.ErrInvalidArgument) {
+			t.Fatalf("accepted invalid progress %d: %v", count, err)
+		}
+	}
+
+	completed := 2
+	for range 2 {
+		remaining, actual, err := remainingWaypoints(route, &completed)
+		if err != nil || actual != 2 || len(remaining) != 1 || remaining[0].Latitude != 3 || len(route.Waypoints) != 3 {
+			t.Fatalf("remaining=%v completed=%d original=%v error=%v", remaining, actual, route.Waypoints, err)
+		}
+	}
+}

@@ -106,34 +106,38 @@ type TicketCategory struct {
 
 // Ticket описывает заявку и её текущее состояние.
 type Ticket struct {
-	ID               string  `json:"id"`
-	DepartmentID     string  `json:"department_id"`
-	CategoryID       string  `json:"category_id"`
-	UserID           string  `json:"user_id"`
-	BrigadeID        string  `json:"brigade_id,omitempty"`
-	AssetID          string  `json:"asset_id,omitempty"`
-	CreatedByName    string  `json:"created_by_name,omitempty"`
-	AcceptedByName   string  `json:"accepted_by_name,omitempty"`
-	Title            string  `json:"title"`
-	Description      string  `json:"description"`
-	Status           string  `json:"status"`
-	Priority         string  `json:"priority"`
-	Address          string  `json:"address"`
-	Latitude         float64 `json:"latitude"`
-	Longitude        float64 `json:"longitude"`
-	CreatedAtUnix    int64   `json:"created_at"`
-	UpdatedAtUnix    int64   `json:"updated_at"`
-	AssignedAtUnix   int64   `json:"assigned_at,omitempty"`
-	CompletedAtUnix  int64   `json:"completed_at,omitempty"`
-	CanceledAtUnix   int64   `json:"canceled_at,omitempty"`
-	TicketType       string  `json:"ticket_type"`
-	IncidentID       string  `json:"incident_id,omitempty"`
-	ExternalSystemID string  `json:"external_system_id,omitempty"`
-	ExternalID       string  `json:"external_id,omitempty"`
+	ID              string  `json:"id"`
+	DepartmentID    string  `json:"department_id"`
+	CategoryID      string  `json:"category_id"`
+	UserID          string  `json:"user_id"`
+	BrigadeID       string  `json:"brigade_id,omitempty"`
+	AssetID         string  `json:"asset_id,omitempty"`
+	CreatedByName   string  `json:"created_by_name,omitempty"`
+	AcceptedByName  string  `json:"accepted_by_name,omitempty"`
+	Title           string  `json:"title"`
+	Description     string  `json:"description"`
+	Status          string  `json:"status"`
+	Priority        string  `json:"priority"`
+	Address         string  `json:"address"`
+	Latitude        float64 `json:"latitude"`
+	Longitude       float64 `json:"longitude"`
+	CreatedAtUnix   int64   `json:"created_at"`
+	UpdatedAtUnix   int64   `json:"updated_at"`
+	AssignedAtUnix  int64   `json:"assigned_at,omitempty"`
+	CompletedAtUnix int64   `json:"completed_at,omitempty"`
+	CanceledAtUnix  int64   `json:"canceled_at,omitempty"`
+	TicketType      string  `json:"ticket_type"`
+	// WorkStatus отражает состояние связанных работ, а не самого обращения.
+	WorkStatus       TicketStatus `json:"work_status,omitempty"`
+	DispatchKind     string       `json:"dispatch_kind,omitempty"`
+	IncidentID       string       `json:"incident_id,omitempty"`
+	ExternalSystemID string       `json:"external_system_id,omitempty"`
+	ExternalID       string       `json:"external_id,omitempty"`
 }
 
 // CreateRequestRequest содержит параметры API-запроса.
 type CreateRequestRequest struct {
+	IntakeKind   string  `json:"intake_kind,omitempty" binding:"omitempty,oneof=REPORT WORK_PART"`
 	DepartmentID string  `json:"department_id" binding:"required,uuid"`
 	CategoryID   string  `json:"category_id" binding:"required,uuid"`
 	Title        string  `json:"title" binding:"required,max=255"`
@@ -174,6 +178,8 @@ type ListIncidentRequestsRequest struct {
 
 // ListIncidentRequestsResponse содержит данные API-ответа.
 type ListIncidentRequestsResponse struct {
+	WorkTotal         int64     `json:"work_total"`
+	ReportTotal       int64     `json:"report_total"`
 	Requests          []*Ticket `json:"requests"`
 	Total             int64     `json:"total"`
 	Completed         int64     `json:"completed"`
@@ -416,7 +422,9 @@ type CreateWorkReportRequest struct {
 
 // ListWorkReportsRequest содержит параметры API-запроса.
 type ListWorkReportsRequest struct {
-	TicketID string `json:"ticket_id" binding:"required,uuid"`
+	// WorkReportID выбирает один акт внутри уже доступной заявки.
+	WorkReportID string `json:"work_report_id,omitempty" binding:"omitempty,uuid"`
+	TicketID     string `json:"ticket_id" binding:"required,uuid"`
 }
 
 // CreateCategoryRequest содержит параметры API-запроса.

@@ -1,4 +1,4 @@
-import http from 'k6/http';
+import { send } from '../../transport.js';
 import { check } from 'k6';
 import { baseURL, runID, token } from './config.js';
 import { recordOperation } from './metrics.js';
@@ -22,7 +22,7 @@ export function request(method, path, body = null, params = {}, validate = null)
   const tags = params.tags || {};
   const operation = tags.operation || path;
   const requestParams = Object.assign({ timeout: '5s' }, params, { tags: Object.assign({}, tags, { operation }) });
-  const response = http.request(method, `${baseURL}${path}`, body === null ? null : JSON.stringify(body), requestParams);
+  const response = send(method, `${baseURL}${path}`, body, requestParams);
   const ok = check(response, {
     'operation succeeded': result => result.status >= 200 && result.status < 300 && (!validate || validate(result)),
   }, { operation });

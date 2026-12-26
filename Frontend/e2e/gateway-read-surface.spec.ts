@@ -1,5 +1,5 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { gatewayUrl } from "./support/environment";
 import {
   bearer,
   createEphemeralAccount,
@@ -213,12 +213,12 @@ const cases: ReadCase[] = [
   },
 ];
 
-async function post(
+async function callGateway(
   request: APIRequestContext,
   account: EphemeralAccount,
   item: ReadCase,
 ) {
-  return request.post(`${gatewayUrl}${item.path}`, {
+  return gatewayRequest(request, item.path, {
     headers: bearer(account.token),
     data: item.body,
   });
@@ -259,7 +259,7 @@ test.describe("Позитивная read-поверхность Gateway", () => 
     };
 
     for (const item of cases) {
-      const response = await post(request, admin, item);
+      const response = await callGateway(request, admin, item);
       expect(
         item.expected || [200],
         `${item.path}: ${response.status()} ${await response.text()}`,
@@ -276,7 +276,7 @@ test.describe("Позитивная read-поверхность Gateway", () => 
     ).not.toBe("");
     expect(
       (
-        await post(request, admin, {
+        await callGateway(request, admin, {
           path: "/audit/get",
           body: { id: auditID },
         })
@@ -289,7 +289,7 @@ test.describe("Позитивная read-поверхность Gateway", () => 
     );
     expect(
       (
-        await post(request, admin, {
+        await callGateway(request, admin, {
           path: "/sla/rules/list",
           body: { limit: 20, offset: 0 },
         })
@@ -297,7 +297,7 @@ test.describe("Позитивная read-поверхность Gateway", () => 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, {
+        await callGateway(request, admin, {
           path: "/sla/rules/get",
           body: { id: slaRuleID },
         })
@@ -305,7 +305,7 @@ test.describe("Позитивная read-поверхность Gateway", () => 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, {
+        await callGateway(request, admin, {
           path: "/sla/tickets/list",
           body: { limit: 20, offset: 0 },
         })
@@ -321,7 +321,7 @@ test.describe("Позитивная read-поверхность Gateway", () => 
     ).not.toBe("");
     expect(
       (
-        await post(request, admin, {
+        await callGateway(request, admin, {
           path: "/sla/tickets/get",
           body: { ticket_id: slaTicketID },
         })
@@ -329,7 +329,7 @@ test.describe("Позитивная read-поверхность Gateway", () => 
     ).toBe(200);
     expect(
       (
-        await post(request, admin, {
+        await callGateway(request, admin, {
           path: "/sla/history/list",
           body: { ticket_id: slaTicketID },
         })

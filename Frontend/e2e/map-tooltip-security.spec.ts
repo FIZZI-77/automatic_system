@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { mapTooltip } from "../app/map-tooltip";
+import { mapTooltip } from "@/shared/lib/map";
 
 test("map tooltips keep external HTML literal", async ({ page }) => {
   await page.setContent("<main></main>");

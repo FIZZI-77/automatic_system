@@ -9,7 +9,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"asset/models"
 	"asset/src/core/service"
@@ -59,5 +61,40 @@ func TestAssetErrorMapping(t *testing.T) {
 		if got := status.Code(mapErr(tt.err)); got != tt.want {
 			t.Errorf("mapErr(%v) = %v; want %v", tt.err, got, tt.want)
 		}
+	}
+}
+
+// plannedInspectionService перехватывает доменную команду после проверки метаданных gRPC.
+type plannedInspectionService struct {
+	service.AssetService
+	got models.Inspection
+}
+
+func (s *plannedInspectionService) Inspection(_ context.Context, v models.Inspection, _ bool) (*models.Inspection, *models.Prediction, error) {
+	s.got = v
+	return &v, nil, nil
+}
+
+func TestRecordInspectionRequiresStablePlannedOccurrence(t *testing.T) {
+	svc := &plannedInspectionService{}
+	handler := New(svc)
+	plan := uuid.New()
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("x-asset-maintenance-plan-id", plan.String()))
+	request := &assetv1.RecordInspectionRequest{
+		AssetId: uuid.NewString(), InspectorUserId: uuid.NewString(), ActorRoles: []string{"dispatcher"}, Kind: "check",
+	}
+
+	if _, err := handler.RecordInspection(ctx, request); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("planned inspection without time = %v; want InvalidArgument", err)
+	}
+
+	request.InspectedAt = timestamppb.Now()
+	if _, err := handler.RecordInspection(ctx, request); err != nil || svc.got.PlanID == nil || *svc.got.PlanID != plan || !svc.got.InspectedAt.Equal(request.InspectedAt.AsTime()) {
+		t.Fatalf("planned inspection: %+v, %v", svc.got, err)
+	}
+
+	request.InspectedAt = nil
+	if _, err := handler.RecordInspection(t.Context(), request); err != nil || svc.got.PlanID != nil {
+		t.Fatalf("unplanned inspection: %+v, %v", svc.got, err)
 	}
 }

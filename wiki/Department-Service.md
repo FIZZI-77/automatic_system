@@ -140,3 +140,7 @@ func NewService(repo *repository.Repository, logger *zap.Logger) *Service
 - [README сервиса](https://github.com/FIZZI-77/automatic_system/blob/test/Department_Service/README.md)
 - [Точка запуска и реализации](https://github.com/FIZZI-77/automatic_system/blob/test/Department_Service/src/cmd/server/main.go)
 - [Проверенная карта взаимодействий](https://github.com/FIZZI-77/automatic_system/blob/test/docs/architecture/code-interactions.md)
+
+**Архив и входящие обращения.** И PATCH со статусом `ARCHIVED`, и Delete публикуют `department.archived` только при фактическом переходе. Повтор не меняет `updated_at` и не дублирует outbox; редактирование названия архивного ведомства даёт `department.updated`. Точечное чтение статуса использует primary, списки по-прежнему читаются со стороны чтения.
+
+Ticket перед созданием новой заявки, обращения жителя или внешнего обращения проверяет статус через gRPC; архив и неактивное ведомство блокируют только новый приём. История, работа с уже созданной заявкой и повторы принятого обращения с его внешним идентификатором сохраняются. Проверка и запись принадлежат разным БД: при одновременном архивировании уже допущенная команда может завершиться.

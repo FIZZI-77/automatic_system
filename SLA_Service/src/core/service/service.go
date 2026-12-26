@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -95,28 +96,54 @@ func (s *Service) ListHistory(c context.Context, id uuid.UUID, l, o int32) ([]*m
 	return s.repo.ListHistory(c, id, l, o)
 }
 
-// Consume проверяет ID события и заявки, при достаточных атрибутах подбирает правило
-// и передаёт событие для идемпотентного изменения SLA. Ошибку подбора возвращает
-// без обработки события, в том числе если подходящего правила нет.
-func (s *Service) Consume(c context.Context, e models.TicketEvent) error {
-
-	if e.EventID == "" || e.TicketID == uuid.Nil {
+// Consume считает рабочие сроки только для исполнимых карточек. Отсутствие
+// норматива не блокирует Kafka: ApplyEvent сохраняет inbox без нового таймера.
+// При завершении уже заведённого SLA используется сохранённый снимок правила.
+func (s *Service) Consume(ctx context.Context, event models.TicketEvent) error {
+	if event.EventID == "" || event.TicketID == uuid.Nil {
 		return fmt.Errorf("%w: invalid ticket event", models.ErrInvalidArgument)
 	}
 
-	var rule *models.Rule
-
-	if e.DepartmentID != uuid.Nil && e.CategoryID != uuid.Nil && e.Priority.Valid() {
-		var err error
-		rule, err = s.repo.MatchRule(c, e.DepartmentID, e.CategoryID, e.Priority)
-
-		if err != nil {
-			return err
-		}
-
+	if event.DispatchKind == "REPORT" {
+		return nil
 	}
 
-	return s.repo.ApplyEvent(c, e, rule)
+	// Старые продюсеры использовали общее событие и для терминальных переходов.
+	if event.EventType == "ticket.status_changed" {
+		switch event.Status {
+		case "DONE":
+			event.EventType = "ticket.completed"
+		case "CANCELED":
+			event.EventType = "ticket.canceled"
+		}
+	}
+
+	switch event.EventType {
+	case "ticket.completed", "ticket.canceled":
+		return s.repo.ApplyEvent(ctx, event, nil)
+	case "ticket.created", "ticket.updated", "ticket.assigned", "ticket.status_changed":
+		// Только эти события описывают жизненный цикл выполняемой работы.
+	default:
+		return nil
+	}
+
+	if event.DispatchKind == "SUMMARY" {
+		return nil
+	}
+
+	if event.DepartmentID == uuid.Nil || event.CategoryID == uuid.Nil || !event.Priority.Valid() {
+		return s.repo.ApplyEvent(ctx, event, nil)
+	}
+
+	rule, err := s.repo.MatchRule(ctx, event.DepartmentID, event.CategoryID, event.Priority)
+	if errors.Is(err, models.ErrNotFound) {
+		return s.repo.ApplyEvent(ctx, event, nil)
+	}
+	if err != nil {
+		return err
+	}
+
+	return s.repo.ApplyEvent(ctx, event, rule)
 }
 
 // CheckDeadlines фиксирует предупреждения и нарушения сроков активных SLA на момент now.

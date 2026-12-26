@@ -133,7 +133,12 @@ func main() {
 		),
 	)
 
-	repo := repository.NewRepository(repository.DBPools{Write: writeDB, Read: readDB})
+	checkDepartment, err := departmentAdmission(dependencies)
+	if err != nil {
+		log.Fatalf("configure ticket admission: %v", err)
+	}
+
+	repo := repository.NewRepositoryWithAdmission(repository.DBPools{Write: writeDB, Read: readDB}, checkDepartment)
 	ticketService := service.NewService(repo, logger)
 	ticketHandler := handler.NewTicketHandler(ticketService, logger)
 

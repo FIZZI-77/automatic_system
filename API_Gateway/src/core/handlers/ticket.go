@@ -12,9 +12,51 @@ import (
 	profilev1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/profile/v1"
 	ticketv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/ticket/v1"
 	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// mapDispatchKinds восстанавливает назначение записей из заголовка Ticket.
+// Если сервер старый или число маркеров не совпало, не угадываем их по типу заявки.
+func mapDispatchKinds(tickets []*ticketv1.Ticket, md metadata.MD) []*models.Ticket {
+	out := make([]*models.Ticket, len(tickets))
+	for i, ticket := range tickets {
+		out[i] = FromProtoTicket(ticket)
+	}
+
+	values := md.Get("x-ticket-dispatch-kinds")
+	if len(values) != 1 || len(values[0]) != len(tickets) {
+		return out
+	}
+
+	for i, ticket := range out {
+		if ticket != nil {
+			ticket.DispatchKind = dispatchKindName(values[0][i])
+		}
+	}
+
+	return out
+}
+
+// dispatchKindName декодирует один маркер. Пустая строка сохраняет
+// совместимость клиента с новым, ещё неизвестным шлюзу назначением.
+func dispatchKindName(marker byte) string {
+	switch marker {
+	case 'R':
+		return "REPORT"
+	case 'W':
+		return "WORK_PART"
+	case 'I':
+		return "INCIDENT_WORK"
+	case 'S':
+		return "SUMMARY"
+	case 'L':
+		return "LEGACY"
+	default:
+		return ""
+	}
+}
 
 type TicketHandler struct {
 	ticketClient   ticketv1.TicketServiceClient
@@ -73,19 +115,29 @@ func actorHasRole(c *gin.Context, expected string) bool {
 	return false
 }
 
-// contextWithWorkerBrigade добавляет в контекст бригаду сотрудника, если она определена.
+// contextWithWorkerBrigade разрешает область доступа к заявкам для текущего пользователя.
 func (th *TicketHandler) contextWithWorkerBrigade(ctx context.Context, c *gin.Context) (context.Context, bool) {
+	return ticketScopeContext(ctx, c, th.profileClient, th.brigadeClient)
+}
+
+// ticketScopeContext одинаково ограничивает чтение заявок и оформление актов:
+// ведомством диспетчера и активной бригадой сотрудника.
+func ticketScopeContext(ctx context.Context, c *gin.Context, profiles profilev1.ProfileServiceClient, brigades brigadev1.BrigadeServiceClient) (context.Context, bool) {
 	ctx = ticketActorContext(ctx, c)
+	userID := c.GetString("user_id")
+
 	if actorHasRole(c, "dispatcher") && !actorHasRole(c, "admin") {
-		resolved, err := th.profileClient.ResolveWorkingDepartment(ctx, &profilev1.ResolveWorkingDepartmentRequest{UserId: c.GetString("user_id")})
+		resolved, err := profiles.ResolveWorkingDepartment(ctx, &profilev1.ResolveWorkingDepartmentRequest{UserId: userID})
 		if err != nil {
 			handleGRPCError(c, err)
 			return ctx, false
 		}
+
 		if !resolved.GetCanOperate() || resolved.GetDepartmentId() == "" {
 			writeAPIError(c, http.StatusForbidden, "PERMISSION_DENIED", "Рабочий профиль не разрешает операции")
 			return ctx, false
 		}
+
 		ctx = metadata.AppendToOutgoingContext(ctx, "x-actor-department-id", resolved.GetDepartmentId())
 	}
 
@@ -94,8 +146,10 @@ func (th *TicketHandler) contextWithWorkerBrigade(ctx context.Context, c *gin.Co
 	}
 
 	onlyActive := true
-	own, err := th.brigadeClient.GetBrigadeByUserID(ctx, &brigadev1.GetBrigadeByUserIDRequest{UserId: c.GetString("user_id"), OnlyActive: &onlyActive})
-
+	own, err := brigades.GetBrigadeByUserID(ctx, &brigadev1.GetBrigadeByUserIDRequest{
+		UserId:     userID,
+		OnlyActive: &onlyActive,
+	})
 	if err != nil {
 		handleGRPCError(c, err)
 		return ctx, false
@@ -108,7 +162,7 @@ func (th *TicketHandler) contextWithWorkerBrigade(ctx context.Context, c *gin.Co
 func (th *TicketHandler) ListWorkReports(c *gin.Context) {
 	var req models.ListWorkReportsRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -129,8 +183,18 @@ func (th *TicketHandler) ListWorkReports(c *gin.Context) {
 
 	reports := make([]*models.WorkReport, 0, len(res.GetReports()))
 	for _, r := range res.GetReports() {
+		if req.WorkReportID != "" && req.WorkReportID != r.GetId() {
+			continue
+		}
+
 		reports = append(reports, fromProtoWorkReport(r))
 	}
+
+	if req.WorkReportID != "" && len(reports) == 0 {
+		writeAPIError(c, http.StatusNotFound, "NOT_FOUND", "Акт по заявке не найден")
+		return
+	}
+
 	c.JSON(http.StatusOK, gin.H{"reports": reports})
 }
 
@@ -194,7 +258,7 @@ func (th *TicketHandler) CreateTicket(c *gin.Context) {
 func (th *TicketHandler) GetTicket(c *gin.Context) {
 	var req models.GetTicketRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -206,18 +270,38 @@ func (th *TicketHandler) GetTicket(c *gin.Context) {
 		return
 	}
 
+	var md metadata.MD
 	res, err := th.ticketClient.GetTicket(ctx, &ticketv1.GetTicketRequest{
 		TicketId: req.TicketID,
-	})
+	}, grpc.Header(&md))
 
 	if err != nil {
 		handleGRPCError(c, err)
 		return
 	}
 
-	ticket := FromProtoTicket(res.GetTicket())
+	ticket := mapDispatchKinds([]*ticketv1.Ticket{res.GetTicket()}, md)[0]
+	setLinkedWorkStatus(ticket, md)
 	th.enrichTicketNames(c, ticket)
 	c.JSON(http.StatusOK, &models.GetTicketResponse{Ticket: ticket})
+}
+
+// setLinkedWorkStatus принимает только известный статус и только для обращения;
+// отсутствие связи, старый сервис или некорректный заголовок не меняют карточку.
+func setLinkedWorkStatus(ticket *models.Ticket, md metadata.MD) {
+	if ticket == nil || ticket.DispatchKind != "REPORT" {
+		return
+	}
+
+	values := md.Get("x-ticket-work-status")
+	if len(values) != 1 {
+		return
+	}
+
+	status := models.TicketStatus(values[0])
+	if status.IsValid() {
+		ticket.WorkStatus = status
+	}
 }
 
 // enrichTicketNames дополняет карточку доступными названиями профиля и бригады.
@@ -248,7 +332,7 @@ func (th *TicketHandler) enrichTicketNames(c *gin.Context, ticket *models.Ticket
 func (th *TicketHandler) ListTicket(c *gin.Context) {
 	var req models.ListTicketRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -265,17 +349,15 @@ func (th *TicketHandler) ListTicket(c *gin.Context) {
 		return
 	}
 
-	res, err := th.ticketClient.ListTickets(ctx, protoReq)
+	var md metadata.MD
+	res, err := th.ticketClient.ListTickets(ctx, protoReq, grpc.Header(&md))
 
 	if err != nil {
 		handleGRPCError(c, err)
 		return
 	}
 
-	tickets := make([]*models.Ticket, 0, len(res.GetTickets()))
-	for _, ticket := range res.GetTickets() {
-		tickets = append(tickets, FromProtoTicket(ticket))
-	}
+	tickets := mapDispatchKinds(res.GetTickets(), md)
 
 	c.JSON(http.StatusOK, &models.ListTicketResponse{
 		Tickets: tickets,
@@ -493,7 +575,7 @@ func (th *TicketHandler) CompleteTicket(c *gin.Context) {
 func (th *TicketHandler) GetTicketStatusHistory(c *gin.Context) {
 	var req models.GetTicketStatusHistoryRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -559,7 +641,7 @@ func (th *TicketHandler) CreateCategory(c *gin.Context) {
 func (th *TicketHandler) GetCategory(c *gin.Context) {
 	var req models.GetCategoryRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -585,7 +667,7 @@ func (th *TicketHandler) GetCategory(c *gin.Context) {
 func (th *TicketHandler) ListCategories(c *gin.Context) {
 	var req models.ListCategoriesRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -648,7 +730,7 @@ func (th *TicketHandler) UpdateCategory(c *gin.Context) {
 func (th *TicketHandler) DeleteCategory(c *gin.Context) {
 	var req models.DeleteCategoryRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -681,8 +763,22 @@ func (th *TicketHandler) CreateRequest(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
 	defer cancel()
 
-	ctx = ticketActorContext(ctx, c)
+	if req.IntakeKind == "WORK_PART" && actorHasRole(c, "dispatcher") && !actorHasRole(c, "admin") {
+		var ok bool
+		ctx, ok = th.contextWithWorkerBrigade(ctx, c)
 
+		if !ok {
+			return
+		}
+	} else {
+		ctx = ticketActorContext(ctx, c)
+	}
+
+	if req.IntakeKind != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, "x-ticket-intake-kind", req.IntakeKind)
+	}
+
+	var md metadata.MD
 	response, err := th.ticketClient.CreateRequest(ctx, &ticketv1.CreateRequestRequest{
 		DepartmentId: req.DepartmentID,
 		CategoryId:   req.CategoryID,
@@ -694,16 +790,17 @@ func (th *TicketHandler) CreateRequest(c *gin.Context) {
 		Latitude:     req.Latitude,
 		Longitude:    req.Longitude,
 		AssetId:      req.AssetID,
-	})
+	}, grpc.Header(&md))
 
 	if err != nil {
 		handleGRPCError(c, err)
 		return
 	}
 
+	mapped := mapDispatchKinds([]*ticketv1.Ticket{response.GetRequest(), response.GetIncident()}, md)
 	c.JSON(http.StatusCreated, &models.CreateRequestResponse{
-		Request:          FromProtoTicket(response.GetRequest()),
-		Incident:         FromProtoTicket(response.GetIncident()),
+		Request:          mapped[0],
+		Incident:         mapped[1],
 		DuplicateMatched: response.GetDuplicateMatched(),
 	})
 }
@@ -773,7 +870,7 @@ func (th *TicketHandler) DetachRequest(c *gin.Context) {
 func (th *TicketHandler) ListIncidentRequests(c *gin.Context) {
 	var req models.ListIncidentRequestsRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -786,35 +883,38 @@ func (th *TicketHandler) ListIncidentRequests(c *gin.Context) {
 		return
 	}
 
+	var md metadata.MD
 	response, err := th.ticketClient.ListIncidentRequests(ctx, &ticketv1.ListIncidentRequestsRequest{
 		IncidentId: req.IncidentID,
 		Limit:      int32OrZero(req.Limit),
 		Offset:     int32OrZero(req.Offset),
-	})
+	}, grpc.Header(&md))
 
 	if err != nil {
 		handleGRPCError(c, err)
 		return
 	}
 
-	allRequests := response.GetRequests()
+	requests := mapDispatchKinds(response.GetRequests(), md)
+	allRequests := requests
 
 	if response.GetTotal() > int64(len(allRequests)) || int32OrZero(req.Offset) > 0 {
-		allRequests = make([]*ticketv1.Ticket, 0, int(response.GetTotal()))
+		allRequests = make([]*models.Ticket, 0, int(response.GetTotal()))
 
 		for offset := int32(0); int64(offset) < response.GetTotal(); offset += 100 {
+			var pageMD metadata.MD
 			page, pageErr := th.ticketClient.ListIncidentRequests(ctx, &ticketv1.ListIncidentRequestsRequest{
 				IncidentId: req.IncidentID,
 				Limit:      100,
 				Offset:     offset,
-			})
+			}, grpc.Header(&pageMD))
 
 			if pageErr != nil {
 				handleGRPCError(c, pageErr)
 				return
 			}
 
-			allRequests = append(allRequests, page.GetRequests()...)
+			allRequests = append(allRequests, mapDispatchKinds(page.GetRequests(), pageMD)...)
 
 			if len(page.GetRequests()) < 100 {
 				break
@@ -822,21 +922,25 @@ func (th *TicketHandler) ListIncidentRequests(c *gin.Context) {
 		}
 	}
 
-	requests := make([]*models.Ticket, 0, len(response.GetRequests()))
 	departments := make(map[string]struct{})
-	var completed int64
+	var completed, reportTotal, workTotal int64
 
-	for _, request := range allRequests {
-		mapped := FromProtoTicket(request)
+	for _, mapped := range allRequests {
+		if mapped == nil {
+			continue
+		}
+
+		if mapped.DispatchKind == "REPORT" {
+			reportTotal++
+			continue
+		}
+
+		workTotal++
 		departments[mapped.DepartmentID] = struct{}{}
 
 		if mapped.Status == "DONE" {
 			completed++
 		}
-	}
-
-	for _, request := range response.GetRequests() {
-		requests = append(requests, FromProtoTicket(request))
 	}
 
 	c.JSON(http.StatusOK, &models.ListIncidentRequestsResponse{
@@ -845,7 +949,9 @@ func (th *TicketHandler) ListIncidentRequests(c *gin.Context) {
 		Completed:         completed,
 		DepartmentCount:   len(departments),
 		IsComposite:       len(departments) > 1,
-		AllPartsCompleted: response.GetTotal() > 0 && completed == response.GetTotal(),
+		AllPartsCompleted: workTotal > 0 && completed == workTotal,
+		WorkTotal:         workTotal,
+		ReportTotal:       reportTotal,
 	})
 }
 
@@ -882,7 +988,7 @@ func (th *TicketHandler) RegisterIntegration(c *gin.Context) {
 // ListIntegrations возвращает зарегистрированные интеграции.
 func (th *TicketHandler) ListIntegrations(c *gin.Context) {
 	var req models.ListTicketIntegrationsRequest
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 

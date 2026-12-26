@@ -13,6 +13,7 @@ import (
 
 	ticketv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/ticket/v1"
 	"github.com/google/uuid"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -21,6 +22,34 @@ import (
 	"ticket/models"
 	"ticket/src/core/service"
 )
+
+// setDispatchKinds передаёт роль каждой карточки одним байтом в порядке ответа.
+// Заголовок обеспечивает совместимость до добавления поля во внешний protobuf.
+func setDispatchKinds(ctx context.Context, tickets []*models.Ticket) {
+	if len(tickets) == 0 || len(tickets) > 1000 || grpc.ServerTransportStreamFromContext(ctx) == nil {
+		return
+	}
+
+	kinds := make([]byte, len(tickets))
+	for i, t := range tickets {
+		kinds[i] = 'L'
+		if t == nil {
+			continue
+		}
+		switch t.DispatchKind {
+		case models.DispatchReport:
+			kinds[i] = 'R'
+		case models.DispatchWorkPart:
+			kinds[i] = 'W'
+		case models.DispatchIncidentWork:
+			kinds[i] = 'I'
+		case models.DispatchSummary:
+			kinds[i] = 'S'
+		}
+	}
+
+	_ = grpc.SetHeader(ctx, metadata.Pairs("x-ticket-dispatch-kinds", string(kinds)))
+}
 
 type TicketHandler struct {
 	ticketv1.UnimplementedTicketServiceServer
@@ -405,6 +434,13 @@ func (t *TicketHandler) GetTicket(ctx context.Context, req *ticketv1.GetTicketRe
 		zap.Int64("duration", time.Since(start).Milliseconds()),
 	)
 
+	setDispatchKinds(ctx, []*models.Ticket{res.Ticket})
+
+	// Передаём только публичный статус ремонта, не атрибуты чужого сообщения.
+	if res.WorkStatus != "" && grpc.ServerTransportStreamFromContext(ctx) != nil {
+		_ = grpc.SetHeader(ctx, metadata.Pairs("x-ticket-work-status", string(res.WorkStatus)))
+	}
+
 	return &ticketv1.GetTicketResponse{
 		Ticket: ToProtoTicket(res.Ticket),
 	}, nil
@@ -530,6 +566,7 @@ func (t *TicketHandler) ListTickets(ctx context.Context, req *ticketv1.ListTicke
 		zap.Int64("duration", time.Since(start).Milliseconds()),
 	)
 
+	setDispatchKinds(ctx, res.Tickets)
 	return &ticketv1.ListTicketsResponse{
 		Tickets: tickets,
 		Total:   res.Total,
@@ -1292,7 +1329,10 @@ func (t *TicketHandler) CreateRequest(
 		return nil, ticketStatusError("CreateRequest", err)
 	}
 
-	if userID != *actor.UserID && !containsRole(actor.Roles, "admin") && !containsRole(actor.Roles, "dispatcher") {
+	isAdmin := containsRole(actor.Roles, "admin")
+	managesDepartment := isAdmin || (containsRole(actor.Roles, "dispatcher") && actor.DepartmentID != nil && *actor.DepartmentID == departmentID)
+
+	if userID != *actor.UserID && !managesDepartment {
 		return nil, ticketStatusError("CreateRequest", models.ErrPermissionDenied)
 	}
 
@@ -1302,7 +1342,24 @@ func (t *TicketHandler) CreateRequest(
 		return nil, ticketStatusError("CreateRequest", err)
 	}
 
+	intake := metadata.ValueFromIncomingContext(ctx, "x-ticket-intake-kind")
+	kind := ""
+	if len(intake) > 0 {
+		kind = intake[0]
+	}
+
+	if kind != "" && kind != "REPORT" && kind != "WORK_PART" {
+		return nil, ticketStatusError("CreateRequest", models.ErrValidation)
+	}
+
+	if kind == "WORK_PART" && !managesDepartment {
+		return nil, ticketStatusError("CreateRequest", models.ErrPermissionDenied)
+	}
+
 	result, err := t.service.CreateRequest(ctx, &models.CreateRequestInput{
+		ActorUserID:  actor.UserID,
+		IntakeKind:   kind,
+		ReportOnly:   kind == "REPORT" || !managesDepartment,
 		DepartmentID: departmentID,
 		CategoryID:   categoryID,
 		UserID:       userID,
@@ -1319,6 +1376,7 @@ func (t *TicketHandler) CreateRequest(
 		return nil, ticketStatusError("CreateRequest", err)
 	}
 
+	setDispatchKinds(ctx, []*models.Ticket{result.Request, result.Incident})
 	return &ticketv1.CreateRequestResponse{
 		Request:          ToProtoTicket(result.Request),
 		Incident:         ToProtoTicket(result.Incident),
@@ -1436,6 +1494,7 @@ func (t *TicketHandler) ListIncidentRequests(
 		response = append(response, ToProtoTicket(request))
 	}
 
+	setDispatchKinds(ctx, requests)
 	return &ticketv1.ListIncidentRequestsResponse{
 		Requests: response,
 		Total:    total,
@@ -1592,6 +1651,7 @@ func (t *TicketHandler) CreateExternalRequest(
 		Secret:     req.GetSecret(),
 		ExternalID: req.GetExternalId(),
 		Request: models.CreateRequestInput{
+			ReportOnly:   true,
 			DepartmentID: departmentID,
 			CategoryID:   categoryID,
 			UserID:       userID,
@@ -1830,7 +1890,10 @@ func ticketErrorCode(err error) codes.Code {
 		errors.Is(err, models.ErrRequestAlreadyAttached),
 		errors.Is(err, models.ErrIncidentPartsIncomplete):
 		return codes.FailedPrecondition
-	case errors.Is(err, models.ErrCategoryInactive),
+	case errors.Is(err, models.ErrDepartmentUnavailable):
+		return codes.Unavailable
+	case errors.Is(err, models.ErrDepartmentInactive),
+		errors.Is(err, models.ErrCategoryInactive),
 		errors.Is(err, models.ErrInvalidStatusTransition),
 		errors.Is(err, models.ErrTicketTerminalState),
 		errors.Is(err, models.ErrBrigadeBusy):

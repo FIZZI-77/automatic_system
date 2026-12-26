@@ -1,3 +1,4 @@
+import { send } from "./transport.js";
 import http from "k6/http";
 import exec from "k6/execution";
 import { check, fail, sleep } from "k6";
@@ -94,8 +95,8 @@ function jsonHeaders(token) {
   };
 }
 
-function post(path, body, token, phase, expectedStatus, operation) {
-  const response = http.post(`${baseURL}${path}`, JSON.stringify(body), {
+function callGateway(method, path, body, token, phase, expectedStatus, operation) {
+  const response = send(method, `${baseURL}${path}`, body, {
     headers: jsonHeaders(token),
     responseType: phase === "setup" ? "text" : "none",
     responseCallback: http.expectedStatuses(expectedStatus),
@@ -118,8 +119,8 @@ export function setup() {
   const residentToken = login(__ENV.K6_RESIDENT_EMAIL || "demo.user@city.local", password, "k6-resident");
   const adminToken = login(__ENV.K6_ADMIN_EMAIL || "demo.admin@city.local", password, "k6-admin");
 
-  const departments = post("/departments/list", { limit: 100, offset: 0 }, residentToken, "setup", 200, "departments_list");
-  const categories = post("/ticket-categories/list", { only_active: true, limit: 100, offset: 0 }, residentToken, "setup", 200, "categories_list");
+  const departments = callGateway("GET", "/departments/list", { limit: 100, offset: 0 }, residentToken, "setup", 200, "departments_list");
+  const categories = callGateway("GET", "/ticket-categories/list", { only_active: true, limit: 100, offset: 0 }, residentToken, "setup", 200, "categories_list");
   const departmentList = parseJSON(departments, "departments/list").departments || [];
   const categoryList = parseJSON(categories, "ticket-categories/list").categories || [];
   const department = departmentList[0];
@@ -153,17 +154,17 @@ function workload(data, phase) {
       responseCallback: http.expectedStatuses(200),
       tags: { operation: "health", phase },
     }],
-    ["POST", `${baseURL}/tickets/list`, JSON.stringify({ limit: 20, offset: 0 }), {
+    ["GET", `${baseURL}/tickets/list?limit=20&offset=0`, null, {
       headers: residentHeaders,
       responseCallback: http.expectedStatuses(200),
       tags: { operation: "tickets_list", phase },
     }],
-    ["POST", `${baseURL}/departments/list`, JSON.stringify({ limit: 20, offset: 0 }), {
+    ["GET", `${baseURL}/departments/list?limit=20&offset=0`, null, {
       headers: residentHeaders,
       responseCallback: http.expectedStatuses(200),
       tags: { operation: "departments_list", phase },
     }],
-    ["POST", `${baseURL}/ticket-categories/list`, JSON.stringify({ only_active: true, limit: 20, offset: 0 }), {
+    ["GET", `${baseURL}/ticket-categories/list?only_active=true&limit=20&offset=0`, null, {
       headers: residentHeaders,
       responseCallback: http.expectedStatuses(200),
       tags: { operation: "categories_list", phase },
@@ -200,7 +201,7 @@ function workload(data, phase) {
 
   if (iteration % 100 < writePercent) {
     const unique = `${__VU}-${__ITER}-${Date.now()}`;
-    const response = post("/tickets/create", {
+    const response = callGateway("POST", "/tickets/create", {
       department_id: data.departmentID,
       category_id: data.categoryID,
       title: `k6 Kubernetes ${phase} ${unique}`,
@@ -231,10 +232,10 @@ export function recovery(data) { workload(data, "recovery"); }
 
 let pendingProbe;
 
-function probeRequest(path, body, token, key) {
+function probeRequest(method, path, body, token, key) {
   const headers = jsonHeaders(token);
   if (key) headers["Idempotency-Key"] = key;
-  const response = http.post(`${baseURL}${path}`, JSON.stringify(body), {
+  const response = send(method, `${baseURL}${path}`, body, {
     headers, responseType: "text", timeout: "5s", tags: { operation: path, phase: "dispatch_probe" },
   });
   let result = null;
@@ -249,17 +250,17 @@ function probeRequest(path, body, token, key) {
 function checkDispatch(data, probe) {
   const { ticketID } = probe;
   const query = { ticket_id: ticketID };
-  const assignment = probeRequest("/tickets/assign-brigade", {
+  const assignment = probeRequest("POST", "/tickets/assign-brigade", {
     ticket_id: ticketID, brigade_id: probeBrigade,
   }, data.adminToken, `${probe.key}-assign`);
   if (assignment.status !== 200) return "assignment_failed";
 
-  const lookup = probeRequest("/tickets/get", query, data.adminToken).result;
+  const lookup = probeRequest("GET", "/tickets/get", query, data.adminToken).result;
   const ticket = lookup && lookup.ticket;
   if (!ticket || ticket.id !== ticketID || ticket.brigade_id !== probeBrigade ||
       !["ASSIGNED", "IN_PROGRESS"].includes(ticket.status)) return "assigned_state_unverified";
 
-  const statusHistory = probeRequest("/tickets/status-history", query, data.adminToken).result;
+  const statusHistory = probeRequest("GET", "/tickets/status-history", query, data.adminToken).result;
   const history = statusHistory && statusHistory.history;
   const assignments = Array.isArray(history) ? history.filter(transition => transition.new_status === "ASSIGNED").length : 0;
   if (assignments > 1) return "duplicate_assignment";
@@ -267,7 +268,7 @@ function checkDispatch(data, probe) {
 
   const deadline = Date.now() + 8000;
   do {
-    const audit = probeRequest("/audit/list", {
+    const audit = probeRequest("GET", "/audit/list", {
       entity_id: ticketID, action: "ticket.assigned", topic: "tickets.events.v1", limit: 2,
     }, data.adminToken).result;
     if (audit && (Number(audit.total) > 1 || (audit.entries && audit.entries.length > 1))) return "duplicate_assignment_event";
@@ -288,7 +289,7 @@ export function dispatchProbe(data) {
 
   let result = "create_unverified";
   if (!probe.ticketID) {
-    const created = probeRequest("/tickets/create", {
+    const created = probeRequest("POST", "/tickets/create", {
       department_id: data.probeDepartment, category_id: data.probeCategory,
       title: probe.key, description: "Controlled chaos dispatch probe", priority: "MEDIUM",
       address: "Москва, Тверская улица, 1", latitude: 55.757393, longitude: 37.613218,
@@ -300,7 +301,7 @@ export function dispatchProbe(data) {
     if (!probe.outcome) probe.outcome = checkDispatch(data, probe);
     result = probe.outcome;
     if (["verified", "duplicate_assignment", "duplicate_assignment_event"].includes(result)) {
-      const canceled = probeRequest("/tickets/cancel", {
+      const canceled = probeRequest("POST", "/tickets/cancel", {
         ticket_id: probe.ticketID, reason: "Chaos probe finished",
       }, data.adminToken, `${probe.key}-cancel`);
       if (canceled.status === 200) pendingProbe = null;

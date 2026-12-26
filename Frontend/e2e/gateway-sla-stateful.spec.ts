@@ -1,6 +1,6 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { gatewayUrl } from "./support/environment";
 import {
   bearer,
   createEphemeralAccount,
@@ -33,8 +33,8 @@ test.describe("SLA API: CRUD правил и PostgreSQL", () => {
   test("create/get/list/update/delete и невалидный create без записи", async ({
     request,
   }) => {
-    const post = async (path: string, data: unknown) =>
-      request.post(`${gatewayUrl}${path}`, {
+    const callGateway = async (path: string, data: unknown) =>
+      gatewayRequest(request, path, {
         headers: bearer(admin.token),
         data,
       });
@@ -44,7 +44,7 @@ test.describe("SLA API: CRUD правил и PostgreSQL", () => {
     );
     expect(
       (
-        await post("/sla/rules/create", {
+        await callGateway("/sla/rules/create", {
           name: "invalid",
           response_time_seconds: 0,
           resolution_time_seconds: 0,
@@ -56,7 +56,7 @@ test.describe("SLA API: CRUD правил и PostgreSQL", () => {
       before,
     );
 
-    const created = await post("/sla/rules/create", {
+    const created = await callGateway("/sla/rules/create", {
       name: "E2E SLA",
       department_id: departmentID,
       priority: "HIGH",
@@ -72,10 +72,10 @@ test.describe("SLA API: CRUD правил и PostgreSQL", () => {
         `SELECT name FROM sla_rules WHERE id='${ruleID}'`,
       ),
     ).toBe("E2E SLA");
-    expect((await post("/sla/rules/get", { id: ruleID })).status()).toBe(200);
+    expect((await callGateway("/sla/rules/get", { id: ruleID })).status()).toBe(200);
     expect(
       (
-        await post("/sla/rules/list", {
+        await callGateway("/sla/rules/list", {
           department_id: departmentID,
           limit: 20,
           offset: 0,
@@ -84,7 +84,7 @@ test.describe("SLA API: CRUD правил и PostgreSQL", () => {
     ).toBe(200);
     expect(
       (
-        await post("/sla/rules/update", {
+        await callGateway("/sla/rules/update", {
           id: ruleID,
           name: "E2E SLA updated",
           response_time_seconds: 90,
@@ -100,7 +100,7 @@ test.describe("SLA API: CRUD правил и PostgreSQL", () => {
         `SELECT name||'|'||response_seconds FROM sla_rules WHERE id='${ruleID}'`,
       ),
     ).toBe("E2E SLA updated|90");
-    expect((await post("/sla/rules/delete", { id: ruleID })).status()).toBe(
+    expect((await callGateway("/sla/rules/delete", { id: ruleID })).status()).toBe(
       200,
     );
     expect(

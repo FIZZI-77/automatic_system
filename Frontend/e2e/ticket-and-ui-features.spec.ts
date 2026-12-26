@@ -1,3 +1,4 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test } from "@playwright/test";
 import { apiLogin, bearer, loginThroughUi } from "./support/auth";
 import { gatewayUrl } from "./support/environment";
@@ -35,9 +36,7 @@ test.describe("Заявки и пользовательские функции",
       headers: bearer(dispatcherToken),
     });
     const dispatcherUser = (await dispatcherMe.json()) as { user_id: string };
-    const workingDepartmentResponse = await request.post(
-      `${gatewayUrl}/profile-checks/resolve-working-department`,
-      {
+    const workingDepartmentResponse = await gatewayRequest(request, "/profile-checks/resolve-working-department", {
         headers: bearer(dispatcherToken),
         data: { user_id: dispatcherUser.user_id },
       },
@@ -49,9 +48,7 @@ test.describe("Заявки и пользовательские функции",
     };
     expect(workingDepartment.can_operate).toBeTruthy();
 
-    const departmentsResponse = await request.post(
-      `${gatewayUrl}/departments/list`,
-      {
+    const departmentsResponse = await gatewayRequest(request, "/departments/list", {
         headers: bearer(adminToken),
         data: { limit: 100, offset: 0 },
       },
@@ -65,9 +62,7 @@ test.describe("Заявки и пользовательские функции",
     );
     expect(foreignDepartment).toBeTruthy();
 
-    const categoriesResponse = await request.post(
-      `${gatewayUrl}/ticket-categories/list`,
-      {
+    const categoriesResponse = await gatewayRequest(request, "/ticket-categories/list", {
         headers: bearer(adminToken),
         data: { limit: 100, offset: 0 },
       },
@@ -136,9 +131,7 @@ test.describe("Заявки и пользовательские функции",
     );
     await expect(attachResponse).toBeOK();
 
-    const compositionResponse = await request.post(
-      `${gatewayUrl}/tickets/requests/list`,
-      {
+    const compositionResponse = await gatewayRequest(request, "/tickets/requests/list", {
         headers: bearer(dispatcherToken),
         data: {
           incident_id: foreignRequest.incident.id,
@@ -471,7 +464,7 @@ test.describe("Заявки и пользовательские функции",
       });
     });
     await page.route("http://localhost:8081/**", async (route) => {
-      if (route.request().url().endsWith("/assets/nearby")) {
+      if (new URL(route.request().url()).pathname === "/assets/nearby") {
         await route.fulfill({
           status: 404,
           contentType: "application/json",

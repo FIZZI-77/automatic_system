@@ -16,8 +16,15 @@ import (
 	"report/src/infrastructure/generator"
 )
 
+// completionFiles ограничивает работу с файлами операциями оформления и компенсации акта.
+type completionFiles interface {
+	DownloadImages(context.Context, []uuid.UUID, uuid.UUID, []string) ([]models.EmbeddedImage, error)
+	UploadWorkReport(context.Context, uuid.UUID, uuid.UUID, []string, []uuid.UUID, models.Artifact) (uuid.UUID, error)
+	CompensateWorkReport(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, []string) error
+}
+
 type Server struct {
-	files     *fileclient.Client
+	files     completionFiles
 	generator *generator.Generator
 	secret    string
 	logger    *zap.Logger
@@ -70,13 +77,6 @@ func (s *Server) Process(ctx context.Context, input models.CompletionReport) (mo
 		return models.CompletionReportResult{}, err
 	}
 
-	for _, fileID := range fileIDs {
-
-		if err := s.files.LinkExisting(ctx, fileID, workReportID, ownerID, input.ActorRoles); err != nil {
-			return models.CompletionReportResult{}, err
-		}
-
-	}
 	images, err := s.files.DownloadImages(ctx, fileIDs, ownerID, input.ActorRoles)
 
 	if err != nil {
@@ -89,7 +89,7 @@ func (s *Server) Process(ctx context.Context, input models.CompletionReport) (mo
 		return models.CompletionReportResult{}, err
 	}
 
-	fileID, err := s.files.UploadForResource(ctx, "work_report", workReportID, ownerID, input.ActorRoles, artifact)
+	fileID, err := s.files.UploadWorkReport(ctx, workReportID, ownerID, input.ActorRoles, fileIDs, artifact)
 
 	if err != nil {
 		return models.CompletionReportResult{}, err
@@ -111,7 +111,12 @@ func (s *Server) Compensate(ctx context.Context, input models.CompletionCompensa
 		return errors.New("invalid compensation requested_by")
 	}
 
-	return s.files.Delete(ctx, fileID, ownerID, input.ActorRoles)
+	reportID, err := uuid.Parse(input.WorkReportID)
+	if err != nil || reportID == uuid.Nil {
+		return errors.New("invalid compensation work_report_id")
+	}
+
+	return s.files.CompensateWorkReport(ctx, reportID, fileID, ownerID, input.ActorRoles)
 }
 
 func validate(input models.CompletionReport) (uuid.UUID, uuid.UUID, []uuid.UUID, error) {

@@ -297,60 +297,65 @@ func TestTicketService_UpdateTicket_Success(t *testing.T) {
 
 }
 
-func TestTicketService_ChangeTicketStatus_DelegatesToRepoAfterAccessCheck(t *testing.T) {
-	ticketID := uuid.New()
-	changedBy := uuid.New()
+func TestResidentReadsProgressOnlyThroughOwnReport(t *testing.T) {
+	owner, report, incident := uuid.New(), uuid.New(), uuid.New()
 
-	ticketRepo := &mockTicketRepo{
-		getTicketByIDFunc: func(ctx context.Context, id uuid.UUID) (*models.Ticket, error) {
-			if id != ticketID {
-				t.Fatalf("GetTicketByID(%s) id = %s, want %s", ticketID, id, ticketID)
+	for _, tc := range []struct {
+		name             string
+		actor            uuid.UUID
+		status, expected models.TicketStatus
+		allowed          bool
+	}{
+		{"own report", owner, models.TicketStatusNew, models.TicketStatusInProgress, true},
+		{"withdrawn report", owner, models.TicketStatusCanceled, "", true},
+		{"another resident", uuid.New(), models.TicketStatusNew, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tickets := &mockTicketRepo{getTicketByIDFunc: func(_ context.Context, id uuid.UUID) (*models.Ticket, error) {
+				if id == report {
+					return &models.Ticket{ID: report, UserID: owner, IncidentID: &incident, DispatchKind: models.DispatchReport, Status: tc.status}, nil
+				}
+				if id == incident && tc.expected != "" {
+					return &models.Ticket{ID: incident, Type: models.TicketTypeIncident, Status: models.TicketStatusInProgress}, nil
+				}
+
+				t.Fatalf("unnecessary access to incident %s", id)
+				return nil, nil
+			}}
+
+			svc := newTestTicketService(&repository.Repository{TicketRepository: tickets})
+			got, err := svc.GetTicket(context.Background(), &models.GetTicketInput{TicketID: report, ActorUserID: &tc.actor})
+			if !tc.allowed {
+				if !errors.Is(err, models.ErrPermissionDenied) {
+					t.Fatalf("expected permission denied, got %v", err)
+				}
+				return
 			}
 
+			if err != nil || got.WorkStatus != tc.expected || got.Ticket.ID != report || got.Ticket.Status != tc.status {
+				t.Fatalf("public progress: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestGenericStatusCannotAssignWithoutBrigade(t *testing.T) {
+	id := uuid.New()
+	tickets := &mockTicketRepo{
+		getTicketByIDFunc: func(context.Context, uuid.UUID) (*models.Ticket, error) {
 			return &models.Ticket{ID: id, Status: models.TicketStatusNew}, nil
 		},
-		changeTicketStatusFunc: func(ctx context.Context, in *models.ChangeTicketStatusInput) (*models.Ticket, error) {
-
-			if in.TicketID != ticketID {
-				t.Fatalf("expected ticket id %s, got %s", ticketID, in.TicketID)
-			}
-
-			if in.NewStatus != models.TicketStatusAssigned {
-				t.Fatalf("expected status ASSIGNED, got %s", in.NewStatus)
-			}
-
-			if in.ChangedBy != changedBy {
-				t.Fatalf("expected changed_by %s, got %s", changedBy, in.ChangedBy)
-			}
-
-			return &models.Ticket{
-				ID:     ticketID,
-				Status: models.TicketStatusAssigned,
-			}, nil
-		},
 	}
 
-	repo := &repository.Repository{
-		TicketRepository: ticketRepo,
-	}
-
-	svc := newTestTicketService(repo)
-
-	result, err := svc.ChangeTicketStatus(context.Background(), &models.ChangeTicketStatusInput{
-		TicketID:   ticketID,
-		NewStatus:  models.TicketStatusAssigned,
-		ChangedBy:  changedBy,
-		ActorRoles: []string{"admin"},
+	svc := newTestTicketService(&repository.Repository{TicketRepository: tickets})
+	_, err := svc.ChangeTicketStatus(context.Background(), &models.ChangeTicketStatusInput{
+		TicketID: id, NewStatus: models.TicketStatusAssigned,
+		ChangedBy: uuid.New(), ActorRoles: []string{"admin"},
 	})
 
-	if err != nil {
-		t.Fatalf("expected nil error, got %v", err)
+	if !errors.Is(err, models.ErrInvalidStatusTransition) {
+		t.Fatalf("assignment without a brigade: %v", err)
 	}
-
-	if result.Ticket.Status != models.TicketStatusAssigned {
-		t.Fatalf("expected ticket status ASSIGNED, got %s", result.Ticket.Status)
-	}
-
 }
 
 func TestTicketService_ChangeTicketStatus_InvalidInputWrapsValidation(t *testing.T) {

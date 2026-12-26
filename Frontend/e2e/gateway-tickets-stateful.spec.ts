@@ -1,3 +1,4 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
 import { gatewayUrl } from "./support/environment";
@@ -15,14 +16,14 @@ import {
 const departmentID = "10000000-0000-4000-8000-000000000001";
 const categoryID = "20000000-0000-4000-8000-000000000001";
 
-async function post(
+async function callGateway(
   request: APIRequestContext,
   account: EphemeralAccount | undefined,
   path: string,
   data: unknown = {},
   headers?: Record<string, string>,
 ) {
-  const response = await request.post(`${gatewayUrl}${path}`, {
+  const response = await gatewayRequest(request, path, {
     headers: { ...(account && bearer(account.token)), ...headers },
     data,
   });
@@ -91,7 +92,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     request,
   }) => {
     const invalidBefore = queryTicketPostgres("SELECT count(*) FROM tickets");
-    const invalid = await post(request, admin, "/tickets/create", {
+    const invalid = await callGateway(request, admin, "/tickets/create", {
       title: "invalid",
     });
     expect(invalid.response.status()).toBe(400);
@@ -99,7 +100,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
       invalidBefore,
     );
 
-    const created = await post(request, admin, "/tickets/create", {
+    const created = await callGateway(request, admin, "/tickets/create", {
       department_id: departmentID,
       category_id: categoryID,
       user_id: admin.userID,
@@ -119,7 +120,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
 
     // Назначение теперь требует готовую бригаду со сменой, составом и зоной.
     // Используем ту же полную seed-фикстуру, что и stateful-тест Dispatch.
-    const eligibility = await post(
+    const eligibility = await callGateway(
       request,
       admin,
       "/brigades/can-handle-ticket",
@@ -139,7 +140,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     );
     const eventID = randomUUID();
     locationEventIDs.push(eventID);
-    const location = await post(request, admin, "/locations/record", {
+    const location = await callGateway(request, admin, "/locations/record", {
       event_id: eventID,
       event_version: 1,
       occurred_at: new Date().toISOString(),
@@ -160,12 +161,12 @@ test.describe("Tickets API: жизненный цикл и фактически�
 
     expect(
       (
-        await post(request, admin, "/tickets/get", { ticket_id: ticketID })
+        await callGateway(request, admin, "/tickets/get", { ticket_id: ticketID })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/tickets/list", {
+        await callGateway(request, admin, "/tickets/list", {
           user_id: admin.userID,
           limit: 20,
           offset: 0,
@@ -174,7 +175,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/tickets/update", {
+        await callGateway(request, admin, "/tickets/update", {
           ticket_id: ticketID,
           title: "E2E updated",
           priority: "EMERGENCY",
@@ -187,7 +188,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
       ),
     ).toBe("E2E updated|EMERGENCY");
 
-    const assigned = await post(request, admin, "/tickets/assign-brigade", {
+    const assigned = await callGateway(request, admin, "/tickets/assign-brigade", {
       ticket_id: ticketID,
       brigade_id: brigadeID,
       comment: "e2e",
@@ -200,7 +201,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     ).toBe(`${brigadeID}|ASSIGNED`);
     expect(
       (
-        await post(request, admin, "/tickets/change-status", {
+        await callGateway(request, admin, "/tickets/change-status", {
           ticket_id: ticketID,
           new_status: "in_progress",
           comment: "e2e",
@@ -208,7 +209,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
       ).response.status(),
     ).toBe(200);
 
-    const report = await post(request, admin, "/tickets/reports/create", {
+    const report = await callGateway(request, admin, "/tickets/reports/create", {
       ticket_id: ticketID,
       description: "E2E work",
       file_ids: [],
@@ -221,7 +222,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     ).toBe("1");
     expect(
       (
-        await post(request, admin, "/tickets/reports/list", {
+        await callGateway(request, admin, "/tickets/reports/list", {
           ticket_id: ticketID,
         })
       ).response.status(),
@@ -229,7 +230,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
 
     expect(
       (
-        await post(request, admin, "/tickets/complete", {
+        await callGateway(request, admin, "/tickets/complete", {
           ticket_id: ticketID,
           comment: "done",
         })
@@ -238,7 +239,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     expect(
       queryTicketPostgres(`SELECT status FROM tickets WHERE id='${ticketID}'`),
     ).toBe("DONE");
-    const feedback = await post(request, admin, "/tickets/feedback/submit", {
+    const feedback = await callGateway(request, admin, "/tickets/feedback/submit", {
       ticket_id: ticketID,
       rating: 5,
       problem_resolved: true,
@@ -252,14 +253,14 @@ test.describe("Tickets API: жизненный цикл и фактически�
     ).toBe("5|true");
     expect(
       (
-        await post(request, admin, "/tickets/feedback/get", {
+        await callGateway(request, admin, "/tickets/feedback/get", {
           ticket_id: ticketID,
         })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/tickets/status-history", {
+        await callGateway(request, admin, "/tickets/status-history", {
           ticket_id: ticketID,
           limit: 100,
           offset: 0,
@@ -271,7 +272,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
   test("отмена заявки идемпотентна при повторе того же запроса", async ({
     request,
   }) => {
-    const created = await post(request, admin, "/tickets/create", {
+    const created = await callGateway(request, admin, "/tickets/create", {
       department_id: departmentID,
       category_id: categoryID,
       user_id: admin.userID,
@@ -288,7 +289,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     const body = { ticket_id: ticketID, reason: "e2e" };
     const headers = { "X-Idempotency-Key": randomUUID() };
     for (let attempt = 0; attempt < 2; attempt++) {
-      const canceled = await post(request, admin, "/tickets/cancel", body, headers);
+      const canceled = await callGateway(request, admin, "/tickets/cancel", body, headers);
       expect(canceled.response.status(), JSON.stringify(canceled.body)).toBe(200);
       expect(canceled.body.ticket.status).toBe("CANCELED");
     }
@@ -300,7 +301,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     )).toBe("1");
     expect(
       (
-        await post(request, admin, "/tickets/cancel", {
+        await callGateway(request, admin, "/tickets/cancel", {
           ticket_id: ticketID,
           reason: "again",
         })
@@ -312,7 +313,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     request,
   }) => {
     const makeRequest = async (title: string) => {
-      const result = await post(request, admin, "/tickets/requests/create", {
+      const result = await callGateway(request, admin, "/tickets/requests/create", {
         department_id: departmentID,
         category_id: categoryID,
         title,
@@ -331,7 +332,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     };
     const first = await makeRequest(`E2E incident A ${suffix}`);
     const second = await makeRequest(`E2E incident B ${suffix}`);
-    const detachOwnIncident = await post(
+    const detachOwnIncident = await callGateway(
       request,
       admin,
       "/tickets/requests/detach",
@@ -341,7 +342,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
       detachOwnIncident.response.status(),
       JSON.stringify(detachOwnIncident.body),
     ).toBe(200);
-    const attach = await post(request, admin, "/tickets/requests/attach", {
+    const attach = await callGateway(request, admin, "/tickets/requests/attach", {
       incident_id: first.incident.id,
       request_id: second.request.id,
       reason: "e2e",
@@ -354,7 +355,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     ).toBe(first.incident.id);
     expect(
       (
-        await post(request, admin, "/tickets/requests/list", {
+        await callGateway(request, admin, "/tickets/requests/list", {
           incident_id: first.incident.id,
           limit: 100,
           offset: 0,
@@ -363,7 +364,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     ).toBe(200);
     expect(
       (
-        await post(request, admin, "/tickets/requests/detach", {
+        await callGateway(request, admin, "/tickets/requests/detach", {
           request_id: second.request.id,
           reason: "e2e",
         })
@@ -415,6 +416,22 @@ test.describe("Tickets API: жизненный цикл и фактически�
       expect(second.incident.id).toBe(first.incident.id);
       expect(second.request.id).not.toBe(first.request.id);
       expect([first.request.user_id, second.request.user_id]).toEqual([firstUser.userID, secondUser.userID]);
+      const doStep = async (account: EphemeralAccount, route: string, body: Record<string, unknown>, expected: number) => {
+        const result = await callGateway(request, account, route, body);
+        expect(result.response.status(), JSON.stringify(result.body)).toBe(expected);
+        return result.body;
+      };
+      // A resident can withdraw a report, never the canonical repair.
+      await doStep(firstUser, "/tickets/cancel", {ticket_id:first.incident.id,reason:"withdraw"},403);
+      await doStep(firstUser, "/tickets/cancel", {ticket_id:first.request.id,reason:"withdraw"},200);
+      await doStep(admin, "/tickets/change-status", {ticket_id:second.request.id,new_status:"assigned"},409);
+      const detail=await doStep(admin, "/tickets/get", {ticket_id:first.incident.id},200);
+      expect(detail.ticket.dispatch_kind).toBe("INCIDENT_WORK");
+      await doStep(admin,"/tickets/change-status",{ticket_id:first.incident.id,new_status:"assigned"},200);
+      await doStep(admin,"/tickets/change-status",{ticket_id:first.incident.id,new_status:"in_progress"},200);
+      await doStep(admin,"/tickets/complete",{ticket_id:first.incident.id},200);
+      expect((await doStep(firstUser,"/tickets/get",{ticket_id:first.request.id},200)).ticket.status).toBe("CANCELED");
+      expect((await doStep(secondUser,"/tickets/get",{ticket_id:second.request.id},200)).ticket.status).toBe("DONE");
     } finally {
       try {
         if (secondUser) deleteEphemeralAccount(secondUser);
@@ -424,17 +441,18 @@ test.describe("Tickets API: жизненный цикл и фактически�
     }
   });
 
-  test("duplicate requests завершают общий incident только после выполнения всех частей", async ({
+  test("диспетчер явно создаёт две работы: инцидент ждёт выполнения обеих", async ({
     request,
   }) => {
     const latitude = -65.4321;
     const longitude = 12.3456;
     const createRequest = async (title: string) =>
-      post(request, admin, "/tickets/requests/create", {
+      callGateway(request, admin, "/tickets/requests/create", {
         department_id: departmentID,
         category_id: categoryID,
         title,
         description: "e2e incident aggregation",
+        intake_kind: "WORK_PART",
         priority: "HIGH",
         address: "E2E isolated location",
         latitude,
@@ -461,7 +479,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     const moveToInProgress = async (ticketID: string) => {
       expect(
         (
-          await post(request, admin, "/tickets/change-status", {
+          await callGateway(request, admin, "/tickets/change-status", {
             ticket_id: ticketID,
             new_status: "assigned",
             comment: "e2e aggregate",
@@ -470,7 +488,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
       ).toBe(200);
       expect(
         (
-          await post(request, admin, "/tickets/change-status", {
+          await callGateway(request, admin, "/tickets/change-status", {
             ticket_id: ticketID,
             new_status: "in_progress",
             comment: "e2e aggregate",
@@ -479,11 +497,11 @@ test.describe("Tickets API: жизненный цикл и фактически�
       ).toBe(200);
     };
 
-    await moveToInProgress(incidentID);
+    // SUMMARY is an aggregate; only work items have an assigned/in-progress state.
     await moveToInProgress(requestIDs[0]);
     await moveToInProgress(requestIDs[1]);
 
-    const premature = await post(request, admin, "/tickets/complete", {
+    const premature = await callGateway(request, admin, "/tickets/complete", {
       ticket_id: incidentID,
       comment: "must wait for request parts",
     });
@@ -493,26 +511,26 @@ test.describe("Tickets API: жизненный цикл и фактически�
 
     expect(
       (
-        await post(request, admin, "/tickets/complete", {
+        await callGateway(request, admin, "/tickets/complete", {
           ticket_id: requestIDs[0],
           comment: "first part done",
         })
       ).response.status(),
     ).toBe(200);
-    const afterFirst = await post(request, admin, "/tickets/get", {
+    const afterFirst = await callGateway(request, admin, "/tickets/get", {
       ticket_id: incidentID,
     });
-    expect(afterFirst.body.ticket.status).toBe("IN_PROGRESS");
+    expect(afterFirst.body.ticket.status).toBe("NEW");
 
     expect(
       (
-        await post(request, admin, "/tickets/complete", {
+        await callGateway(request, admin, "/tickets/complete", {
           ticket_id: requestIDs[1],
           comment: "second part done",
         })
       ).response.status(),
     ).toBe(200);
-    const completed = await post(request, admin, "/tickets/get", {
+    const completed = await callGateway(request, admin, "/tickets/get", {
       ticket_id: incidentID,
     });
     expect(completed.body.ticket.status).toBe("DONE");
@@ -532,7 +550,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     request,
   }) => {
     const clientID = `e2e-${suffix}`;
-    const registered = await post(
+    const registered = await callGateway(
       request,
       admin,
       "/tickets/integrations/register",
@@ -552,7 +570,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     const invalidBefore = queryTicketPostgres(
       `SELECT count(*) FROM tickets WHERE external_id='${externalID}'`,
     );
-    const rejected = await post(
+    const rejected = await callGateway(
       request,
       undefined,
       "/integrations/tickets/requests",
@@ -577,7 +595,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
         `SELECT count(*) FROM tickets WHERE external_id='${externalID}'`,
       ),
     ).toBe(invalidBefore);
-    const accepted = await post(
+    const accepted = await callGateway(
       request,
       undefined,
       "/integrations/tickets/requests",
@@ -610,7 +628,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
   }) => {
     test.setTimeout(120_000);
     const clientID = `e2e-management-${suffix}`;
-    const registered = await post(
+    const registered = await callGateway(
       request,
       admin,
       "/tickets/integrations/register",
@@ -631,7 +649,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     const oldHash = createHash("sha256").update(oldSecret).digest("hex");
     expect(storedState()).toBe(`true|${oldHash}`);
 
-    const listed = await post(request, admin, "/tickets/integrations/list", {
+    const listed = await callGateway(request, admin, "/tickets/integrations/list", {
       limit: 100,
       offset: 0,
     });
@@ -666,7 +684,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
         ],
       ] as const) {
         expect(
-          (await post(request, user, path, data)).response.status(),
+          (await callGateway(request, user, path, data)).response.status(),
           path,
         ).toBe(403);
         expect(storedState()).toBe(`true|${oldHash}`);
@@ -677,26 +695,26 @@ test.describe("Tickets API: жизненный цикл и фактически�
 
     expect(
       (
-        await post(request, admin, "/tickets/integrations/list", { limit: 101 })
+        await callGateway(request, admin, "/tickets/integrations/list", { limit: 101 })
       ).response.status(),
     ).toBe(400);
     expect(
       (
-        await post(request, admin, "/tickets/integrations/set-active", {
+        await callGateway(request, admin, "/tickets/integrations/set-active", {
           integration_id: integrationID,
         })
       ).response.status(),
     ).toBe(400);
     expect(
       (
-        await post(request, admin, "/tickets/integrations/rotate-secret", {
+        await callGateway(request, admin, "/tickets/integrations/rotate-secret", {
           integration_id: "invalid",
         })
       ).response.status(),
     ).toBe(400);
     expect(storedState()).toBe(`true|${oldHash}`);
 
-    const disabled = await post(
+    const disabled = await callGateway(
       request,
       admin,
       "/tickets/integrations/set-active",
@@ -728,7 +746,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     expect(requestCount()).toBe("0");
     expect(
       (
-        await post(
+        await callGateway(
           request,
           undefined,
           "/integrations/tickets/requests",
@@ -738,7 +756,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     ).toBe(409);
     expect(requestCount()).toBe("0");
 
-    const rotated = await post(
+    const rotated = await callGateway(
       request,
       admin,
       "/tickets/integrations/rotate-secret",
@@ -753,7 +771,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     expect(storedState()).toBe(`false|${newHash}`);
     expect(
       (
-        await post(request, undefined, "/integrations/tickets/requests", {
+        await callGateway(request, undefined, "/integrations/tickets/requests", {
           ...externalRequest,
           secret: newSecret,
         })
@@ -761,7 +779,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     ).toBe(409);
     expect(requestCount()).toBe("0");
 
-    const enabled = await post(
+    const enabled = await callGateway(
       request,
       admin,
       "/tickets/integrations/set-active",
@@ -772,7 +790,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     expect(storedState()).toBe(`true|${newHash}`);
     expect(
       (
-        await post(
+        await callGateway(
           request,
           undefined,
           "/integrations/tickets/requests",
@@ -782,7 +800,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
     ).toBe(401);
     expect(requestCount()).toBe("0");
 
-    const accepted = await post(
+    const accepted = await callGateway(
       request,
       undefined,
       "/integrations/tickets/requests",
@@ -798,7 +816,7 @@ test.describe("Tickets API: жизненный цикл и фактически�
         `SELECT last_used_at IS NOT NULL FROM ticket_integrations WHERE id='${integrationID}'`,
       ),
     ).toBe("t");
-    const repeated = await post(
+    const repeated = await callGateway(
       request,
       undefined,
       "/integrations/tickets/requests",

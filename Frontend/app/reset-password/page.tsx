@@ -1,4 +1,4 @@
-import { CityApp } from "../city-app";
+import { CityApp } from "@/app/ui";
 
 export default function ResetPasswordPage({
   searchParams,

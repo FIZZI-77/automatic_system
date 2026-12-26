@@ -1,14 +1,15 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { apiLogin, bearer } from "./support/auth";
 import { gatewayUrl } from "./support/environment";
 
-async function post(
+async function callGateway(
   request: APIRequestContext,
   path: string,
   token: string,
   data: unknown = {},
 ) {
-  const response = await request.post(`${gatewayUrl}${path}`, {
+  const response = await gatewayRequest(request, path, {
     headers: bearer(token),
     data,
   });
@@ -67,7 +68,7 @@ test.describe("Контракты API, используемые фронтенд
       ],
     ];
     for (const [path, data, possibleKeys] of cases) {
-      const { response, body } = await post(request, path, token, data);
+      const { response, body } = await callGateway(request, path, token, data);
       expect(response.ok(), `${path}: ${JSON.stringify(body)}`).toBeTruthy();
       expect(
         possibleKeys.some((key) => Object.hasOwn(body, key)),
@@ -86,7 +87,7 @@ test.describe("Контракты API, используемые фронтенд
     });
     await expect(dispatcherMe).toBeOK();
     const dispatcherUser = (await dispatcherMe.json()) as { user_id: string };
-    const workingDepartment = await post(
+    const workingDepartment = await callGateway(
       request,
       "/profile-checks/resolve-working-department",
       dispatcherToken,
@@ -105,7 +106,7 @@ test.describe("Контракты API, используемые фронтенд
 
     const dispatcherDepartmentID = workingDepartment.body
       .department_id as string;
-    const departments = await post(request, "/departments/list", adminToken, {
+    const departments = await callGateway(request, "/departments/list", adminToken, {
       limit: 100,
       offset: 0,
     });
@@ -118,7 +119,7 @@ test.describe("Контракты API, используемые фронтенд
     ).toBeTruthy();
 
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    const category = await post(
+    const category = await callGateway(
       request,
       "/ticket-categories/create",
       adminToken,
@@ -132,11 +133,12 @@ test.describe("Контракты API, используемые фронтенд
     expect(category.response.status(), JSON.stringify(category.body)).toBe(201);
     const categoryID = category.body.category.id as string;
 
-    const first = await post(request, "/tickets/requests/create", adminToken, {
+    const first = await callGateway(request, "/tickets/requests/create", adminToken, {
       department_id: foreignDepartment!.id,
       category_id: categoryID,
       title: `E2E составной инцидент A ${suffix}`,
       description: "Работа первого департамента",
+      intake_kind: "WORK_PART",
       priority: "HIGH",
       address: "Москва, Тверская улица, 1",
       latitude: 55.757393,
@@ -144,7 +146,7 @@ test.describe("Контракты API, используемые фронтенд
     });
     expect(first.response.status(), JSON.stringify(first.body)).toBe(201);
 
-    const second = await post(
+    const second = await callGateway(
       request,
       "/tickets/requests/create",
       dispatcherToken,
@@ -153,6 +155,7 @@ test.describe("Контракты API, используемые фронтенд
         category_id: categoryID,
         title: `E2E составной инцидент B ${suffix}`,
         description: "Работа департамента диспетчера",
+        intake_kind: "WORK_PART",
         priority: "HIGH",
         address: "Москва, Петровка, 2",
         latitude: 55.761393,
@@ -164,7 +167,7 @@ test.describe("Контракты API, используемые фронтенд
     const incidentID = first.body.incident.id as string;
     const firstRequestID = first.body.request.id as string;
     const secondRequestID = second.body.request.id as string;
-    const attach = await post(
+    const attach = await callGateway(
       request,
       "/tickets/requests/attach",
       dispatcherToken,
@@ -184,7 +187,7 @@ test.describe("Контракты API, используемые фронтенд
       }),
     );
 
-    const composition = await post(
+    const composition = await callGateway(
       request,
       "/tickets/requests/list",
       dispatcherToken,
@@ -209,7 +212,7 @@ test.describe("Контракты API, используемые фронтенд
     );
     expect(composition.body.requests).toHaveLength(1);
 
-    const detach = await post(
+    const detach = await callGateway(
       request,
       "/tickets/requests/detach",
       dispatcherToken,
@@ -221,7 +224,7 @@ test.describe("Контракты API, используемые фронтенд
     expect(detach.response.ok(), JSON.stringify(detach.body)).toBeTruthy();
     expect(detach.body.request.incident_id || "").toBe("");
 
-    const compositionAfterDetach = await post(
+    const compositionAfterDetach = await callGateway(
       request,
       "/tickets/requests/list",
       adminToken,
@@ -239,7 +242,7 @@ test.describe("Контракты API, используемые фронтенд
       }),
     );
 
-    const reattach = await post(
+    const reattach = await callGateway(
       request,
       "/tickets/requests/attach",
       dispatcherToken,
@@ -255,7 +258,7 @@ test.describe("Контракты API, используемые фронтенд
       ticketID: string,
       newStatus: "assigned" | "in_progress",
     ) => {
-      const result = await post(request, "/tickets/change-status", adminToken, {
+      const result = await callGateway(request, "/tickets/change-status", adminToken, {
         ticket_id: ticketID,
         new_status: newStatus,
         comment: `E2E transition to ${newStatus}`,
@@ -265,8 +268,7 @@ test.describe("Контракты API, используемые фронтенд
         `${ticketID} -> ${newStatus}: ${JSON.stringify(result.body)}`,
       ).toBeTruthy();
     };
-    await transition(incidentID, "assigned");
-    await transition(incidentID, "in_progress");
+    // The parent is an aggregate and has no separate assignment.
 
     const prematureCompletion = await request.post(
       `${gatewayUrl}/tickets/complete`,
@@ -285,7 +287,7 @@ test.describe("Контракты API, используемые фронтенд
       await transition(requestID, "in_progress");
     }
 
-    const firstCompletion = await post(
+    const firstCompletion = await callGateway(
       request,
       "/tickets/complete",
       adminToken,
@@ -299,12 +301,12 @@ test.describe("Контракты API, используемые фронтенд
       JSON.stringify(firstCompletion.body),
     ).toBeTruthy();
 
-    const activeIncident = await post(request, "/tickets/get", adminToken, {
+    const activeIncident = await callGateway(request, "/tickets/get", adminToken, {
       ticket_id: incidentID,
     });
-    expect(activeIncident.body.ticket.status).toBe("IN_PROGRESS");
+    expect(activeIncident.body.ticket.status).toBe("NEW");
 
-    const secondCompletion = await post(
+    const secondCompletion = await callGateway(
       request,
       "/tickets/complete",
       adminToken,
@@ -318,11 +320,11 @@ test.describe("Контракты API, используемые фронтенд
       JSON.stringify(secondCompletion.body),
     ).toBeTruthy();
 
-    const completedIncident = await post(request, "/tickets/get", adminToken, {
+    const completedIncident = await callGateway(request, "/tickets/get", adminToken, {
       ticket_id: incidentID,
     });
     expect(completedIncident.body.ticket.status).toBe("DONE");
-    const completedComposition = await post(
+    const completedComposition = await callGateway(
       request,
       "/tickets/requests/list",
       dispatcherToken,
@@ -367,11 +369,11 @@ test.describe("Контракты API, используемые фронтенд
       ["/analytics/dispatch/operations", { filter }],
       ["/analytics/brigades/performance", { filter }],
     ] as const) {
-      const { response } = await post(request, path, token, data);
+      const { response } = await callGateway(request, path, token, data);
       expect(response.ok(), path).toBeTruthy();
     }
 
-    const health = await post(request, "/analytics/projections/health", token);
+    const health = await callGateway(request, "/analytics/projections/health", token);
     expect(health.body).toEqual(
       expect.objectContaining({ total_events: expect.anything() }),
     );
@@ -384,12 +386,12 @@ test.describe("Контракты API, используемые фронтенд
       if (Object.hasOwn(health.body, field))
         expect(typeof health.body[field]).toBe("number");
     }
-    const workers = await post(request, "/analytics/workers/active", token, {
+    const workers = await callGateway(request, "/analytics/workers/active", token, {
       filter,
     });
     if (Object.hasOwn(workers.body, "on_shift"))
       expect(typeof workers.body.on_shift).toBe("number");
-    const performance = await post(
+    const performance = await callGateway(
       request,
       "/analytics/brigades/performance",
       token,
@@ -412,7 +414,7 @@ test.describe("Контракты API, используемые фронтенд
     request,
   }) => {
     const token = await apiLogin(request, "user");
-    const response = await request.post(`${gatewayUrl}/audit/list`, {
+    const response = await gatewayRequest(request, "/audit/list", {
       headers: bearer(token),
       data: { limit: 10, offset: 0 },
     });

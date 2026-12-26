@@ -185,3 +185,57 @@ func TestDepartmentRepository_OutboxEventsCreated(t *testing.T) {
 	}
 
 }
+
+func TestDepartmentChangeEvent(t *testing.T) {
+	active := models.DepartmentStatusActive
+	archived := models.DepartmentStatusArchived
+	name := "Updated name"
+
+	for _, tc := range []struct {
+		name     string
+		previous models.DepartmentStatus
+		input    models.UpdateDepartmentInput
+		want     string
+	}{
+		{"archive", active, models.UpdateDepartmentInput{Status: &archived}, "department.archived"},
+		{"repeat archive", archived, models.UpdateDepartmentInput{Status: &archived}, ""},
+		{"edit archived details", archived, models.UpdateDepartmentInput{Status: &archived, Name: &name}, "department.updated"},
+		{"restore", archived, models.UpdateDepartmentInput{Status: &active}, "department.updated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := &models.Department{Status: tc.previous}
+			if got := departmentChangeEvent(previous, &tc.input); got != tc.want {
+				t.Fatalf("event %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDepartmentArchivePatchThenDeleteHasOneEvent(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	repo := NewRepository(DBPools{Write: db, Read: db})
+	created := createTestDepartment(t, repo)
+	status := models.DepartmentStatusArchived
+
+	first, err := repo.UpdateDepartment(ctx, &models.UpdateDepartmentInput{ID: created.ID, Status: &status})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := repo.DeleteDepartment(ctx, &models.DeleteDepartmentInput{ID: created.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.UpdatedAt.Equal(replay.UpdatedAt) {
+		t.Fatal("repeat archive changed updated_at")
+	}
+
+	var archived, updated int
+	err = db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE event_type='department.archived'),
+		count(*) FILTER (WHERE event_type='department.updated') FROM outbox_events WHERE aggregate_id=$1`, created.ID).Scan(&archived, &updated)
+	if err != nil || archived != 1 || updated != 0 {
+		t.Fatalf("archived=%d updated=%d err=%v", archived, updated, err)
+	}
+}

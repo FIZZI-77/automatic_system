@@ -39,10 +39,12 @@ type Filter struct {
 
 // Event описывает событие event.
 type Event struct {
-	ID        string
-	Type      string
-	Topic     string
-	Payload   map[string]any
-	Headers   map[string]string
-	Timestamp time.Time
+	ID      string
+	Type    string
+	Topic   string
+	Payload map[string]any
+	Headers map[string]string
+	// AggregateKey — идентификатор предметной сущности из ключа Kafka при явном aggregate_type.
+	AggregateKey string
+	Timestamp    time.Time
 }

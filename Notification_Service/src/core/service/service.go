@@ -14,6 +14,9 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
+// ErrSMSUnavailable сообщает, что в этом сервисе не подключён SMS-провайдер.
+var ErrSMSUnavailable = errors.New("SMS delivery is not available")
+
 type Publisher interface {
 	// Publish передаёт уведомление в канал оперативной доставки пользователю.
 	Publish(context.Context, *models.Notification) error
@@ -70,9 +73,10 @@ func (s *Service) Consume(c context.Context, e models.Event) error {
 		return err
 	}
 
-	if e.Type == "ticket.created" && e.Payload["incident_created_from_request"] == true {
+	if deliveredPerReport(e) {
 		users = nil
 	}
+
 	items, err := s.repo.Dispatch(c, e, users)
 
 	if err != nil {
@@ -89,6 +93,17 @@ func (s *Service) Consume(c context.Context, e models.Event) error {
 	return nil
 }
 
+// deliveredPerReport исключает второе уведомление по родительской карточке:
+// каждый неотозванный заявитель получает свой результат через report_settled.
+func deliveredPerReport(e models.Event) bool {
+	if e.Type == "ticket.created" {
+		return e.Payload["incident_created_from_request"] == true
+	}
+
+	terminal := e.Payload["status"] == "DONE" || e.Payload["status"] == "CANCELED"
+	return terminal && e.Payload["dispatch_kind"] == "INCIDENT_WORK"
+}
+
 // isUserFacingEvent проверяет, относится ли тип к уведомлениям о создании,
 // назначении, статусе, завершении, отмене заявки или результате итогового отчёта.
 // Крайние пробелы и регистр не учитываются.
@@ -97,6 +112,7 @@ func isUserFacingEvent(eventType string) bool {
 	case "ticket.created",
 		"ticket.assigned",
 		"ticket.status_changed",
+		"ticket.report_settled",
 		"ticket.completed",
 		"ticket.canceled",
 		"ticket.completion_report.generated.v1",
@@ -127,12 +143,23 @@ func (s *Service) MarkAllRead(c context.Context, u uuid.UUID) (int64, error) {
 
 // GetPreferences возвращает настройки пользователя, создавая значения по умолчанию при отсутствии.
 func (s *Service) GetPreferences(c context.Context, u uuid.UUID) (*models.Preferences, error) {
-	return s.repo.GetPreferences(c, u)
+	v, err := s.repo.GetPreferences(c, u)
+	if v == nil {
+		return nil, err
+	}
+
+	// Старый сохранённый флаг не означает, что сервис способен отправить SMS.
+	v.SMS = false
+	return v, err
 }
 
 // SavePreferences создаёт или заменяет настройки каналов и контактов пользователя,
 // записывая актуальное время обновления в v.
 func (s *Service) SavePreferences(c context.Context, v *models.Preferences) (*models.Preferences, error) {
+	if v.SMS {
+		return nil, ErrSMSUnavailable
+	}
+
 	return s.repo.SavePreferences(c, v)
 }
 

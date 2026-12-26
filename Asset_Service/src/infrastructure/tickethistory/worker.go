@@ -21,6 +21,7 @@ type ticketEvent struct {
 	IncidentID *uuid.UUID `json:"incident_id"`
 	AssetID    *uuid.UUID `json:"asset_id"`
 	CategoryID uuid.UUID  `json:"category_id"`
+	UserID     uuid.UUID  `json:"user_id"`
 	Title      string     `json:"title"`
 	Priority   string     `json:"priority"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -29,7 +30,7 @@ type ticketEvent struct {
 
 // Run переносит связанные инциденты из событий Ticket Service в историю объектов.
 // При временной ошибке записи смещение не подтверждается.
-func Run(ctx context.Context, reader *kafka.Reader, repo *repository.AssetRepoStruct, logger *zap.Logger) {
+func Run(ctx context.Context, reader *kafka.Reader, repo *repository.AssetRepoStruct, logger *zap.Logger, preventive PreventiveSource) {
 	meter := otel.Meter("asset/ticket-history")
 	committed, err := meter.Int64Counter("asset_ticket_history_committed")
 	if err != nil {
@@ -45,7 +46,7 @@ func Run(ctx context.Context, reader *kafka.Reader, repo *repository.AssetRepoSt
 			continue
 		}
 
-		incident, err := incidentFromMessage(message)
+		incident, err := preventive.incidentFromMessage(message)
 		if err != nil {
 			logger.Warn("invalid ticket event for asset history", zap.Int64("offset", message.Offset), zap.Error(err))
 		}
@@ -84,7 +85,15 @@ func wait(ctx context.Context) {
 	}
 }
 
-func incidentFromMessage(message kafka.Message) (*models.Incident, error) {
+// PreventiveSource определяет выделенную пару «категория осмотра + служебный автор».
+// Любые другие заявки, в том числе той же категории от другого автора, сохраняются.
+type PreventiveSource struct {
+	CategoryID  uuid.UUID
+	RequesterID uuid.UUID
+}
+
+// incidentFromMessage пропускает профилактические задания: осмотр не доказывает аварию.
+func (source PreventiveSource) incidentFromMessage(message kafka.Message) (*models.Incident, error) {
 	var kind string
 	for _, header := range message.Headers {
 		if header.Key == "event_type" {
@@ -102,6 +111,11 @@ func incidentFromMessage(message kafka.Message) (*models.Incident, error) {
 	if err := json.Unmarshal(message.Value, &event); err != nil {
 		return nil, fmt.Errorf("decode ticket: %w", err)
 	}
+	if source.CategoryID != uuid.Nil && source.RequesterID != uuid.Nil &&
+		event.CategoryID == source.CategoryID && event.UserID == source.RequesterID {
+		return nil, nil
+	}
+
 	if event.AssetID == nil || *event.AssetID == uuid.Nil {
 		return nil, nil
 	}

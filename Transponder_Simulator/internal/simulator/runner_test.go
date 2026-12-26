@@ -26,7 +26,8 @@ func (s *recordingSender) Send(_ context.Context, event Event) error {
 func TestRunnerSendsRouteOnceInOrder(t *testing.T) {
 	sender := &recordingSender{}
 	runner := NewRunner(
-		Config{VehicleID: "v", BrigadeID: "b", DeviceID: "d", Interval: time.Millisecond},
+		Config{VehicleID: "v", BrigadeID: "b", DeviceID: "d", Interval: time.Millisecond,
+			ReplayStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), DefaultSpeed: 35, SequenceStart: 1},
 		Route{Points: []Point{{Latitude: 1}, {Latitude: 2}, {Latitude: 3}}},
 		sender, log.New(io.Discard, "", 0),
 	)
@@ -37,6 +38,17 @@ func TestRunnerSendsRouteOnceInOrder(t *testing.T) {
 
 	if len(sender.events) != 3 {
 		t.Fatalf("events = %d, want 3", len(sender.events))
+	}
+
+	first := sender.events[0]
+	second := sender.events[1]
+	if first.Payload.Sequence != 1 || second.Payload.Sequence != 2 || !first.OccurredAt.Equal(runner.cfg.ReplayStart) {
+		t.Fatalf("unexpected device sequence or replay start: %+v, %+v", first, second)
+	}
+
+	travel := second.OccurredAt.Sub(first.OccurredAt)
+	if travel < 3*time.Hour || travel > 4*time.Hour || second.Payload.SpeedKMH < 34.99 || second.Payload.SpeedKMH > 35.01 {
+		t.Fatalf("one degree travelled in %v at %.2f km/h", travel, second.Payload.SpeedKMH)
 	}
 
 	for index, event := range sender.events {

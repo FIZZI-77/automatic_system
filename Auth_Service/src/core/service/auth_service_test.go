@@ -165,10 +165,15 @@ func (m *mockTXRepo) VerifyEmail(ctx context.Context, userID uuid.UUID, tokenID 
 }
 
 type mockOneTimeTokenRepo struct {
+	replaceDeliveredTokenFunc             func(context.Context, *models.OneTimeToken) error
 	createOneTimeTokenFunc                func(ctx context.Context, token *models.OneTimeToken) error
 	getOneTimeTokenByHashAndTypeFunc      func(ctx context.Context, tokenHash string, tokenType models.TokenType) (*models.OneTimeToken, error)
 	markOneTimeTokenUsedFunc              func(ctx context.Context, tokenID uuid.UUID) error
 	revokeUnusedTokensByUserIDAndTypeFunc func(ctx context.Context, userID uuid.UUID, tokenType models.TokenType) error
+}
+
+func (m *mockOneTimeTokenRepo) ReplaceDeliveredToken(ctx context.Context, token *models.OneTimeToken) error {
+	return m.replaceDeliveredTokenFunc(ctx, token)
 }
 
 func (m *mockOneTimeTokenRepo) CreateOneTimeToken(ctx context.Context, token *models.OneTimeToken) error {
@@ -1246,19 +1251,7 @@ func TestAuthService_SendVerification_Success(t *testing.T) {
 	}
 
 	oneTimeRepo := &mockOneTimeTokenRepo{
-		revokeUnusedTokensByUserIDAndTypeFunc: func(ctx context.Context, id uuid.UUID, tokenType models.TokenType) error {
-
-			if id != userID {
-				t.Fatalf("expected user id %s, got %s", userID, id)
-			}
-
-			if tokenType != models.TokenTypeEmailVerification {
-				t.Fatalf("expected email verification token type, got %s", tokenType)
-			}
-
-			return nil
-		},
-		createOneTimeTokenFunc: func(ctx context.Context, token *models.OneTimeToken) error {
+		replaceDeliveredTokenFunc: func(ctx context.Context, token *models.OneTimeToken) error {
 
 			if token.UserID != userID {
 				t.Fatalf("expected user id %s, got %s", userID, token.UserID)
@@ -1521,4 +1514,33 @@ func TestAuthService_ResetPassword_Success(t *testing.T) {
 		t.Fatalf("expected invalidated sessions count 4, got %d", result.InvalidatedSessionsCount)
 	}
 
+}
+
+func TestAuthService_EmailFailureKeepsPreviousLink(t *testing.T) {
+	user := &models.User{ID: uuid.New(), Email: "test@example.invalid"}
+	userRepo := &mockUserRepo{
+		getUserByIDFunc:    func(context.Context, uuid.UUID) (*models.User, error) { return user, nil },
+		getUserByEmailFunc: func(context.Context, string) (*models.User, error) { return user, nil },
+	}
+	tokens := &mockOneTimeTokenRepo{
+		replaceDeliveredTokenFunc: func(context.Context, *models.OneTimeToken) error {
+			t.Fatal("SMTP failure must not change the active link")
+			return nil
+		},
+	}
+
+	rejected := errors.New("SMTP refused message")
+	reject := func(context.Context, string, string) error { return rejected }
+	mail := &mockMailService{sendVerificationEmailFunc: reject, sendPasswordResetEmailFunc: reject}
+	svc := newTestService(&repository.Repo{UserRepository: userRepo, OneTimeTokenRepo: tokens}, mail, t)
+
+	_, err := svc.SendVerification(context.Background(), models.SendVerificationEmailInput{UserID: user.ID})
+	if !errors.Is(err, rejected) {
+		t.Fatalf("SendVerification: got %v", err)
+	}
+
+	_, err = svc.RequestPasswordReset(context.Background(), models.RequestPasswordResetInput{Email: user.Email})
+	if !errors.Is(err, rejected) {
+		t.Fatalf("RequestPasswordReset: got %v", err)
+	}
 }

@@ -20,7 +20,7 @@ async function fixtureSession(page: Page, role: "user" | "admin") {
 async function respond(route: Route, json: unknown, status = 200) {
   const headers = {
     "access-control-allow-origin": "*",
-    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "access-control-allow-headers": "authorization, content-type, x-idempotency-key",
   };
   if (route.request().method() === "OPTIONS") {
@@ -55,20 +55,20 @@ test("поиск находит заявку со второй страницы,
     { id: "30000000-0000-4000-8000-000000000002", department_id: departmentID, name: "Занятая бригада", status: "BUSY" },
   ];
   await fixtureSession(page, "admin");
-  await page.route("**/brigades/list", (route) => respond(route, { brigades, total: brigades.length }));
+  await page.route((url) => url.pathname === "/brigades/list", (route) => respond(route, { brigades, total: brigades.length }));
   await page.route("**/locations/current-batch", (route) => respond(route, { locations: {} }));
-  await page.route("**/locations/history", (route) => respond(route, { positions: [] }));
-  await page.route("**/brigade-zones/list", (route) => respond(route, { zones: [] }));
+  await page.route((url) => url.pathname === "/locations/history", (route) => respond(route, { positions: [] }));
+  await page.route((url) => url.pathname === "/brigade-zones/list", (route) => respond(route, { zones: [] }));
   await page.route("**/analytics/tickets/overview", (route) => respond(route, { avg_response_seconds: 0 }));
   await page.route("**/analytics/sla/summary", (route) =>
     respond(route, { breach_rate: 0, response_warnings: 0, resolution_warnings: 0 }),
   );
-  await page.route("**/dispatch/preview", (route) => respond(route, { candidates: [] }));
-  await page.route("**/tickets/list", (route) => {
-    const offset = route.request().method() === "POST" ? route.request().postDataJSON().offset : 0;
+  await page.route((url) => url.pathname === "/dispatch/preview", (route) => respond(route, { candidates: [] }));
+  await page.route((url) => url.pathname === "/tickets/list", (route) => {
+    const offset = Number(new URL(route.request().url()).searchParams.get("offset") ?? 0);
     return respond(route, { tickets: rows.slice(offset, offset + 100), total: rows.length });
   });
-  await page.route("**/tickets/get", (route) => respond(route, { ticket: rows[100] }));
+  await page.route((url) => url.pathname === "/tickets/get", (route) => respond(route, { ticket: rows[100] }));
   await page.goto("/");
   await page.locator("aside nav").getByText("Заявки", { exact: true }).click();
   await page.getByRole("searchbox", { name: "Поиск" }).fill(rows[100].id);
@@ -99,11 +99,11 @@ test("карта показывает недоступность слоёв и �
 
 test("форма повторяет обращение с тем же ключом и показывает объединение", async ({ page }) => {
   await fixtureSession(page, "user");
-  await page.route("**/tickets/list", (route) => respond(route, { tickets: [], total: 0 }));
-  await page.route("**/departments/list", (route) => respond(route, {
+  await page.route((url) => url.pathname === "/tickets/list", (route) => respond(route, { tickets: [], total: 0 }));
+  await page.route((url) => url.pathname === "/departments/list", (route) => respond(route, {
     departments: [{ id: departmentID, name: "Дорожное хозяйство" }],
   }));
-  await page.route("**/ticket-categories/list", (route) => respond(route, {
+  await page.route((url) => url.pathname === "/ticket-categories/list", (route) => respond(route, {
     categories: [{ id: categoryID, name: "Дорожное покрытие", is_active: true }],
   }));
   await page.route("**/api/geocode**", (route) => route.fulfill({
@@ -136,10 +136,10 @@ test("форма повторяет обращение с тем же ключо
 
 test("в паспорте повреждённого объекта есть запись истории со связанной заявкой", async ({ page }) => {
   await fixtureSession(page, "admin");
-  await page.route("**/assets/list", (route) => respond(route, {
+  await page.route((url) => url.pathname === "/assets/list", (route) => respond(route, {
     assets: [{ id: assetID, department_id: departmentID, name: "Проверочная опора", type: "STREET_LIGHT", status: 4 }],
   }));
-  await page.route("**/assets/incidents/list", (route) => respond(route, {
+  await page.route((url) => url.pathname === "/assets/incidents/list", (route) => respond(route, {
     total: 1,
     incidents: [{
       id: "incident", description: "Повреждение опоры", ticket_id: ticket(1).id,

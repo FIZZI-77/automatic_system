@@ -29,7 +29,7 @@ func NewDispatchHandler(client dispatchv1.DispatchServiceClient, profile profile
 func (h *DispatchHandler) Preview(c *gin.Context) {
 	var in models.PreviewDispatchRequest
 
-	if !bindJSON(c, &in) {
+	if !bindQuery(c, &in) {
 		return
 	}
 
@@ -127,16 +127,15 @@ func (h *DispatchHandler) Auto(c *gin.Context) {
 	dispatchResponse(c, http.StatusCreated, err, out)
 }
 
-// Get разбирает ID операции из JSON, проверяет рабочий профиль и запрашивает
-// операцию у Dispatch Service; при успехе возвращает HTTP 200.
+// Get читает операцию в доступной области: ведомство диспетчера или глобальный обзор администратора.
 func (h *DispatchHandler) Get(c *gin.Context) {
 	var in models.GetDispatchRequest
 
-	if !bindJSON(c, &in) {
+	if !bindQuery(c, &in) {
 		return
 	}
 
-	ctx, ok := h.context(c)
+	ctx, ok := h.readContext(c)
 	if !ok {
 		return
 	}
@@ -144,12 +143,11 @@ func (h *DispatchHandler) Get(c *gin.Context) {
 	dispatchResponse(c, http.StatusOK, err, out)
 }
 
-// List преобразует необязательные фильтры и пагинацию из JSON, проверяет рабочий
-// профиль и возвращает ответ ListDispatches с HTTP 200 через dispatchResponse.
+// List передаёт фильтры и пагинацию в Dispatch с той же областью чтения, что и Get.
 func (h *DispatchHandler) List(c *gin.Context) {
 	var in models.ListDispatchesRequest
 
-	if !bindJSON(c, &in) {
+	if !bindQuery(c, &in) {
 		return
 	}
 
@@ -165,7 +163,7 @@ func (h *DispatchHandler) List(c *gin.Context) {
 		req.Status = &value
 	}
 
-	ctx, ok := h.context(c)
+	ctx, ok := h.readContext(c)
 	if !ok {
 		return
 	}
@@ -223,6 +221,16 @@ func dispatchContext(c *gin.Context) context.Context {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 	c.Set("dispatch_cancel", cancel)
 	return gatewayActorContext(ctx, c)
+}
+
+// readContext разрешает администратору глобальное чтение без рабочего
+// профиля. Изменения по-прежнему требуют ведомства, даже для администратора.
+func (h *DispatchHandler) readContext(c *gin.Context) (context.Context, bool) {
+	if actorHasRole(c, "admin") {
+		return dispatchContext(c), true
+	}
+
+	return h.context(c)
 }
 
 // context создаёт RPC-контекст с таймаутом 20 секунд, разрешает рабочее ведомство

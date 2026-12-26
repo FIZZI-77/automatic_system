@@ -12,14 +12,36 @@ import (
 // BeginConfirm переводит RESERVED в CONFIRMING с сохранением маршрута и события
 // dispatch.route_built. Несовпадение версии expected или статуса даёт ErrConflict.
 func (r *Repository) BeginConfirm(ctx context.Context, id, routeID uuid.UUID, expected int32) (*models.Operation, error) {
-	return r.transition(ctx, id, expected, "status='RESERVED'", `route_id=$3,status='CONFIRMING',version=version+1,updated_at=now()`, "dispatch.route_built", nil, routeID)
+	const guard = `status = 'RESERVED' AND expires_at > clock_timestamp()`
+	const update = `
+		route_id = $3,
+		status = 'CONFIRMING',
+		version = version + 1,
+		updated_at = now()
+	`
+
+	return r.transition(ctx, id, expected, guard, update, "dispatch.route_built", nil, routeID)
 }
 
 // BeginConfirmWithoutRoute сохраняет автоматическое назначение без маршрута перед
 // обращением к Ticket. Статус CONFIRMING с route_id=NULL и событие outbox
 // позволяют продолжить подтверждение после перезапуска.
 func (r *Repository) BeginConfirmWithoutRoute(ctx context.Context, id uuid.UUID, expected int32) (*models.Operation, error) {
-	return r.transition(ctx, id, expected, "status='RESERVED' AND mode='AUTOMATIC'", `route_cleanup_id=route_id,route_id=NULL,status='CONFIRMING',version=version+1,updated_at=now()`, "dispatch.routing_degraded", map[string]any{"routing_degraded": true})
+	const guard = `
+		status = 'RESERVED'
+		AND mode = 'AUTOMATIC'
+		AND expires_at > clock_timestamp()
+	`
+	const update = `
+		route_cleanup_id = route_id,
+		route_id = NULL,
+		status = 'CONFIRMING',
+		version = version + 1,
+		updated_at = now()
+	`
+
+	extra := map[string]any{"routing_degraded": true}
+	return r.transition(ctx, id, expected, guard, update, "dispatch.routing_degraded", extra)
 }
 
 // FinishConfirm переводит CONFIRMING в ASSIGNED с событием outbox и увеличением версии.
@@ -55,18 +77,53 @@ func (r *Repository) DeferRelease(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-// RecordRouteAttempt persists the route ID before issuing CreateRoute.
+// RecordRouteAttempt сохраняет ID для возможной компенсации до вызова CreateRoute;
+// просроченный резерв не начинает создание маршрута.
 func (r *Repository) RecordRouteAttempt(ctx context.Context, id, routeID uuid.UUID, expected int32) error {
-	tag, err := r.writeDB.Exec(ctx, `UPDATE dispatch_operations
-		SET route_id=$2,updated_at=now() WHERE id=$1 AND status='RESERVED' AND version=$3`, id, routeID, expected)
-	if err == nil && tag.RowsAffected() == 0 {
+	const query = `
+		UPDATE dispatch_operations
+		SET route_id = $2, updated_at = now()
+		WHERE id = $1
+		  AND status = 'RESERVED'
+		  AND version = $3
+		  AND expires_at > clock_timestamp()
+	`
+
+	tag, err := r.writeDB.Exec(ctx, query, id, routeID, expected)
+	if err != nil {
+		return err
+	}
+
+	if tag.RowsAffected() == 0 {
 		return models.ErrConflict
 	}
-	return err
+
+	return nil
 }
 
 // CompleteRouteCleanup acknowledges cancellation of a degraded assignment's route.
 func (r *Repository) CompleteRouteCleanup(ctx context.Context, id, routeID uuid.UUID) error {
 	_, err := r.writeDB.Exec(ctx, `UPDATE dispatch_operations SET route_cleanup_id=NULL WHERE id=$1 AND route_cleanup_id=$2`, id, routeID)
 	return err
+}
+
+// RejectCandidate возвращает автоматический поиск в PENDING только после явного отказа
+// Brigade. При неопределённом исходе эта операция запрещена: сначала нужна компенсация.
+func (r *Repository) RejectCandidate(ctx context.Context, id, brigadeID uuid.UUID, expected int32) (*models.Operation, error) {
+	const guard = `
+		status = 'RESERVED'
+		AND mode = 'AUTOMATIC'
+		AND brigade_id = $3
+		AND route_id IS NULL
+	`
+	const update = `
+		status = 'PENDING',
+		brigade_id = NULL,
+		reservation_owned = false,
+		version = version + 1,
+		updated_at = now()
+	`
+
+	extra := map[string]any{"rejected_brigade_id": brigadeID.String()}
+	return r.transition(ctx, id, expected, guard, update, "dispatch.candidate_rejected", extra, brigadeID)
 }

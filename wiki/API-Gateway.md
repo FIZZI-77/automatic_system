@@ -13,7 +13,7 @@
 - HTTP DTO живут в `models`, но не образуют самостоятельный persisted domain.
 - Шлюз предоставляет отдельные HTTP-пути для обращений жителей и управления их связью с городскими инцидентами, сохраняя существующие ticket endpoints для рабочего lifecycle инцидентов.
 - Публичная интеграционная ручка аутентифицируется `client_id` и секретом Ticket Service, а регистрация интеграции остается защищенной JWT и ролью администратора.
-- `POST /assets/incidents/list` доступен администратору и диспетчеру. Запрос
+- `GET /assets/incidents/list` доступен администратору и диспетчеру. Запрос
   принимает `asset_id`, `limit` и `offset`, ответ содержит `incidents`
   и `total`. [Контракт OpenAPI](https://github.com/FIZZI-77/automatic_system/blob/test/API_Gateway/src/core/handlers/openapi.json) · [Обработчик истории](https://github.com/FIZZI-77/automatic_system/blob/test/API_Gateway/src/core/handlers/asset_history.go)
 
@@ -261,7 +261,7 @@ func isRetryable(err error) bool
 
 ### Обработчики заявок и отчетов
 
-`NewTicketHandler` сохраняет клиентов заявок и бригад. `CreateTicket`, `GetTicket`, `ListTicket`, `UpdateTicket`, `ChangeTicketStatus`, `AssignBrigade`, `CancelTicket`, `CompleteTicket`, `GetTicketStatusHistory` обслуживают рабочий lifecycle инцидента. `CreateRequest`, `AttachRequest`, `DetachRequest`, `ListIncidentRequests`, `RegisterIntegration`, `ListIntegrations`, `SetIntegrationActive`, `RotateIntegrationSecret` и `CreateExternalRequest` обслуживают обращения и внешние городские системы. Все эти HTTP-методы находятся в общем `TicketHandler` (`src/core/handlers/ticket.go`), без отдельного обработчика обращений или интеграций. `CreateWorkReport` и `ListWorkReports` при роли работника сначала определяют его активную бригаду. Методы категорий вызывают одноименные операции Ticket Service. `bindJSON`, `buildListTicketsRequest`, `buildUpdateTicketRequest` и преобразователи формируют строгий запрос.
+`NewTicketHandler` сохраняет клиентов заявок и бригад. `CreateTicket`, `GetTicket`, `ListTicket`, `UpdateTicket`, `ChangeTicketStatus`, `AssignBrigade`, `CancelTicket`, `CompleteTicket`, `GetTicketStatusHistory` обслуживают рабочий lifecycle инцидента. `CreateRequest`, `AttachRequest`, `DetachRequest`, `ListIncidentRequests`, `RegisterIntegration`, `ListIntegrations`, `SetIntegrationActive`, `RotateIntegrationSecret` и `CreateExternalRequest` обслуживают обращения и внешние городские системы. Все эти HTTP-методы находятся в общем `TicketHandler` (`src/core/handlers/ticket.go`), без отдельного обработчика обращений или интеграций. `CreateWorkReport` и `ListWorkReports` при роли работника сначала определяют его активную бригаду. Методы категорий вызывают одноименные операции Ticket Service. `bindJSON`, `bindQuery`, `buildListTicketsRequest`, `buildUpdateTicketRequest` и преобразователи формируют строгий запрос.
 
 ### Маршруты обращений и интеграций
 
@@ -270,10 +270,10 @@ func isRetryable(err error) bool
 | `POST /tickets/requests/create` | JWT | Создать обращение жителя и автоматически связать его с существующим либо новым инцидентом. `user_id` берется из подтвержденного JWT. |
 | `POST /tickets/requests/attach` | JWT, admin/dispatcher | Вручную присоединить обращение к инциденту; требуются `incident_id`, `request_id` и `reason`. |
 | `POST /tickets/requests/detach` | JWT, admin/dispatcher | Отсоединить обращение; требуются `request_id` и `reason`. |
-| `POST /tickets/requests/list` | JWT, admin/dispatcher | Получить обращения указанного инцидента с `limit`, `offset`, `total` и сводкой выполнения частей по департаментам. |
+| `GET /tickets/requests/list` | JWT, admin/dispatcher | Получить обращения указанного инцидента с `limit`, `offset`, `total` и сводкой выполнения частей по департаментам. |
 | `POST /tickets/integrations/register` | JWT, admin | Зарегистрировать внешний сервис и один раз получить секрет. |
-| `POST /tickets/integrations/list` | JWT, admin | Получить `integrations` и `total`; `limit` по умолчанию 50 (1–100), `offset` по умолчанию 0. |
-| `POST /tickets/integrations/set-active` | JWT, admin | Передать `integration_id` и обязательное `is_active`, включая `false`. |
+| `GET /tickets/integrations/list` | JWT, admin | Получить `integrations` и `total`; `limit` по умолчанию 50 (1–100), `offset` по умолчанию 0. |
+| `PATCH /tickets/integrations/set-active` | JWT, admin | Передать `integration_id` и обязательное `is_active`, включая `false`. |
 | `POST /tickets/integrations/rotate-secret` | JWT, admin | Передать `integration_id`, заменить секрет и один раз получить новый. |
 | `POST /integrations/tickets/requests` | публичный transport endpoint | Создать обращение от внешней системы по `client_id`, `secret` и `external_id`; Ticket Service проверяет credential, активность и разрешенный департамент. |
 
@@ -304,3 +304,9 @@ func isRetryable(err error) bool
 - [README сервиса](https://github.com/FIZZI-77/automatic_system/blob/test/API_Gateway/README.md)
 - [Точка запуска и реализации](https://github.com/FIZZI-77/automatic_system/blob/test/API_Gateway/src/cmd/server/main.go)
 - [Проверенная карта взаимодействий](https://github.com/FIZZI-77/automatic_system/blob/test/docs/architecture/code-interactions.md)
+
+## Подтверждение результата по HTTP
+
+- `POST /reports/completion/create` возвращает `202` и относительный `Location`. Разрешайте его относительно URL команды и читайте с авторизацией. Это `GET /tickets/reports/list` с `ticket_id` и `work_report_id`, а не адрес файла. Каждое чтение проверяет доступ к заявке заново.
+- `work_status` в карточке обращения показывает только состояние связанных работ. Если отдельного состояния нет, ключ отсутствует.
+- `plan_id` планового осмотра требует `inspected_at`; `completed_waypoints` при пересчёте маршрута задаётся относительно исходного списка остановок.

@@ -28,6 +28,9 @@ const (
 
 var ErrForbidden = errors.New("permission denied")
 
+// ErrRiskFactsChanged означает, что во время расчёта изменились факты объекта.
+var ErrRiskFactsChanged = errors.New("asset risk inputs changed; retry calculation")
+
 // Asset описывает объект инфраструктуры и его эксплуатационные характеристики.
 type Asset struct {
 	ID                     uuid.UUID
@@ -89,13 +92,15 @@ type Filter struct {
 
 // Prediction описывает доменную модель.
 type Prediction struct {
-	AssetID      uuid.UUID
-	Score        float64
-	Probability  float64
-	Level        RiskLevel
-	Factors      []string
-	Action       string
-	CalculatedAt time.Time
+	// FactsRevision привязывает оценку к снимку входных фактов и не меняет внешний контракт.
+	FactsRevision int64 `json:"-"`
+	AssetID       uuid.UUID
+	Score         float64
+	Probability   float64
+	Level         RiskLevel
+	Factors       []string
+	Action        string
+	CalculatedAt  time.Time
 }
 
 // Incident описывает доменную модель.
@@ -126,6 +131,8 @@ type Repair struct {
 
 // Inspection описывает доменную модель.
 type Inspection struct {
+	// PlanID задаётся только для осмотра в счёт явно выбранного плана.
+	PlanID         *uuid.UUID `json:"plan_id,omitempty"`
 	ID             uuid.UUID
 	AssetID        uuid.UUID
 	InspectorID    uuid.UUID

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 
 	routingv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/routing/v1"
 	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -116,12 +118,12 @@ func (h *RoutingHandler) CreateRoute(c *gin.Context) {
 	routingResponse(c, http.StatusCreated, err, response)
 }
 
-// GetRoute разбирает ID из JSON и запрашивает маршрут у Routing Service;
+// GetRoute разбирает ID из строки запроса и запрашивает маршрут у Routing Service;
 // при успехе возвращает HTTP 200, gRPC-ошибки переводит через routingResponse.
 func (h *RoutingHandler) GetRoute(c *gin.Context) {
 	var input models.GetRoutingRouteRequest
 
-	if !bindJSON(c, &input) {
+	if !bindQuery(c, &input) {
 		return
 	}
 
@@ -141,8 +143,14 @@ func (h *RoutingHandler) RecalculateRoute(c *gin.Context) {
 		return
 	}
 
+	ctx := routingContext(c)
+	if input.CompletedWaypoints != nil {
+		count := strconv.FormatInt(int64(*input.CompletedWaypoints), 10)
+		ctx = metadata.AppendToOutgoingContext(ctx, "x-route-completed-waypoints", count)
+	}
+
 	response, err := h.client.RecalculateRoute(
-		routingContext(c),
+		ctx,
 		&routingv1.RecalculateRouteRequest{
 			Id:              input.ID,
 			CurrentPosition: routingPoint(input.CurrentPosition),
@@ -170,12 +178,12 @@ func (h *RoutingHandler) SetRouteStatus(c *gin.Context) {
 	routingResponse(c, http.StatusOK, err, response)
 }
 
-// ListRoutes сохраняет необязательные фильтры заявки, бригады и статуса из JSON
+// ListRoutes сохраняет необязательные фильтры заявки, бригады и статуса из строки запроса
 // и передаёт пагинацию сервису; при успехе возвращает HTTP 200 с его ответом.
 func (h *RoutingHandler) ListRoutes(c *gin.Context) {
 	var input models.ListRoutingRoutesRequest
 
-	if !bindJSON(c, &input) {
+	if !bindQuery(c, &input) {
 		return
 	}
 

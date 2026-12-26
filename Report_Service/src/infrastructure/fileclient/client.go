@@ -43,86 +43,104 @@ func New(api filev1.FileServiceClient, internal string, linkToken ...string) *Cl
 	}
 }
 
-func (c *Client) Upload(ctx context.Context, reportID, owner uuid.UUID, roles []string, a models.Artifact) (uuid.UUID, error) {
-	return c.UploadForResource(ctx, "report", reportID, owner, roles, a)
+// Upload сохраняет и привязывает отдельный аналитический отчёт.
+func (c *Client) Upload(ctx context.Context, reportID, owner uuid.UUID, roles []string, artifact models.Artifact) (uuid.UUID, error) {
+	file, err := c.uploadArtifact(ctx, owner, roles, artifact)
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	_, err = c.api.LinkFile(c.linkContext(ctx), &filev1.LinkFileRequest{
+		FileId:       file.String(),
+		ResourceType: "report",
+		ResourceId:   reportID.String(),
+		ActorUserId:  owner.String(),
+		ActorRoles:   roles,
+	})
+	return file, err
 }
 
-func (c *Client) UploadForResource(ctx context.Context, resourceType string, resourceID, owner uuid.UUID, roles []string, a models.Artifact) (uuid.UUID, error) {
-	sum := sha256.Sum256(a.Data)
+// UploadWorkReport сначала загружает PDF, затем закрепляет сразу весь набор.
+// Старый File Service не знает work_report_bundle и отклонит запрос без частичной привязки.
+func (c *Client) UploadWorkReport(ctx context.Context, reportID, owner uuid.UUID, roles []string, attachments []uuid.UUID, artifact models.Artifact) (uuid.UUID, error) {
+	file, err := c.uploadArtifact(ctx, owner, roles, artifact)
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	ctx = c.linkContext(ctx)
+	md, _ := metadata.FromOutgoingContext(ctx)
+	values := make([]string, 0, len(attachments))
+	for _, id := range attachments {
+		values = append(values, id.String())
+	}
+
+	md.Set("x-work-report-attachment-id", values...)
+	ctx = metadata.NewOutgoingContext(ctx, md)
+	_, err = c.api.LinkFile(ctx, &filev1.LinkFileRequest{
+		FileId:       file.String(),
+		ResourceType: "work_report_bundle",
+		ResourceId:   reportID.String(),
+		ActorUserId:  owner.String(),
+		ActorRoles:   roles,
+	})
+	return file, err
+}
+
+// uploadArtifact подтверждает содержимое в хранилище, пока документ ещё не привязан.
+func (c *Client) uploadArtifact(ctx context.Context, owner uuid.UUID, roles []string, artifact models.Artifact) (uuid.UUID, error) {
+	sum := sha256.Sum256(artifact.Data)
 	checksum := base64.StdEncoding.EncodeToString(sum[:])
-	created, e := c.api.CreateUpload(ctx, &filev1.CreateUploadRequest{
+	created, err := c.api.CreateUpload(ctx, &filev1.CreateUploadRequest{
 		OwnerUserId: owner.String(),
-		Name:        a.Name,
-		ContentType: a.ContentType,
-		Size:        int64(len(a.Data)),
+		Name:        artifact.Name,
+		ContentType: artifact.ContentType,
+		Size:        int64(len(artifact.Data)),
 		Checksum:    checksum,
 	})
-
-	if e != nil {
-		return uuid.Nil, e
+	if err != nil {
+		return uuid.Nil, err
 	}
 
-	original, e := url.Parse(created.UploadUrl)
-
-	if e != nil {
-		return uuid.Nil, e
+	file, err := uuid.Parse(created.GetFile().GetId())
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("invalid artifact file ID: %w", err)
 	}
 
-	target := c.internalURL(created.UploadUrl)
-	req, e := http.NewRequestWithContext(ctx, http.MethodPut, target, bytes.NewReader(a.Data))
-
-	if e != nil {
-		return uuid.Nil, e
+	original, err := url.Parse(created.GetUploadUrl())
+	if err != nil {
+		return uuid.Nil, err
 	}
 
-	req.Header.Set("Content-Type", a.ContentType)
+	target := c.internalURL(created.GetUploadUrl())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, bytes.NewReader(artifact.Data))
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	req.Header.Set("Content-Type", artifact.ContentType)
 	req.Header.Set("x-amz-checksum-sha256", checksum)
 	req.Host = original.Host
-
-	resp, e := c.http.Do(req)
-
-	if e != nil {
-		return uuid.Nil, e
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return uuid.Nil, err
 	}
 
-	defer func() { _ = resp.Body.Close() }() // Best effort cleanup after the operation.
+	_ = resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		return uuid.Nil, fmt.Errorf("file upload returned %s", resp.Status)
 	}
 
-	id, e := uuid.Parse(created.File.Id)
-
-	if e != nil {
-		return uuid.Nil, e
-	}
-
-	if _, e = c.api.ConfirmUpload(ctx, &filev1.ConfirmUploadRequest{
-		FileId:      id.String(),
+	_, err = c.api.ConfirmUpload(ctx, &filev1.ConfirmUploadRequest{
+		FileId:      file.String(),
 		ActorUserId: owner.String(),
 		ActorRoles:  roles,
-	}); e != nil {
-		return uuid.Nil, e
+	})
+	if err != nil {
+		return uuid.Nil, err
 	}
 
-	_, e = c.api.LinkFile(c.linkContext(ctx), &filev1.LinkFileRequest{
-		FileId:       id.String(),
-		ResourceType: resourceType,
-		ResourceId:   resourceID.String(),
-		ActorUserId:  owner.String(),
-		ActorRoles:   roles,
-	})
-	return id, e
-}
-
-func (c *Client) LinkExisting(ctx context.Context, fileID, resourceID, actor uuid.UUID, roles []string) error {
-	_, err := c.api.LinkFile(c.linkContext(ctx), &filev1.LinkFileRequest{
-		FileId:       fileID.String(),
-		ResourceType: "work_report",
-		ResourceId:   resourceID.String(),
-		ActorUserId:  actor.String(),
-		ActorRoles:   roles,
-	})
-	return err
+	return file, nil
 }
 
 func (c *Client) linkContext(ctx context.Context) context.Context {
@@ -132,7 +150,9 @@ func (c *Client) linkContext(ctx context.Context) context.Context {
 	return metadata.NewOutgoingContext(ctx, md)
 }
 
-func (c *Client) Delete(ctx context.Context, fileID, actor uuid.UUID, roles []string) error {
+// CompensateWorkReport удаляет файл только в области конкретной саги акта.
+func (c *Client) CompensateWorkReport(ctx context.Context, reportID, fileID, actor uuid.UUID, roles []string) error {
+	ctx = metadata.AppendToOutgoingContext(c.linkContext(ctx), "x-compensate-work-report-id", reportID.String())
 	_, err := c.api.DeleteFile(ctx, &filev1.DeleteFileRequest{
 		FileId:      fileID.String(),
 		ActorUserId: actor.String(),
@@ -161,7 +181,11 @@ func (c *Client) DownloadImages(ctx context.Context, ids []uuid.UUID, actor uuid
 
 		file := item.GetFile()
 
-		if file == nil || !strings.HasPrefix(strings.ToLower(file.GetContentType()), "image/") {
+		if file == nil {
+			return nil, fmt.Errorf("attachment %s has no metadata", id)
+		}
+
+		if !strings.HasPrefix(strings.ToLower(file.GetContentType()), "image/") {
 			continue
 		}
 
@@ -182,7 +206,8 @@ func (c *Client) DownloadImages(ctx context.Context, ids []uuid.UUID, actor uuid
 			return nil, err
 		}
 
-		data, readErr := io.ReadAll(io.LimitReader(response.Body, 20<<20))
+		const maxPhotoBytes = 25 << 20 // Такой же предельный размер, как в File Service.
+		data, readErr := io.ReadAll(io.LimitReader(response.Body, maxPhotoBytes+1))
 		closeErr := response.Body.Close()
 
 		if readErr != nil {
@@ -190,6 +215,10 @@ func (c *Client) DownloadImages(ctx context.Context, ids []uuid.UUID, actor uuid
 		}
 		if closeErr != nil {
 			return nil, closeErr
+		}
+
+		if len(data) > maxPhotoBytes {
+			return nil, fmt.Errorf("photo %s exceeds %d bytes", file.GetName(), maxPhotoBytes)
 		}
 
 		if response.StatusCode/100 != 2 {

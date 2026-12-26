@@ -53,6 +53,18 @@ func (r *RouteRepo) CreateRoute(
 
 	defer tx.Rollback(ctx)
 
+	if err := LockTicketLifecycle(ctx, tx, route.TicketID); err != nil {
+		return nil, err
+	}
+
+	closed, err := hasFinalEvent(ctx, tx, route.TicketID)
+	if err != nil {
+		return nil, err
+	}
+	if closed {
+		return nil, fmt.Errorf("%w: ticket already closed", models.ErrConflict)
+	}
+
 	if err = writeRoute(ctx, tx, route); err != nil {
 		var databaseError *pgconn.PgError
 
@@ -64,7 +76,7 @@ func (r *RouteRepo) CreateRoute(
 				return nil, lookupErr
 			}
 
-			if existing.BrigadeID != route.BrigadeID {
+			if existing.BrigadeID != route.BrigadeID || existing.Destination != route.Destination {
 				return nil, models.ErrConflict
 			}
 
@@ -145,8 +157,7 @@ func (r *RouteRepo) GetOpenRouteByTicket(ctx context.Context, ticketID string) (
 }
 
 // UpdateCalculation транзакционно заменяет начало, расчёт, ревизию и время обновления
-// маршрута значениями route, затем записывает событие перерасчёта.
-// Отсутствие даёт ErrNotFound; статус и предыдущее значение ревизии не проверяет.
+// маршрута и цель из актуального Ticket. Проверяет предыдущую ревизию и открытый статус.
 func (r *RouteRepo) UpdateCalculation(
 	ctx context.Context,
 	route *models.Route,
@@ -171,13 +182,19 @@ func (r *RouteRepo) UpdateCalculation(
 
 	defer tx.Rollback(ctx)
 
+	destination, err := json.Marshal(route.Destination)
+	if err != nil {
+		return nil, fmt.Errorf("repository: encode destination: %w", err)
+	}
+
 	const query = `UPDATE routes
  SET
+  destination = $6,
   origin = $2,
   calculation = $3,
   revision = $4,
   updated_at = $5
- WHERE id = $1
+ WHERE id = $1 AND revision = $4::integer - 1 AND status IN ('PLANNED', 'ACTIVE')
  RETURNING
   id,
   ticket_id,
@@ -201,11 +218,12 @@ func (r *RouteRepo) UpdateCalculation(
 			calculation,
 			route.Revision,
 			route.UpdatedAt,
+			destination,
 		),
 	)
 
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, models.ErrNotFound
+		return nil, fmt.Errorf("%w: route closed or concurrently recalculated", models.ErrConflict)
 	}
 
 	if err != nil {

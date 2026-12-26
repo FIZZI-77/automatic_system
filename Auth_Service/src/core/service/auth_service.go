@@ -61,7 +61,7 @@ func NewAuthServiceStruct(
 
 // Register проверяет данные, сохраняет пользователя с bcrypt-хешем пароля и создаёт профиль.
 // При определённом окончательном отказе создания профиля компенсирует новую регистрацию;
-// повтор с ключом идемпотентности использует сохранённый результат. Отправляет подтверждение почты.
+// повтор с ключом идемпотентности использует сохранённый результат. Письмо запрашивает SendVerification.
 func (a *AuthServiceStruct) Register(ctx context.Context, in models.RegisterInput) (*models.RegisterResult, error) {
 	logger := a.logger.With(pkg.RequestIDField(ctx))
 
@@ -888,53 +888,9 @@ func (a *AuthServiceStruct) SendVerification(ctx context.Context, in models.Send
 			return nil, uuid.Nil, fmt.Errorf("jwt: SendVerificationEmail(): %w", models.ErrEmailAlreadyVerified)
 		}
 
-		err = a.repo.RevokeUnusedTokensByUserIDAndType(ctx, user.ID, models.TokenTypeEmailVerification)
-
+		expiresAt, err := a.deliverOneTimeLink(ctx, user, models.TokenTypeEmailVerification, verifyEmailTTL, a.mailService.SendVerificationEmail)
 		if err != nil {
-			logger.Error("failed to revoke unused tokens",
-				zap.String("user_id", in.UserID.String()),
-				zap.Error(err),
-			)
-			return nil, uuid.Nil, fmt.Errorf("jwt: SendVerificationEmail(): cant revoke old verification tokens: %w", err)
-		}
-
-		rawToken, hashToken, err := a.generateOpaqueToken(ctx)
-
-		if err != nil {
-			logger.Error("failed to generate opaque token",
-				zap.String("user_id", in.UserID.String()),
-				zap.Error(err),
-			)
-			return nil, uuid.Nil, fmt.Errorf("jwt: SendVerificationEmail(): cant generate token: %w", err)
-		}
-
-		expiresAt := time.Now().Add(verifyEmailTTL)
-
-		token := &models.OneTimeToken{
-			UserID:    user.ID,
-			TokenHash: hashToken,
-			Type:      models.TokenTypeEmailVerification,
-			ExpiresAt: expiresAt,
-		}
-
-		err = a.repo.CreateOneTimeToken(ctx, token)
-
-		if err != nil {
-			logger.Error("failed to save opaque token",
-				zap.String("user_id", in.UserID.String()),
-				zap.Error(err),
-			)
-			return nil, uuid.Nil, fmt.Errorf("jwt: SendVerificationEmail(): cant create verification token: %w", err)
-		}
-
-		err = a.mailService.SendVerificationEmail(ctx, user.Email, rawToken)
-
-		if err != nil {
-			logger.Error("failed to send verification email",
-				zap.String("user_id", in.UserID.String()),
-				zap.Error(err),
-			)
-			return nil, uuid.Nil, fmt.Errorf("jwt: SendVerificationEmail(): cant send email: %w", err)
+			return nil, uuid.Nil, fmt.Errorf("send verification link: %w", err)
 		}
 
 		logger.Info("send verification email successfully",
@@ -1066,49 +1022,9 @@ func (a *AuthServiceStruct) RequestPasswordReset(ctx context.Context, in models.
 			}, uuid.Nil, nil
 		}
 
-		err = a.repo.RevokeUnusedTokensByUserIDAndType(ctx, user.ID, models.TokenTypePasswordReset)
-
+		expiresAt, err := a.deliverOneTimeLink(ctx, user, models.TokenTypePasswordReset, resetPasswordTTL, a.mailService.SendPasswordResetEmail)
 		if err != nil {
-			logger.Error("failed to revoke unused tokens",
-				zap.Error(err),
-			)
-			return nil, uuid.Nil, fmt.Errorf("jwt: RequestPasswordReset(): cant revoke old reset tokens: %w", err)
-		}
-
-		rawToken, hashToken, err := a.generateOpaqueToken(ctx)
-
-		if err != nil {
-			logger.Error("failed to generate opaque token",
-				zap.Error(err),
-			)
-			return nil, uuid.Nil, fmt.Errorf("jwt: RequestPasswordReset(): cant generate token: %w", err)
-		}
-
-		expiresAt := time.Now().Add(resetPasswordTTL)
-
-		token := &models.OneTimeToken{
-			UserID:    user.ID,
-			TokenHash: hashToken,
-			Type:      models.TokenTypePasswordReset,
-			ExpiresAt: expiresAt,
-		}
-
-		err = a.repo.CreateOneTimeToken(ctx, token)
-
-		if err != nil {
-			logger.Error("failed to save opaque token",
-				zap.Error(err),
-			)
-			return nil, uuid.Nil, fmt.Errorf("jwt: RequestPasswordReset(): cant create reset token: %w", err)
-		}
-
-		err = a.mailService.SendPasswordResetEmail(ctx, user.Email, rawToken)
-
-		if err != nil {
-			logger.Error("failed to send reset password",
-				zap.Error(err),
-			)
-			return nil, uuid.Nil, fmt.Errorf("jwt: RequestPasswordReset(): cant send reset email: %w", err)
+			return nil, uuid.Nil, fmt.Errorf("send password reset link: %w", err)
 		}
 
 		logger.Info("reset email successfully",
@@ -1304,4 +1220,41 @@ func (a *AuthServiceStruct) generateOpaqueToken(ctx context.Context) (raw string
 	logger.Info("generate opaque token successfully")
 
 	return raw, hash, nil
+}
+
+// deliverOneTimeLink меняет ссылку только после принятия письма SMTP. Сбой отправки
+// или фиксации не отзывает старую ссылку; подтверждение SMTP не обещает доставки в ящик.
+func (a *AuthServiceStruct) deliverOneTimeLink(
+	ctx context.Context,
+	user *models.User,
+	kind models.TokenType,
+	lifetime time.Duration,
+	send func(context.Context, string, string) error,
+) (time.Time, error) {
+	raw, digest, err := a.generateOpaqueToken(ctx)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("generate link: %w", err)
+	}
+
+	if err := send(ctx, user.Email, raw); err != nil {
+		return time.Time{}, fmt.Errorf("submit email: %w", err)
+	}
+
+	expiresAt := time.Now().Add(lifetime)
+	token := &models.OneTimeToken{
+		UserID:    user.ID,
+		TokenHash: digest,
+		Type:      kind,
+		ExpiresAt: expiresAt,
+	}
+
+	// После принятия письма отмена HTTP-запроса не должна сама сделать ссылку непригодной.
+	activateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	if err := a.repo.ReplaceDeliveredToken(activateCtx, token); err != nil {
+		return time.Time{}, fmt.Errorf("activate delivered link: %w", err)
+	}
+
+	return expiresAt, nil
 }

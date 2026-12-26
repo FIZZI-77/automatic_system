@@ -49,7 +49,7 @@ func (bh *BrigadeHandler) CreateBrigade(c *gin.Context) {
 func (bh *BrigadeHandler) GetBrigadeByID(c *gin.Context) {
 	var req models.GetBrigadeByIDRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -67,7 +67,7 @@ func (bh *BrigadeHandler) GetBrigadeByID(c *gin.Context) {
 func (bh *BrigadeHandler) ListBrigades(c *gin.Context) {
 	var req models.ListBrigadesRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -184,7 +184,7 @@ func (bh *BrigadeHandler) SetBrigadeStatus(c *gin.Context) {
 func (bh *BrigadeHandler) GetBrigadeStatusHistory(c *gin.Context) {
 	var req models.BrigadePageRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -233,7 +233,7 @@ func (bh *BrigadeHandler) AddBrigadeMember(c *gin.Context) {
 func (bh *BrigadeHandler) RemoveBrigadeMember(c *gin.Context) {
 	var req models.BrigadeMemberMutationRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -303,7 +303,7 @@ func (bh *BrigadeHandler) SetBrigadeMemberAvailability(c *gin.Context) {
 func (bh *BrigadeHandler) ListBrigadeMembers(c *gin.Context) {
 	var req models.ListBrigadeMembersRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -341,7 +341,7 @@ func (bh *BrigadeHandler) ListBrigadeMembers(c *gin.Context) {
 func (bh *BrigadeHandler) GetBrigadeMemberHistory(c *gin.Context) {
 	var req models.BrigadeMemberHistoryRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -367,7 +367,7 @@ func (bh *BrigadeHandler) GetBrigadeMemberHistory(c *gin.Context) {
 func (bh *BrigadeHandler) GetBrigadeMemberStatusHistory(c *gin.Context) {
 	var req models.BrigadeMemberHistoryRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -393,7 +393,7 @@ func (bh *BrigadeHandler) GetBrigadeMemberStatusHistory(c *gin.Context) {
 func (bh *BrigadeHandler) GetBrigadeByUserID(c *gin.Context) {
 	var req models.GetBrigadeByUserIDRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -481,7 +481,7 @@ func (bh *BrigadeHandler) DeactivateSkill(c *gin.Context) {
 func (bh *BrigadeHandler) ListSkills(c *gin.Context) {
 	var req models.ListSkillsRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -528,7 +528,7 @@ func (bh *BrigadeHandler) AddBrigadeSkill(c *gin.Context) {
 func (bh *BrigadeHandler) RemoveBrigadeSkill(c *gin.Context) {
 	var req models.BrigadeSkillRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -549,7 +549,7 @@ func (bh *BrigadeHandler) RemoveBrigadeSkill(c *gin.Context) {
 func (bh *BrigadeHandler) ListBrigadeSkills(c *gin.Context) {
 	var req models.ListBrigadeSkillsRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -591,7 +591,7 @@ func (bh *BrigadeHandler) SetBrigadeSchedule(c *gin.Context) {
 func (bh *BrigadeHandler) ListBrigadeSchedule(c *gin.Context) {
 	var req models.ListBrigadeScheduleRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -660,7 +660,7 @@ func (bh *BrigadeHandler) UpdateBrigadeZone(c *gin.Context) {
 func (bh *BrigadeHandler) DeleteBrigadeZone(c *gin.Context) {
 	var req models.IDRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -678,7 +678,7 @@ func (bh *BrigadeHandler) DeleteBrigadeZone(c *gin.Context) {
 func (bh *BrigadeHandler) ListBrigadeZones(c *gin.Context) {
 	var req models.ListBrigadeZonesRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -699,7 +699,7 @@ func (bh *BrigadeHandler) ListBrigadeZones(c *gin.Context) {
 func (bh *BrigadeHandler) CheckBrigadeCoversPoint(c *gin.Context) {
 	var req models.CheckBrigadeCoversPointRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -724,7 +724,7 @@ func (bh *BrigadeHandler) CheckBrigadeCoversPoint(c *gin.Context) {
 func (bh *BrigadeHandler) FindBrigadesByPoint(c *gin.Context) {
 	var req models.FindBrigadesByPointRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -754,7 +754,7 @@ func (bh *BrigadeHandler) FindBrigadesByPoint(c *gin.Context) {
 func (bh *BrigadeHandler) GetAvailableBrigades(c *gin.Context) {
 	var req models.GetAvailableBrigadesRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -783,7 +783,7 @@ func (bh *BrigadeHandler) GetAvailableBrigades(c *gin.Context) {
 func (bh *BrigadeHandler) CheckBrigadeCanHandleTicket(c *gin.Context) {
 	var req models.CheckBrigadeCanHandleTicketRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 

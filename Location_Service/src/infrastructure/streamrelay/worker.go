@@ -165,6 +165,10 @@ func (w *Worker) publish(ctx context.Context, message redis.XMessage) error {
 	}
 
 	payloadFields := map[string]any{"brigade_id": brigadeID}
+	if err := copyMeasurementSource(message, payloadFields); err != nil {
+		return err
+	}
+
 	switch eventType {
 	case "BrigadeSignalLost":
 		payloadFields["from"] = field(message, "from_status")
@@ -216,6 +220,22 @@ func (w *Worker) publish(ctx context.Context, message redis.XMessage) error {
 		return fmt.Errorf("publish stream event %s: %w", message.ID, err)
 	}
 
+	return nil
+}
+
+// copyMeasurementSource сохраняет три состояния источника: реальная точка, симуляция и неизвестное наследие.
+func copyMeasurementSource(message redis.XMessage, payload map[string]any) error {
+	raw := field(message, "simulated")
+	if raw == "" {
+		return nil
+	}
+
+	simulated, err := strconv.ParseBool(raw)
+	if err != nil {
+		return fmt.Errorf("invalid simulated flag: %w", err)
+	}
+
+	payload["simulated"] = simulated
 	return nil
 }
 

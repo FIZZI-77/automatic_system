@@ -197,7 +197,14 @@ func (r *Repository) Dispatch(ctx context.Context, e models.Event, recipients []
 			Email:  true,
 		}
 
-		_ = tx.QueryRow(ctx, `SELECT in_app_enabled,push_enabled,email_enabled,sms_enabled,email,phone FROM notification_preferences WHERE user_id=$1`, user).Scan(&pref.InApp, &pref.Push, &pref.Email, &pref.SMS, &pref.EmailAddress, &pref.Phone)
+		// Для SMS нет провайдера: историческая настройка не должна создавать доставку.
+		err = tx.QueryRow(ctx, `SELECT in_app_enabled,push_enabled,email_enabled,email
+			FROM notification_preferences WHERE user_id=$1`, user).
+			Scan(&pref.InApp, &pref.Push, &pref.Email, &pref.EmailAddress)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+
 		title, body := renderTemplate(ctx, tx, e.Type, "IN_APP", e.Payload)
 		v := &models.Notification{
 			EventID:   e.ID,
@@ -227,11 +234,6 @@ func (r *Repository) Dispatch(ctx context.Context, e models.Event, recipients []
 		if err == nil && pref.Email && pref.EmailAddress != nil {
 			emailTitle, emailBody := renderTemplate(ctx, tx, e.Type, "EMAIL", e.Payload)
 			_, err = tx.Exec(ctx, `INSERT INTO deliveries(notification_id,channel,recipient,title,body) VALUES($1,'EMAIL',$2,$3,$4) ON CONFLICT DO NOTHING`, v.ID, *pref.EmailAddress, emailTitle, emailBody)
-		}
-
-		if err == nil && pref.SMS && pref.Phone != nil {
-			smsTitle, smsBody := renderTemplate(ctx, tx, e.Type, "SMS", e.Payload)
-			_, err = tx.Exec(ctx, `INSERT INTO deliveries(notification_id,channel,recipient,title,body) VALUES($1,'SMS',$2,$3,$4) ON CONFLICT DO NOTHING`, v.ID, *pref.Phone, smsTitle, smsBody)
 		}
 
 		if err == nil && pref.Push {
@@ -275,6 +277,18 @@ func renderTemplate(ctx context.Context, tx pgx.Tx, event, channel string, data 
 // assigned_user_id и сохранённого автора заявки. Для tickets.events.v1 обновляет
 // снимок получателей заявки; ошибки чтения снимка игнорирует, порядок результата не задан.
 func (r *Repository) ResolveRecipients(ctx context.Context, e models.Event) ([]uuid.UUID, error) {
+	// Результат служебного акта относится к инициатору. Не добавляем автора
+	// обращения из снимка заявки: он не является получателем служебного документа.
+	if isWorkReportResult(e.Type) {
+		id, err := uuid.Parse(stringValue(e.Payload, "requested_by"))
+		if err != nil || id == uuid.Nil {
+			// Старые события об ошибке не содержали адреса. Не угадываем его.
+			return nil, nil
+		}
+
+		return []uuid.UUID{id}, nil
+	}
+
 	unique := map[uuid.UUID]struct{}{}
 	for _, key := range []string{"user_id", "owner_user_id", "assigned_user_id"} {
 
@@ -318,6 +332,12 @@ func (r *Repository) ResolveRecipients(ctx context.Context, e models.Event) ([]u
 	}
 
 	return out, nil
+}
+
+// isWorkReportResult отличает результат акта от событий для заявителя.
+func isWorkReportResult(eventType string) bool {
+	return eventType == "ticket.completion_report.generated.v1" ||
+		eventType == "ticket.completion_report.failed.v1"
 }
 
 // stringValue возвращает первое непустое строковое поле в порядке keys либо пустую строку.
@@ -444,11 +464,11 @@ func truncate(v string, n int) string {
 	return v
 }
 
-// safeData создаёт карту только строковых полей ticket_id, ticket_sla_id,
+// safeData создаёт карту только строковых полей ticket_id, work_report_id, ticket_sla_id,
 // department_id, status и event_type из v, исключая остальные данные события.
 func safeData(v map[string]any) map[string]string {
 	out := map[string]string{}
-	for _, k := range []string{"ticket_id", "ticket_sla_id", "department_id", "status", "event_type"} {
+	for _, k := range []string{"ticket_id", "work_report_id", "ticket_sla_id", "department_id", "status", "event_type"} {
 
 		if s, ok := v[k].(string); ok {
 			out[k] = s

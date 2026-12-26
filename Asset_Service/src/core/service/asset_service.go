@@ -198,7 +198,7 @@ func (s *AssetServiceStruct) Due(c context.Context, d *uuid.UUID, t time.Time, l
 	return s.repo.DuePlans(c, d, t, l, o)
 }
 
-// Prediction возвращает последний сохранённый риск объекта, а при его отсутствии
+// Prediction возвращает свежий риск по текущим фактам, а при промахе кэша
 // рассчитывает и сохраняет новый на текущее UTC-время.
 func (s *AssetServiceStruct) Prediction(c context.Context, id uuid.UUID) (*models.Prediction, error) {
 	p, e := s.repo.GetPrediction(c, id)
@@ -239,8 +239,8 @@ func (s *AssetServiceStruct) Recalculate(c context.Context, d *uuid.UUID, p bool
 
 // calculate вычисляет и сохраняет риск по фиксированной формуле критичности,
 // возраста, инцидентов, просрочки осмотра и последней оценки состояния.
-// Балл ограничивает 0–100, уровни задаёт порогами 35/60/75; вероятность в процентах
-// получает как 100·(1−exp(−балл/55)) с округлением до десятых.
+// Балл ограничивает 0–100, уровни задаёт порогами 35/60/75. Поле Probability для
+// совместимости содержит преобразование балла, а не калиброванную вероятность.
 func (s *AssetServiceStruct) calculate(c context.Context, id uuid.UUID, now time.Time) (*models.Prediction, error) {
 	f, e := s.repo.RiskFacts(c, id, now)
 
@@ -298,21 +298,22 @@ func (s *AssetServiceStruct) calculate(c context.Context, id uuid.UUID, now time
 		action = "shorten inspection interval"
 	}
 	p := models.Prediction{
-		AssetID:      id,
-		Score:        score,
-		Probability:  math.Round((1-math.Exp(-score/55))*1000) / 10,
-		Level:        level,
-		Factors:      factors,
-		Action:       action,
-		CalculatedAt: now,
+		AssetID:       id,
+		FactsRevision: f.Revision,
+		Score:         score,
+		Probability:   math.Round((1-math.Exp(-score/55))*1000) / 10,
+		Level:         level,
+		Factors:       factors,
+		Action:        action,
+		CalculatedAt:  now,
 	}
-	e = s.repo.SavePrediction(c, p)
-
-	if e == nil {
-		s.logger().Info("asset risk calculated", zap.String("asset_id", id.String()), zap.Float64("score", score), zap.String("level", string(level)))
+	if err := s.repo.SavePrediction(c, p); err != nil {
+		return nil, err
 	}
 
-	return &p, e
+	s.logger().Info("asset risk calculated", zap.String("asset_id", id.String()),
+		zap.Float64("score", score), zap.String("level", string(level)))
+	return &p, nil
 }
 
 // logger возвращает настроенный журнал либо журнал без вывода при nil log.

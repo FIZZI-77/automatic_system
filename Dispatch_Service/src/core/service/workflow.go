@@ -16,6 +16,7 @@ import (
 	ticketv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/ticket/v1"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -47,27 +48,80 @@ func (s *Service) Preview(ctx context.Context, in *models.RecommendInput) ([]mod
 		return nil, err
 	}
 
-	available, err := s.deps.Brigades.GetAvailableBrigades(ctx, &brigadev1.GetAvailableBrigadesRequest{
-		DepartmentId:     ticket.GetDepartmentId(),
-		Longitude:        &ticket.Longitude,
-		Latitude:         &ticket.Latitude,
-		RequiredSkillIds: uuidStrings(in.RequiredSkillIDs),
-		Limit:            max(in.Limit*3, 20),
-	})
+	return s.previewPages(ctx, ticket, in.RequiredSkillIDs, in.Limit)
+}
 
-	if err != nil {
-		return nil, fmt.Errorf("get available brigades: %w", err)
+// previewPages учитывает все доступные бригады, а не только первую страницу без GPS.
+// В памяти остаются лидеры; расстояние и дорожное ETA не смешиваются в одном ранжировании.
+func (s *Service) previewPages(ctx context.Context, ticket *ticketv1.Ticket, skills []uuid.UUID, limit int32) ([]models.Candidate, error) {
+	pageSize := min(max(limit*3, 20), 100)
+	var offset int32
+	var total int64
+	var best, byDistance []models.Candidate
+	degraded := false
+
+	for {
+		page, err := s.deps.Brigades.GetAvailableBrigades(ctx, &brigadev1.GetAvailableBrigadesRequest{
+			DepartmentId:     ticket.GetDepartmentId(),
+			Longitude:        &ticket.Longitude,
+			Latitude:         &ticket.Latitude,
+			RequiredSkillIds: uuidStrings(skills),
+			Limit:            pageSize,
+			Offset:           offset,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("get available brigades: %w", err)
+		}
+
+		brigades := page.GetBrigades()
+		if len(brigades) == 0 {
+			break
+		}
+		if offset == 0 {
+			total = page.GetTotal()
+		}
+
+		ids := make([]string, 0, len(brigades))
+		for _, brigade := range brigades {
+			ids = append(ids, brigade.GetId())
+		}
+
+		points, err := s.candidateLocations(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		if len(points) > 0 {
+			near := distanceCandidates(points, ticket.GetLatitude(), ticket.GetLongitude(), limit)
+			byDistance = mergeCandidatePage(byDistance, near, limit)
+
+			if !degraded {
+				ranked, err := s.rankPage(ctx, points, ticket, limit)
+				if err != nil {
+					if ctx.Err() != nil || !grpcbreaker.IsAvailabilityError(err) {
+						return nil, fmt.Errorf("rank candidates: %w", err)
+					}
+					s.log.Warn("routing unavailable; rank all candidates by distance", zap.Error(err))
+					degraded = true
+				} else {
+					best = mergeCandidatePage(best, ranked, limit)
+				}
+			}
+		}
+
+		offset += int32(len(brigades))
+		if len(brigades) < int(pageSize) || int64(offset) >= total {
+			break
+		}
 	}
 
-	ids := make([]string, 0, len(available.GetBrigades()))
-	for _, brigade := range available.GetBrigades() {
-		ids = append(ids, brigade.GetId())
+	if degraded {
+		return byDistance, nil
 	}
+	return best, nil
+}
 
-	if len(ids) == 0 {
-		return []models.Candidate{}, nil
-	}
-
+// candidateLocations оставляет только бригады, у которых Location вернул свежую позицию.
+func (s *Service) candidateLocations(ctx context.Context, ids []string) ([]*routingv1.Candidate, error) {
 	locations, err := s.deps.Location.GetCurrentLocations(ctx, &locationv1.GetCurrentLocationsRequest{
 		BrigadeIds: ids,
 		AllowStale: false,
@@ -94,10 +148,11 @@ func (s *Service) Preview(ctx context.Context, in *models.RecommendInput) ([]mod
 		})
 	}
 
-	if len(candidates) == 0 {
-		return []models.Candidate{}, nil
-	}
+	return candidates, nil
+}
 
+// rankPage ограничивает размер матрицы одной страницей Brigade.
+func (s *Service) rankPage(ctx context.Context, candidates []*routingv1.Candidate, ticket *ticketv1.Ticket, limit int32) ([]models.Candidate, error) {
 	ranked, err := s.deps.Routing.RankCandidates(ctx, &routingv1.RankCandidatesRequest{
 		Destination: &routingv1.Point{
 			Latitude:  ticket.GetLatitude(),
@@ -107,15 +162,11 @@ func (s *Service) Preview(ctx context.Context, in *models.RecommendInput) ([]mod
 		Options: &routingv1.RouteOptions{
 			TravelMode: routingv1.TravelMode_TRAVEL_MODE_AUTO,
 		},
-		Limit: in.Limit,
+		Limit: limit,
 	})
 
 	if err != nil {
-		if ctx.Err() != nil || !grpcbreaker.IsAvailabilityError(err) {
-			return nil, fmt.Errorf("rank candidates: %w", err)
-		}
-		s.log.Warn("routing unavailable; rank candidates by straight-line distance", zap.Error(err))
-		return distanceCandidates(candidates, ticket.GetLatitude(), ticket.GetLongitude(), in.Limit), nil
+		return nil, err
 	}
 
 	result := make([]models.Candidate, 0, len(ranked.GetCandidates()))
@@ -195,7 +246,13 @@ func (s *Service) Reserve(ctx context.Context, in *models.ReserveInput) (*models
 	}
 	defer s.unlockOperation(op.ID, releaseLock)
 
-	return s.reserveExisting(ctx, op, in.BrigadeID, in.RequiredSkillIDs, in.RequestedBy)
+	current, reserveErr := s.reserveExisting(ctx, op, in.BrigadeID, in.RequiredSkillIDs, in.RequestedBy)
+	if reserveErr != nil && current != nil && current.Status == models.StatusPending {
+		_, err := s.repo.SetFailed(ctx, current.ID, "RESERVATION", "BRIGADE_RESERVATION_FAILED", reserveErr.Error(), current.Version)
+		return nil, errors.Join(reserveErr, err)
+	}
+
+	return current, reserveErr
 }
 
 // AutoDispatch создаёт или возобновляет автоматическое назначение бригады на заявку.
@@ -331,6 +388,16 @@ func (s *Service) resumeAutomatic(ctx context.Context, op *models.Operation, in 
 		reserved, reserveErr := s.reserveExisting(ctx, op, candidate.BrigadeID, in.RequiredSkillIDs, in.RequestedBy)
 
 		if reserveErr != nil {
+			// Только подтверждённый отказ оставляет безопасную PENDING-версию.
+			if reserved == nil || reserved.Status != models.StatusPending || !candidateMayBeSkipped(reserveErr) {
+				if reserved != nil && reserved.Status == models.StatusPending {
+					_, err := s.repo.SetFailed(ctx, reserved.ID, "RESERVATION", "RESERVATION_FAILED", reserveErr.Error(), reserved.Version)
+					return nil, errors.Join(reserveErr, err)
+				}
+				return nil, reserveErr
+			}
+
+			op = reserved
 			lastErr = reserveErr
 			continue
 		}
@@ -392,6 +459,16 @@ func (s *Service) confirm(ctx context.Context, in *models.ConfirmInput) (*models
 	}
 	if op.Status != models.StatusReserved || op.Version != in.ExpectedVersion || op.BrigadeID == nil {
 		return nil, models.ErrConflict
+	}
+
+	if !time.Now().Before(op.ExpiresAt) {
+		return nil, fmt.Errorf("%w: reservation expired", models.ErrConflict)
+	}
+
+	if op.ReservationOwned {
+		if err := s.ensureBrigadeBusy(ctx, op, in.ConfirmedBy); err != nil {
+			return s.failAndRelease(ctx, op, err)
+		}
 	}
 
 	ticket, err := s.getNewTicket(ctx, op.TicketID)
@@ -611,7 +688,7 @@ func (s *Service) reserveExisting(ctx context.Context, op *models.Operation, bri
 	ticket, err := s.getNewTicket(ctx, op.TicketID)
 
 	if err != nil {
-		return nil, err
+		return op, err
 	}
 
 	check, err := s.deps.Brigades.CheckBrigadeCanHandleTicket(ctx, &brigadev1.CheckBrigadeCanHandleTicketRequest{
@@ -623,27 +700,33 @@ func (s *Service) reserveExisting(ctx context.Context, op *models.Operation, bri
 	})
 
 	if err != nil {
-		return nil, fmt.Errorf("check brigade: %w", err)
+		return op, fmt.Errorf("check brigade: %w", err)
 	}
 
 	if !check.GetCanHandle() {
-		return nil, fmt.Errorf("%w: brigade cannot handle ticket: %v", models.ErrConflict, check.GetReasons())
+		return op, fmt.Errorf("%w: brigade cannot handle ticket: %v", models.ErrConflict, check.GetReasons())
 	}
 
 	reserved, err := s.repo.SetReserved(ctx, op.ID, brigadeID, op.Version)
-
 	if err != nil {
+		if errors.Is(err, models.ErrConflict) {
+			return op, err
+		}
+		// Запись могла состояться. Не освобождаем неизвестный резерв и не ищем другой.
 		return nil, err
 	}
 
-	_, err = s.deps.Brigades.SetBrigadeStatus(reservationContext(ctx, reserved), &brigadev1.SetBrigadeStatusRequest{
-		BrigadeId:       brigadeID.String(),
-		Status:          brigadev1.BrigadeStatus_BRIGADE_STATUS_BUSY,
-		Reason:          "dispatch reservation: " + reserved.ID.String(),
-		ChangedByUserId: actor.String(),
-	})
+	err = s.ensureBrigadeBusy(ctx, reserved, actor)
 
 	if err != nil {
+		if op.Mode == models.ModeAutomatic && definiteBrigadeRefusal(err) {
+			pending, resetErr := s.repo.RejectCandidate(ctx, reserved.ID, brigadeID, reserved.Version)
+			if resetErr != nil {
+				return nil, errors.Join(err, resetErr)
+			}
+			return pending, fmt.Errorf("reserve brigade: %w", err)
+		}
+
 		failed, transitionErr := s.repo.SetFailed(ctx, reserved.ID, "RESERVATION", "BRIGADE_RESERVATION_FAILED", err.Error(), reserved.Version)
 		if transitionErr != nil {
 			return nil, errors.Join(fmt.Errorf("reserve brigade: %w", err), transitionErr)
@@ -655,10 +738,24 @@ func (s *Service) reserveExisting(ctx context.Context, op *models.Operation, bri
 	return reserved, nil
 }
 
+// ensureBrigadeBusy подтверждает внешний резерв тем же ID операции. Вызов идемпотентен
+// на стороне Brigade, в том числе после сбоя между записью RESERVED и первым RPC.
+func (s *Service) ensureBrigadeBusy(ctx context.Context, op *models.Operation, actor uuid.UUID) error {
+	_, err := s.deps.Brigades.SetBrigadeStatus(reservationContext(ctx, op), &brigadev1.SetBrigadeStatusRequest{
+		BrigadeId:       op.BrigadeID.String(),
+		Status:          brigadev1.BrigadeStatus_BRIGADE_STATUS_BUSY,
+		Reason:          "dispatch reservation: " + op.ID.String(),
+		ChangedByUserId: actor.String(),
+	})
+
+	return err
+}
+
 // getNewTicket получает заявку через Ticket Service и требует статус NEW.
 // Отсутствие заявки даёт ErrNotFound, другой статус — ErrConflict.
 func (s *Service) getNewTicket(ctx context.Context, id uuid.UUID) (*ticketv1.Ticket, error) {
-	response, err := s.deps.Tickets.GetTicket(ctx, &ticketv1.GetTicketRequest{TicketId: id.String()})
+	var md metadata.MD
+	response, err := s.deps.Tickets.GetTicket(ctx, &ticketv1.GetTicketRequest{TicketId: id.String()}, grpc.Header(&md))
 
 	if err != nil {
 
@@ -671,6 +768,12 @@ func (s *Service) getNewTicket(ctx context.Context, id uuid.UUID) (*ticketv1.Tic
 
 	if response.GetTicket() == nil {
 		return nil, models.ErrNotFound
+	}
+
+	// Ticket повторит проверку под блокировкой; не занимаем бригаду для сообщения.
+	kind := md.Get("x-ticket-dispatch-kinds")
+	if len(kind) == 1 && (kind[0] == "R" || kind[0] == "S") {
+		return nil, fmt.Errorf("%w: not an assignable work item", models.ErrConflict)
 	}
 
 	if response.GetTicket().GetStatus() != ticketv1.TicketStatus_TICKET_STATUS_NEW {
@@ -888,4 +991,20 @@ func uuidStrings(values []uuid.UUID) []string {
 		result = append(result, value.String())
 	}
 	return result
+}
+
+// definiteBrigadeRefusal означает ответ сервера до изменения статуса бригады.
+// Тайм-аут, разрыв соединения и внутренняя ошибка не доказывают отсутствие резерва.
+func definiteBrigadeRefusal(err error) bool {
+	switch status.Code(err) {
+	case codes.FailedPrecondition, codes.NotFound:
+		return true
+	default:
+		return false
+	}
+}
+
+// candidateMayBeSkipped отличает непригодную бригаду от потери связи с сервисом.
+func candidateMayBeSkipped(err error) bool {
+	return errors.Is(err, models.ErrConflict) || definiteBrigadeRefusal(err)
 }

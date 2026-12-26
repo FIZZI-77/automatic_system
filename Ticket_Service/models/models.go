@@ -97,11 +97,12 @@ func (s SortOrder) IsValid() bool {
 
 // Ticket описывает заявку и её текущее состояние.
 type Ticket struct {
-	ID           uuid.UUID  `json:"id"`
-	DepartmentID uuid.UUID  `json:"department_id"`
-	CategoryID   uuid.UUID  `json:"category_id"`
-	Type         TicketType `json:"ticket_type"`
-	IncidentID   *uuid.UUID `json:"incident_id,omitempty"`
+	ID           uuid.UUID    `json:"id"`
+	DepartmentID uuid.UUID    `json:"department_id"`
+	CategoryID   uuid.UUID    `json:"category_id"`
+	Type         TicketType   `json:"ticket_type"`
+	DispatchKind DispatchKind `json:"dispatch_kind,omitempty"`
+	IncidentID   *uuid.UUID   `json:"incident_id,omitempty"`
 
 	UserID    uuid.UUID  `json:"user_id"`
 	BrigadeID *uuid.UUID `json:"brigade_id,omitempty"`
@@ -187,6 +188,9 @@ type GetTicketInput struct {
 // GetTicketResult содержит результат операции.
 type GetTicketResult struct {
 	Ticket *Ticket
+
+	// WorkStatus — только публичный ход ремонта по доступному заявителю сообщению.
+	WorkStatus TicketStatus
 }
 
 // ListTicketsInput задаёт входные данные операции.

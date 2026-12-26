@@ -1,17 +1,148 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "description": "Контракт HTTP-шлюза. Запросы и ответы выведены из маршрутов и моделей; для ответов без однозначной структуры схема не указывается.",
+    "description": "GET и DELETE принимают параметры в URL. Для массива повторите имя параметра. PATCH изменяет отдельные поля, PUT сохраняет расписание или шаблон целиком. POST используется для создания, команд и сложных запросов с JSON. В фильтре разделов можно указать тему, «Чтение» или «Действия».",
     "title": "Automatic City Services HTTP API",
     "version": "1.0.0"
   },
+  "tags": [
+    {
+      "name": "Доступ и сеансы · Чтение"
+    },
+    {
+      "name": "Доступ и сеансы · Действия"
+    },
+    {
+      "name": "Пароль и электронная почта · Действия"
+    },
+    {
+      "name": "Заявки · Чтение"
+    },
+    {
+      "name": "Заявки · Действия"
+    },
+    {
+      "name": "Обращения и инциденты · Чтение"
+    },
+    {
+      "name": "Обращения и инциденты · Действия"
+    },
+    {
+      "name": "Интеграции заявок · Чтение"
+    },
+    {
+      "name": "Интеграции заявок · Действия"
+    },
+    {
+      "name": "Диспетчеризация · Чтение"
+    },
+    {
+      "name": "Диспетчеризация · Действия"
+    },
+    {
+      "name": "Сроки и правила SLA · Чтение"
+    },
+    {
+      "name": "Сроки и правила SLA · Действия"
+    },
+    {
+      "name": "Объекты инфраструктуры · Чтение"
+    },
+    {
+      "name": "Объекты инфраструктуры · Действия"
+    },
+    {
+      "name": "Бригады · Чтение"
+    },
+    {
+      "name": "Бригады · Действия"
+    },
+    {
+      "name": "Состав бригад · Чтение"
+    },
+    {
+      "name": "Состав бригад · Действия"
+    },
+    {
+      "name": "Геозоны и зоны бригад · Чтение"
+    },
+    {
+      "name": "Геозоны и зоны бригад · Действия"
+    },
+    {
+      "name": "Позиции и маршруты · Чтение"
+    },
+    {
+      "name": "Позиции и маршруты · Действия"
+    },
+    {
+      "name": "Профили пользователей · Чтение"
+    },
+    {
+      "name": "Профили пользователей · Действия"
+    },
+    {
+      "name": "Рабочие профили · Чтение"
+    },
+    {
+      "name": "Рабочие профили · Действия"
+    },
+    {
+      "name": "Навыки и сертификаты сотрудников · Чтение"
+    },
+    {
+      "name": "Навыки и сертификаты сотрудников · Действия"
+    },
+    {
+      "name": "Подразделения и категории заявок · Чтение"
+    },
+    {
+      "name": "Подразделения и категории заявок · Действия"
+    },
+    {
+      "name": "Справочники навыков и сертификатов · Чтение"
+    },
+    {
+      "name": "Справочники навыков и сертификатов · Действия"
+    },
+    {
+      "name": "Файлы · Чтение"
+    },
+    {
+      "name": "Файлы · Действия"
+    },
+    {
+      "name": "Уведомления · Чтение"
+    },
+    {
+      "name": "Уведомления · Действия"
+    },
+    {
+      "name": "Отчёты · Чтение"
+    },
+    {
+      "name": "Отчёты · Действия"
+    },
+    {
+      "name": "Аналитика заявок и объектов · Чтение"
+    },
+    {
+      "name": "Аналитика назначений и исполнителей · Чтение"
+    },
+    {
+      "name": "Аудит · Чтение"
+    },
+    {
+      "name": "Состояние шлюза · Чтение"
+    }
+  ],
   "paths": {
     "/.well-known/jwks.json": {
       "get": {
         "tags": [
-          "system"
+          "Доступ и сеансы · Чтение"
         ],
-        "summary": "GetJWKS",
+        "summary": "Получить публичные ключи проверки JWT",
         "operationId": "router.GetJWKS",
         "responses": {
           "200": {
@@ -23,9 +154,9 @@
     "/analytics/assets/summary": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика заявок и объектов · Чтение"
         ],
-        "summary": "Assets",
+        "summary": "Получить сводку по объектам инфраструктуры",
         "operationId": "privateAnalytics.Assets",
         "security": [
           {
@@ -52,9 +183,9 @@
     "/analytics/brigades/performance": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика назначений и исполнителей · Чтение"
         ],
-        "summary": "BrigadePerformance",
+        "summary": "Сравнить показатели бригад",
         "operationId": "privateAnalytics.BrigadePerformance",
         "security": [
           {
@@ -81,9 +212,9 @@
     "/analytics/brigades/workload": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика назначений и исполнителей · Чтение"
         ],
-        "summary": "BrigadeWorkload",
+        "summary": "Оценить загрузку бригад",
         "operationId": "privateAnalytics.BrigadeWorkload",
         "security": [
           {
@@ -110,9 +241,9 @@
     "/analytics/departments/performance": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика назначений и исполнителей · Чтение"
         ],
-        "summary": "DepartmentPerformance",
+        "summary": "Сравнить показатели подразделений",
         "operationId": "privateAnalytics.DepartmentPerformance",
         "security": [
           {
@@ -139,9 +270,9 @@
     "/analytics/dispatch/effectiveness": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика назначений и исполнителей · Чтение"
         ],
-        "summary": "DispatchEffectiveness",
+        "summary": "Сравнить эффективность режимов назначения",
         "operationId": "privateAnalytics.DispatchEffectiveness",
         "security": [
           {
@@ -168,9 +299,9 @@
     "/analytics/dispatch/failures": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика назначений и исполнителей · Чтение"
         ],
-        "summary": "DispatchFailures",
+        "summary": "Получить причины неудачных назначений",
         "operationId": "privateAnalytics.DispatchFailures",
         "security": [
           {
@@ -197,9 +328,9 @@
     "/analytics/dispatch/funnel": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика назначений и исполнителей · Чтение"
         ],
-        "summary": "AssignmentFunnel",
+        "summary": "Сравнить число назначений на каждом этапе",
         "operationId": "privateAnalytics.AssignmentFunnel",
         "security": [
           {
@@ -226,9 +357,9 @@
     "/analytics/dispatch/operations": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика назначений и исполнителей · Чтение"
         ],
-        "summary": "DispatchOperations",
+        "summary": "Получить последние операции назначения",
         "operationId": "privateAnalytics.DispatchOperations",
         "security": [
           {
@@ -255,9 +386,9 @@
     "/analytics/operations/insights": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика заявок и объектов · Чтение"
         ],
-        "summary": "OperationalInsights",
+        "summary": "Получить операционные показатели и прогноз",
         "operationId": "privateAnalytics.OperationalInsights",
         "security": [
           {
@@ -284,9 +415,9 @@
     "/analytics/operations/latency": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика заявок и объектов · Чтение"
         ],
-        "summary": "OperationalLatency",
+        "summary": "Получить распределение задержек операций",
         "operationId": "privateAnalytics.OperationalLatency",
         "security": [
           {
@@ -311,11 +442,11 @@
       }
     },
     "/analytics/projections/health": {
-      "post": {
+      "get": {
         "tags": [
-          "analytics"
+          "Аналитика заявок и объектов · Чтение"
         ],
-        "summary": "ProjectionHealth",
+        "summary": "Проверить состояние аналитических проекций",
         "operationId": "privateAnalytics.ProjectionHealth",
         "security": [
           {
@@ -332,9 +463,9 @@
     "/analytics/sla/summary": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика заявок и объектов · Чтение"
         ],
-        "summary": "SLA",
+        "summary": "Получить сводку по соблюдению SLA",
         "operationId": "privateAnalytics.SLA",
         "security": [
           {
@@ -361,9 +492,9 @@
     "/analytics/tickets/breakdown": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика заявок и объектов · Чтение"
         ],
-        "summary": "Breakdown",
+        "summary": "Сгруппировать заявки по выбранному признаку",
         "operationId": "privateAnalytics.Breakdown",
         "security": [
           {
@@ -390,9 +521,9 @@
     "/analytics/tickets/daily": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика заявок и объектов · Чтение"
         ],
-        "summary": "Daily",
+        "summary": "Получить динамику заявок по дням",
         "operationId": "privateAnalytics.Daily",
         "security": [
           {
@@ -419,9 +550,9 @@
     "/analytics/tickets/overview": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика заявок и объектов · Чтение"
         ],
-        "summary": "Overview",
+        "summary": "Получить сводку по заявкам",
         "operationId": "privateAnalytics.Overview",
         "security": [
           {
@@ -448,9 +579,9 @@
     "/analytics/workers/active": {
       "post": {
         "tags": [
-          "analytics"
+          "Аналитика назначений и исполнителей · Чтение"
         ],
-        "summary": "ActiveWorkers",
+        "summary": "Получить число активных сотрудников",
         "operationId": "privateAnalytics.ActiveWorkers",
         "security": [
           {
@@ -477,9 +608,9 @@
     "/assets/create": {
       "post": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Действия"
         ],
-        "summary": "Create",
+        "summary": "Зарегистрировать объект",
         "operationId": "privateAssets.Create",
         "security": [
           {
@@ -504,27 +635,28 @@
       }
     },
     "/assets/get": {
-      "post": {
+      "get": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Чтение"
         ],
-        "summary": "Get",
+        "summary": "Получить карточку объекта",
         "operationId": "privateAssets.Get",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AssetIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -535,9 +667,9 @@
     "/assets/incidents": {
       "post": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Действия"
         ],
-        "summary": "Incident",
+        "summary": "Зарегистрировать инцидент на объекте",
         "operationId": "privateAssets.Incident",
         "security": [
           {
@@ -562,27 +694,47 @@
       }
     },
     "/assets/incidents/list": {
-      "post": {
+      "get": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Чтение"
         ],
-        "summary": "ListIncidents",
+        "summary": "Получить историю инцидентов на объекте",
         "operationId": "privateAssets.ListIncidents",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListAssetIncidentsRequest"
-              }
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -600,9 +752,9 @@
     "/assets/inspections": {
       "post": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Действия"
         ],
-        "summary": "Inspection",
+        "summary": "Записать результаты осмотра",
         "operationId": "privateAssets.Inspection",
         "security": [
           {
@@ -627,27 +779,75 @@
       }
     },
     "/assets/list": {
-      "post": {
+      "get": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Чтение"
         ],
-        "summary": "List",
+        "summary": "Найти объекты по фильтрам",
         "operationId": "privateAssets.List",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListAssetsRequest"
-              }
+        "parameters": [
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "district",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "risk_level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -658,9 +858,9 @@
     "/assets/maintenance/create": {
       "post": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Действия"
         ],
-        "summary": "CreatePlan",
+        "summary": "Создать план обслуживания",
         "operationId": "privateAssets.CreatePlan",
         "security": [
           {
@@ -685,27 +885,53 @@
       }
     },
     "/assets/maintenance/due": {
-      "post": {
+      "get": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Чтение"
         ],
-        "summary": "DuePlans",
+        "summary": "Найти планы обслуживания к указанной дате",
         "operationId": "privateAssets.DuePlans",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DueMaintenanceRequest"
-              }
+        "parameters": [
+          {
+            "name": "due_before",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -714,27 +940,61 @@
       }
     },
     "/assets/nearby": {
-      "post": {
+      "get": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Чтение"
         ],
-        "summary": "Nearby",
+        "summary": "Найти объекты в заданном радиусе",
         "operationId": "privateAssets.Nearby",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NearbyAssetsRequest"
-              }
+        "parameters": [
+          {
+            "name": "radius_meters",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": true,
+              "minimum": 0,
+              "type": "number"
             }
           },
-          "required": true
-        },
+          {
+            "name": "latitude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "longitude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -743,27 +1003,28 @@
       }
     },
     "/assets/prediction": {
-      "post": {
+      "get": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Чтение"
         ],
-        "summary": "Prediction",
+        "summary": "Получить прогноз отказа объекта",
         "operationId": "privateAssets.Prediction",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AssetIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -774,9 +1035,9 @@
     "/assets/repairs": {
       "post": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Действия"
         ],
-        "summary": "Repair",
+        "summary": "Зафиксировать ремонт",
         "operationId": "privateAssets.Repair",
         "security": [
           {
@@ -801,27 +1062,29 @@
       }
     },
     "/assets/resolve": {
-      "post": {
+      "get": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Чтение"
         ],
-        "summary": "Resolve",
+        "summary": "Найти объект по идентификатору или серийному номеру",
         "operationId": "privateAssets.Resolve",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResolveAssetRequest"
-              }
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -832,9 +1095,9 @@
     "/assets/risks/recalculate": {
       "post": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Действия"
         ],
-        "summary": "Recalculate",
+        "summary": "Пересчитать риски отказа",
         "operationId": "privateAssets.Recalculate",
         "security": [
           {
@@ -859,11 +1122,11 @@
       }
     },
     "/assets/status": {
-      "post": {
+      "patch": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Действия"
         ],
-        "summary": "ChangeStatus",
+        "summary": "Изменить статус объекта",
         "operationId": "privateAssets.ChangeStatus",
         "security": [
           {
@@ -888,11 +1151,11 @@
       }
     },
     "/assets/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "assets"
+          "Объекты инфраструктуры · Действия"
         ],
-        "summary": "Update",
+        "summary": "Изменить данные объекта",
         "operationId": "privateAssets.Update",
         "security": [
           {
@@ -917,27 +1180,28 @@
       }
     },
     "/audit/get": {
-      "post": {
+      "get": {
         "tags": [
-          "audit"
+          "Аудит · Чтение"
         ],
-        "summary": "Get",
+        "summary": "Получить запись журнала аудита",
         "operationId": "privateAudit.Get",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetAuditEntryRequest"
-              }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -946,27 +1210,113 @@
       }
     },
     "/audit/list": {
-      "post": {
+      "get": {
         "tags": [
-          "audit"
+          "Аудит · Чтение"
         ],
-        "summary": "List",
+        "summary": "Найти события в журнале аудита",
         "operationId": "privateAudit.List",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListAuditEntriesRequest"
-              }
+        "parameters": [
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "actor_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "entity_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entity_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "trace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -977,9 +1327,9 @@
     "/auth/change-password": {
       "post": {
         "tags": [
-          "auth"
+          "Пароль и электронная почта · Действия"
         ],
-        "summary": "ChangePassword",
+        "summary": "Изменить пароль",
         "operationId": "privateAuth.ChangePassword",
         "security": [
           {
@@ -1013,9 +1363,9 @@
     "/auth/login": {
       "post": {
         "tags": [
-          "auth"
+          "Доступ и сеансы · Действия"
         ],
-        "summary": "Login",
+        "summary": "Войти в систему",
         "operationId": "publicAuth.Login",
         "requestBody": {
           "content": {
@@ -1044,9 +1394,9 @@
     "/auth/logout": {
       "post": {
         "tags": [
-          "auth"
+          "Доступ и сеансы · Действия"
         ],
-        "summary": "Logout",
+        "summary": "Завершить текущий сеанс",
         "operationId": "privateAuth.Logout",
         "security": [
           {
@@ -1070,9 +1420,9 @@
     "/auth/logout-all": {
       "post": {
         "tags": [
-          "auth"
+          "Доступ и сеансы · Действия"
         ],
-        "summary": "LogoutAll",
+        "summary": "Завершить все сеансы пользователя",
         "operationId": "privateAuth.LogoutAll",
         "security": [
           {
@@ -1096,9 +1446,9 @@
     "/auth/me": {
       "get": {
         "tags": [
-          "auth"
+          "Доступ и сеансы · Чтение"
         ],
-        "summary": "GetUserAuthInfo",
+        "summary": "Получить сведения о текущем пользователе и его правах",
         "operationId": "privateAuth.GetUserAuthInfo",
         "security": [
           {
@@ -1122,9 +1472,9 @@
     "/auth/refresh": {
       "post": {
         "tags": [
-          "auth"
+          "Доступ и сеансы · Действия"
         ],
-        "summary": "Refresh",
+        "summary": "Обновить токены сеанса",
         "operationId": "publicAuth.Refresh",
         "requestBody": {
           "content": {
@@ -1153,9 +1503,9 @@
     "/auth/register": {
       "post": {
         "tags": [
-          "auth"
+          "Доступ и сеансы · Действия"
         ],
-        "summary": "Register",
+        "summary": "Зарегистрировать пользователя",
         "operationId": "publicAuth.Register",
         "requestBody": {
           "content": {
@@ -1184,9 +1534,9 @@
     "/auth/request-password-reset": {
       "post": {
         "tags": [
-          "auth"
+          "Пароль и электронная почта · Действия"
         ],
-        "summary": "RequestPasswordReset",
+        "summary": "Запросить сброс пароля",
         "operationId": "publicAuth.RequestPasswordReset",
         "requestBody": {
           "content": {
@@ -1215,9 +1565,9 @@
     "/auth/reset-password": {
       "post": {
         "tags": [
-          "auth"
+          "Пароль и электронная почта · Действия"
         ],
-        "summary": "ResetPassword",
+        "summary": "Установить новый пароль по коду восстановления",
         "operationId": "publicAuth.ResetPassword",
         "requestBody": {
           "content": {
@@ -1246,9 +1596,9 @@
     "/auth/send-verification-email": {
       "post": {
         "tags": [
-          "auth"
+          "Пароль и электронная почта · Действия"
         ],
-        "summary": "SendVerificationEmail",
+        "summary": "Отправить письмо для подтверждения адреса",
         "operationId": "privateAuth.SendVerificationEmail",
         "security": [
           {
@@ -1282,9 +1632,9 @@
     "/auth/verify-email": {
       "post": {
         "tags": [
-          "auth"
+          "Пароль и электронная почта · Действия"
         ],
-        "summary": "VerifyEmail",
+        "summary": "Подтвердить адрес электронной почты",
         "operationId": "publicAuth.VerifyEmail",
         "requestBody": {
           "content": {
@@ -1313,9 +1663,9 @@
     "/brigade-members/add": {
       "post": {
         "tags": [
-          "brigade-members"
+          "Состав бригад · Действия"
         ],
-        "summary": "AddBrigadeMember",
+        "summary": "Добавить участника в бригаду",
         "operationId": "privateBrigadeMembers.AddBrigadeMember",
         "security": [
           {
@@ -1347,11 +1697,11 @@
       }
     },
     "/brigade-members/change-role": {
-      "post": {
+      "patch": {
         "tags": [
-          "brigade-members"
+          "Состав бригад · Действия"
         ],
-        "summary": "ChangeBrigadeMemberRole",
+        "summary": "Изменить роль участника",
         "operationId": "privateBrigadeMembers.ChangeBrigadeMemberRole",
         "security": [
           {
@@ -1383,27 +1733,56 @@
       }
     },
     "/brigade-members/history": {
-      "post": {
+      "get": {
         "tags": [
-          "brigade-members"
+          "Состав бригад · Чтение"
         ],
-        "summary": "GetBrigadeMemberHistory",
+        "summary": "Получить историю участия в бригаде",
         "operationId": "privateBrigadeMembers.GetBrigadeMemberHistory",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BrigadeMemberHistoryRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "member_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1419,27 +1798,81 @@
       }
     },
     "/brigade-members/list": {
-      "post": {
+      "get": {
         "tags": [
-          "brigade-members"
+          "Состав бригад · Чтение"
         ],
-        "summary": "ListBrigadeMembers",
+        "summary": "Получить состав бригады",
         "operationId": "privateBrigadeMembers.ListBrigadeMembers",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListBrigadeMembersRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "availability_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "available",
+                "unavailable"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "lead",
+                "driver",
+                "technician",
+                "trainee"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1455,27 +1888,54 @@
       }
     },
     "/brigade-members/remove": {
-      "post": {
+      "delete": {
         "tags": [
-          "brigade-members"
+          "Состав бригад · Действия"
         ],
-        "summary": "RemoveBrigadeMember",
+        "summary": "Исключить участника из бригады",
         "operationId": "privateBrigadeMembers.RemoveBrigadeMember",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BrigadeMemberMutationRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "member_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "changed_by_user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1491,11 +1951,11 @@
       }
     },
     "/brigade-members/set-availability": {
-      "post": {
+      "patch": {
         "tags": [
-          "brigade-members"
+          "Состав бригад · Действия"
         ],
-        "summary": "SetBrigadeMemberAvailability",
+        "summary": "Изменить доступность участника",
         "operationId": "privateBrigadeMembers.SetBrigadeMemberAvailability",
         "security": [
           {
@@ -1527,27 +1987,56 @@
       }
     },
     "/brigade-members/status-history": {
-      "post": {
+      "get": {
         "tags": [
-          "brigade-members"
+          "Состав бригад · Чтение"
         ],
-        "summary": "GetBrigadeMemberStatusHistory",
+        "summary": "Получить историю статусов участника",
         "operationId": "privateBrigadeMembers.GetBrigadeMemberStatusHistory",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BrigadeMemberHistoryRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "member_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1563,27 +2052,36 @@
       }
     },
     "/brigade-schedules/list": {
-      "post": {
+      "get": {
         "tags": [
-          "brigade-schedules"
+          "Бригады · Чтение"
         ],
-        "summary": "ListBrigadeSchedule",
+        "summary": "Получить расписание бригады",
         "operationId": "privateBrigadeSchedules.ListBrigadeSchedule",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListBrigadeScheduleRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1599,11 +2097,11 @@
       }
     },
     "/brigade-schedules/set": {
-      "post": {
+      "put": {
         "tags": [
-          "brigade-schedules"
+          "Бригады · Действия"
         ],
-        "summary": "SetBrigadeSchedule",
+        "summary": "Задать расписание бригады",
         "operationId": "privateBrigadeSchedules.SetBrigadeSchedule",
         "security": [
           {
@@ -1637,9 +2135,9 @@
     "/brigade-skills/add": {
       "post": {
         "tags": [
-          "brigade-skills"
+          "Бригады · Действия"
         ],
-        "summary": "AddBrigadeSkill",
+        "summary": "Добавить навык бригаде",
         "operationId": "privateBrigadeSkills.AddBrigadeSkill",
         "security": [
           {
@@ -1671,27 +2169,36 @@
       }
     },
     "/brigade-skills/list": {
-      "post": {
+      "get": {
         "tags": [
-          "brigade-skills"
+          "Бригады · Чтение"
         ],
-        "summary": "ListBrigadeSkills",
+        "summary": "Получить навыки бригады",
         "operationId": "privateBrigadeSkills.ListBrigadeSkills",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListBrigadeSkillsRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1707,27 +2214,37 @@
       }
     },
     "/brigade-skills/remove": {
-      "post": {
+      "delete": {
         "tags": [
-          "brigade-skills"
+          "Бригады · Действия"
         ],
-        "summary": "RemoveBrigadeSkill",
+        "summary": "Удалить навык бригады",
         "operationId": "privateBrigadeSkills.RemoveBrigadeSkill",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BrigadeSkillRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "skill_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1743,27 +2260,44 @@
       }
     },
     "/brigade-zones/covers-point": {
-      "post": {
+      "get": {
         "tags": [
-          "brigade-zones"
+          "Геозоны и зоны бригад · Чтение"
         ],
-        "summary": "CheckBrigadeCoversPoint",
+        "summary": "Проверить, обслуживает ли бригада точку",
         "operationId": "privateBrigadeZones.CheckBrigadeCoversPoint",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CheckBrigadeCoversPointRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "latitude",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "longitude",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1781,9 +2315,9 @@
     "/brigade-zones/create": {
       "post": {
         "tags": [
-          "brigade-zones"
+          "Геозоны и зоны бригад · Действия"
         ],
-        "summary": "CreateBrigadeZone",
+        "summary": "Создать зону обслуживания бригады",
         "operationId": "privateBrigadeZones.CreateBrigadeZone",
         "security": [
           {
@@ -1815,27 +2349,28 @@
       }
     },
     "/brigade-zones/delete": {
-      "post": {
+      "delete": {
         "tags": [
-          "brigade-zones"
+          "Геозоны и зоны бригад · Действия"
         ],
-        "summary": "DeleteBrigadeZone",
+        "summary": "Удалить зону обслуживания бригады",
         "operationId": "privateBrigadeZones.DeleteBrigadeZone",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/IDRequest"
-              }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1851,27 +2386,100 @@
       }
     },
     "/brigade-zones/find-by-point": {
-      "post": {
+      "get": {
         "tags": [
-          "brigade-zones"
+          "Геозоны и зоны бригад · Чтение"
         ],
-        "summary": "FindBrigadesByPoint",
+        "summary": "Найти бригады по точке обслуживания",
         "operationId": "privateBrigadeZones.FindBrigadesByPoint",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FindBrigadesByPointRequest"
-              }
+        "parameters": [
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "latitude",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "longitude",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "only_available",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "required_roles",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "lead",
+                  "driver",
+                  "technician",
+                  "trainee"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "name": "required_skill_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1887,27 +2495,36 @@
       }
     },
     "/brigade-zones/list": {
-      "post": {
+      "get": {
         "tags": [
-          "brigade-zones"
+          "Геозоны и зоны бригад · Чтение"
         ],
-        "summary": "ListBrigadeZones",
+        "summary": "Получить зоны обслуживания бригады",
         "operationId": "privateBrigadeZones.ListBrigadeZones",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListBrigadeZonesRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1923,11 +2540,11 @@
       }
     },
     "/brigade-zones/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "brigade-zones"
+          "Геозоны и зоны бригад · Действия"
         ],
-        "summary": "UpdateBrigadeZone",
+        "summary": "Изменить зону обслуживания бригады",
         "operationId": "privateBrigadeZones.UpdateBrigadeZone",
         "security": [
           {
@@ -1961,9 +2578,9 @@
     "/brigades/archive": {
       "post": {
         "tags": [
-          "brigades"
+          "Бригады · Действия"
         ],
-        "summary": "ArchiveBrigade",
+        "summary": "Перенести бригаду в архив",
         "operationId": "privateBrigades.ArchiveBrigade",
         "security": [
           {
@@ -1995,27 +2612,92 @@
       }
     },
     "/brigades/available": {
-      "post": {
+      "get": {
         "tags": [
-          "brigades"
+          "Бригады · Чтение"
         ],
-        "summary": "GetAvailableBrigades",
+        "summary": "Получить доступные бригады",
         "operationId": "privateBrigades.GetAvailableBrigades",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetAvailableBrigadesRequest"
-              }
+        "parameters": [
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "latitude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "longitude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "required_roles",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "lead",
+                  "driver",
+                  "technician",
+                  "trainee"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "name": "required_skill_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2031,27 +2713,82 @@
       }
     },
     "/brigades/can-handle-ticket": {
-      "post": {
+      "get": {
         "tags": [
-          "brigades"
+          "Бригады · Чтение"
         ],
-        "summary": "CheckBrigadeCanHandleTicket",
+        "summary": "Проверить, может ли бригада выполнить заявку",
         "operationId": "privateBrigades.CheckBrigadeCanHandleTicket",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CheckBrigadeCanHandleTicketRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "latitude",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "longitude",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "required_roles",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "items": {
+                "enum": [
+                  "lead",
+                  "driver",
+                  "technician",
+                  "trainee"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "name": "required_skill_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2069,9 +2806,9 @@
     "/brigades/create": {
       "post": {
         "tags": [
-          "brigades"
+          "Бригады · Действия"
         ],
-        "summary": "CreateBrigade",
+        "summary": "Создать бригаду",
         "operationId": "privateBrigades.CreateBrigade",
         "security": [
           {
@@ -2105,9 +2842,9 @@
     "/brigades/deactivate": {
       "post": {
         "tags": [
-          "brigades"
+          "Бригады · Действия"
         ],
-        "summary": "DeactivateBrigade",
+        "summary": "Деактивировать бригаду",
         "operationId": "privateBrigades.DeactivateBrigade",
         "security": [
           {
@@ -2139,27 +2876,28 @@
       }
     },
     "/brigades/get": {
-      "post": {
+      "get": {
         "tags": [
-          "brigades"
+          "Бригады · Чтение"
         ],
-        "summary": "GetBrigadeByID",
+        "summary": "Получить карточку бригады",
         "operationId": "privateBrigades.GetBrigadeByID",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetBrigadeByIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2175,27 +2913,36 @@
       }
     },
     "/brigades/get-by-user": {
-      "post": {
+      "get": {
         "tags": [
-          "brigades"
+          "Бригады · Чтение"
         ],
-        "summary": "GetBrigadeByUserID",
+        "summary": "Найти бригаду пользователя",
         "operationId": "privateBrigades.GetBrigadeByUserID",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetBrigadeByUserIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "only_active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2211,27 +2958,116 @@
       }
     },
     "/brigades/list": {
-      "post": {
+      "get": {
         "tags": [
-          "brigades"
+          "Бригады · Чтение"
         ],
-        "summary": "ListBrigades",
+        "summary": "Найти бригады по фильтрам",
         "operationId": "privateBrigades.ListBrigades",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListBrigadesRequest"
-              }
+        "parameters": [
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "sort_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "created_at",
+                "updated_at",
+                "name",
+                "status"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "specialization",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "inactive",
+                "available",
+                "busy",
+                "on_route",
+                "on_site",
+                "offline",
+                "archived"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2247,11 +3083,11 @@
       }
     },
     "/brigades/set-status": {
-      "post": {
+      "patch": {
         "tags": [
-          "brigades"
+          "Бригады · Действия"
         ],
-        "summary": "SetBrigadeStatus",
+        "summary": "Изменить статус бригады",
         "operationId": "privateBrigades.SetBrigadeStatus",
         "security": [
           {
@@ -2283,27 +3119,47 @@
       }
     },
     "/brigades/status-history": {
-      "post": {
+      "get": {
         "tags": [
-          "brigades"
+          "Бригады · Чтение"
         ],
-        "summary": "GetBrigadeStatusHistory",
+        "summary": "Получить историю статусов бригады",
         "operationId": "privateBrigades.GetBrigadeStatusHistory",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BrigadePageRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2319,11 +3175,11 @@
       }
     },
     "/brigades/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "brigades"
+          "Бригады · Действия"
         ],
-        "summary": "UpdateBrigade",
+        "summary": "Изменить данные бригады",
         "operationId": "privateBrigades.UpdateBrigade",
         "security": [
           {
@@ -2357,9 +3213,9 @@
     "/certification-type-skills/add": {
       "post": {
         "tags": [
-          "certification-type-skills"
+          "Справочники навыков и сертификатов · Действия"
         ],
-        "summary": "AddCertificationTypeSkill",
+        "summary": "Связать навык с типом сертификата",
         "operationId": "privateCertificationTypeSkills.AddCertificationTypeSkill",
         "security": [
           {
@@ -2391,27 +3247,36 @@
       }
     },
     "/certification-type-skills/list": {
-      "post": {
+      "get": {
         "tags": [
-          "certification-type-skills"
+          "Справочники навыков и сертификатов · Чтение"
         ],
-        "summary": "ListCertificationTypeSkills",
+        "summary": "Получить навыки по типу сертификата",
         "operationId": "privateCertificationTypeSkills.ListCertificationTypeSkills",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListCertificationTypeSkillsRequest"
-              }
+        "parameters": [
+          {
+            "name": "certification_type_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "active_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2427,27 +3292,46 @@
       }
     },
     "/certification-type-skills/remove": {
-      "post": {
+      "delete": {
         "tags": [
-          "certification-type-skills"
+          "Справочники навыков и сертификатов · Действия"
         ],
-        "summary": "RemoveCertificationTypeSkill",
+        "summary": "Удалить связь навыка с типом сертификата",
         "operationId": "privateCertificationTypeSkills.RemoveCertificationTypeSkill",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CertificationTypeSkillRequest"
-              }
+        "parameters": [
+          {
+            "name": "certification_type_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "skill_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "proficiency_level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2465,9 +3349,9 @@
     "/certification-types/create": {
       "post": {
         "tags": [
-          "certification-types"
+          "Справочники навыков и сертификатов · Действия"
         ],
-        "summary": "CreateCertificationType",
+        "summary": "Создать тип сертификата",
         "operationId": "privateCertificationTypes.CreateCertificationType",
         "security": [
           {
@@ -2499,27 +3383,55 @@
       }
     },
     "/certification-types/list": {
-      "post": {
+      "get": {
         "tags": [
-          "certification-types"
+          "Справочники навыков и сертификатов · Чтение"
         ],
-        "summary": "ListCertificationTypes",
+        "summary": "Получить типы сертификатов",
         "operationId": "privateCertificationTypes.ListCertificationTypes",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListCertificationTypesRequest"
-              }
+        "parameters": [
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2535,11 +3447,11 @@
       }
     },
     "/certification-types/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "certification-types"
+          "Справочники навыков и сертификатов · Действия"
         ],
-        "summary": "UpdateCertificationType",
+        "summary": "Изменить тип сертификата",
         "operationId": "privateCertificationTypes.UpdateCertificationType",
         "security": [
           {
@@ -2573,9 +3485,9 @@
     "/departments/create": {
       "post": {
         "tags": [
-          "departments"
+          "Подразделения и категории заявок · Действия"
         ],
-        "summary": "CreateDepartment",
+        "summary": "Создать подразделение",
         "operationId": "privateDepartments.CreateDepartment",
         "security": [
           {
@@ -2607,27 +3519,28 @@
       }
     },
     "/departments/delete": {
-      "post": {
+      "delete": {
         "tags": [
-          "departments"
+          "Подразделения и категории заявок · Действия"
         ],
-        "summary": "DeleteDepartment",
+        "summary": "Удалить подразделение",
         "operationId": "privateDepartments.DeleteDepartment",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeleteDepartmentRequest"
-              }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2643,27 +3556,28 @@
       }
     },
     "/departments/get": {
-      "post": {
+      "get": {
         "tags": [
-          "departments"
+          "Подразделения и категории заявок · Чтение"
         ],
-        "summary": "GetDepartmentByID",
+        "summary": "Получить подразделение по идентификатору",
         "operationId": "privateDepartments.GetDepartmentByID",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetDepartmentByIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2679,27 +3593,93 @@
       }
     },
     "/departments/list": {
-      "post": {
+      "get": {
         "tags": [
-          "departments"
+          "Подразделения и категории заявок · Чтение"
         ],
-        "summary": "ListDepartments",
+        "summary": "Получить список подразделений",
         "operationId": "privateDepartments.ListDepartments",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListDepartmentsRequest"
-              }
+        "parameters": [
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "sort_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "created_at",
+                "updated_at",
+                "name",
+                "status"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "inactive",
+                "archived"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2715,11 +3695,11 @@
       }
     },
     "/departments/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "departments"
+          "Подразделения и категории заявок · Действия"
         ],
-        "summary": "UpdateDepartment",
+        "summary": "Изменить подразделение",
         "operationId": "privateDepartments.UpdateDepartment",
         "security": [
           {
@@ -2753,9 +3733,9 @@
     "/dispatch/auto": {
       "post": {
         "tags": [
-          "dispatch"
+          "Диспетчеризация · Действия"
         ],
-        "summary": "Auto",
+        "summary": "Назначить бригаду автоматически",
         "operationId": "privateDispatch.Auto",
         "security": [
           {
@@ -2782,9 +3762,9 @@
     "/dispatch/cancel": {
       "post": {
         "tags": [
-          "dispatch"
+          "Диспетчеризация · Действия"
         ],
-        "summary": "Cancel",
+        "summary": "Отменить операцию назначения",
         "operationId": "privateDispatch.Cancel",
         "security": [
           {
@@ -2811,9 +3791,9 @@
     "/dispatch/confirm": {
       "post": {
         "tags": [
-          "dispatch"
+          "Диспетчеризация · Действия"
         ],
-        "summary": "Confirm",
+        "summary": "Подтвердить назначение",
         "operationId": "privateDispatch.Confirm",
         "security": [
           {
@@ -2838,27 +3818,28 @@
       }
     },
     "/dispatch/get": {
-      "post": {
+      "get": {
         "tags": [
-          "dispatch"
+          "Диспетчеризация · Чтение"
         ],
-        "summary": "Get",
+        "summary": "Получить операцию назначения",
         "operationId": "privateDispatch.Get",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetDispatchRequest"
-              }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -2867,27 +3848,73 @@
       }
     },
     "/dispatch/list": {
-      "post": {
+      "get": {
         "tags": [
-          "dispatch"
+          "Диспетчеризация · Чтение"
         ],
-        "summary": "List",
+        "summary": "Найти операции назначения",
         "operationId": "privateDispatch.List",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListDispatchesRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "PENDING",
+                "RESERVED",
+                "CONFIRMING",
+                "ASSIGNED",
+                "FAILED",
+                "CANCELLED",
+                "EXPIRED"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -2896,27 +3923,50 @@
       }
     },
     "/dispatch/preview": {
-      "post": {
+      "get": {
         "tags": [
-          "dispatch"
+          "Диспетчеризация · Чтение"
         ],
-        "summary": "Preview",
+        "summary": "Подобрать кандидатов на назначение",
         "operationId": "privateDispatch.Preview",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PreviewDispatchRequest"
-              }
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "required_skill_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -2927,9 +3977,9 @@
     "/dispatch/reserve": {
       "post": {
         "tags": [
-          "dispatch"
+          "Диспетчеризация · Действия"
         ],
-        "summary": "Reserve",
+        "summary": "Зарезервировать бригаду",
         "operationId": "privateDispatch.Reserve",
         "security": [
           {
@@ -2954,27 +4004,28 @@
       }
     },
     "/files/delete": {
-      "post": {
+      "delete": {
         "tags": [
-          "files"
+          "Файлы · Действия"
         ],
-        "summary": "DeleteFile",
+        "summary": "Удалить файл",
         "operationId": "privateFiles.DeleteFile",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FileIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -2983,27 +4034,28 @@
       }
     },
     "/files/download-url": {
-      "post": {
+      "get": {
         "tags": [
-          "files"
+          "Файлы · Чтение"
         ],
-        "summary": "GetDownloadURL",
+        "summary": "Получить ссылку для скачивания файла",
         "operationId": "privateFiles.GetDownloadURL",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FileIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3014,9 +4066,9 @@
     "/files/link": {
       "post": {
         "tags": [
-          "files"
+          "Файлы · Действия"
         ],
-        "summary": "LinkFile",
+        "summary": "Привязать файл к ресурсу",
         "operationId": "privateFiles.LinkFile",
         "security": [
           {
@@ -3041,27 +4093,37 @@
       }
     },
     "/files/list": {
-      "post": {
+      "get": {
         "tags": [
-          "files"
+          "Файлы · Чтение"
         ],
-        "summary": "ListResourceFiles",
+        "summary": "Получить файлы, привязанные к ресурсу",
         "operationId": "privateFiles.ListResourceFiles",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListResourceFilesRequest"
-              }
+        "parameters": [
+          {
+            "name": "resource_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "resource_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3072,9 +4134,9 @@
     "/files/uploads/confirm": {
       "post": {
         "tags": [
-          "files"
+          "Файлы · Действия"
         ],
-        "summary": "ConfirmUpload",
+        "summary": "Подтвердить загрузку файла",
         "operationId": "privateFiles.ConfirmUpload",
         "security": [
           {
@@ -3101,9 +4163,9 @@
     "/files/uploads/create": {
       "post": {
         "tags": [
-          "files"
+          "Файлы · Действия"
         ],
-        "summary": "CreateUpload",
+        "summary": "Запросить ссылку для загрузки файла",
         "operationId": "privateFiles.CreateUpload",
         "security": [
           {
@@ -3128,27 +4190,60 @@
       }
     },
     "/geo-zones/check-point": {
-      "post": {
+      "get": {
         "tags": [
-          "geo-zones"
+          "Геозоны и зоны бригад · Чтение"
         ],
-        "summary": "CheckPointInZones",
+        "summary": "Найти геозоны, содержащие точку",
         "operationId": "privateGeoZones.CheckPointInZones",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CheckPointInZonesRequest"
-              }
+        "parameters": [
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "latitude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            }
+          },
+          {
+            "name": "longitude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            }
+          },
+          {
+            "name": "zone_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3159,9 +4254,9 @@
     "/geo-zones/create": {
       "post": {
         "tags": [
-          "geo-zones"
+          "Геозоны и зоны бригад · Действия"
         ],
-        "summary": "CreateGeoZone",
+        "summary": "Создать геозону подразделения",
         "operationId": "privateGeoZones.CreateGeoZone",
         "security": [
           {
@@ -3186,27 +4281,28 @@
       }
     },
     "/geo-zones/delete": {
-      "post": {
+      "delete": {
         "tags": [
-          "geo-zones"
+          "Геозоны и зоны бригад · Действия"
         ],
-        "summary": "DeleteGeoZone",
+        "summary": "Удалить геозону подразделения",
         "operationId": "privateGeoZones.DeleteGeoZone",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeleteGeoZoneRequest"
-              }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3215,27 +4311,55 @@
       }
     },
     "/geo-zones/list": {
-      "post": {
+      "get": {
         "tags": [
-          "geo-zones"
+          "Геозоны и зоны бригад · Чтение"
         ],
-        "summary": "ListGeoZones",
+        "summary": "Получить геозоны подразделений",
         "operationId": "privateGeoZones.ListGeoZones",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListGeoZonesRequest"
-              }
+        "parameters": [
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
-          "required": true
-        },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3244,11 +4368,11 @@
       }
     },
     "/geo-zones/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "geo-zones"
+          "Геозоны и зоны бригад · Действия"
         ],
-        "summary": "UpdateGeoZone",
+        "summary": "Изменить геозону подразделения",
         "operationId": "privateGeoZones.UpdateGeoZone",
         "security": [
           {
@@ -3275,9 +4399,9 @@
     "/health": {
       "get": {
         "tags": [
-          "system"
+          "Состояние шлюза · Чтение"
         ],
-        "summary": "health",
+        "summary": "Проверить доступность шлюза",
         "operationId": "get.health",
         "responses": {
           "200": {
@@ -3289,9 +4413,9 @@
     "/integrations/tickets/requests": {
       "post": {
         "tags": [
-          "integrations/tickets"
+          "Интеграции заявок · Действия"
         ],
-        "summary": "CreateExternalRequest",
+        "summary": "Принять обращение из внешней системы",
         "operationId": "publicTicketIntegrations.CreateExternalRequest",
         "requestBody": {
           "content": {
@@ -3320,9 +4444,9 @@
     "/livez": {
       "get": {
         "tags": [
-          "system"
+          "Состояние шлюза · Чтение"
         ],
-        "summary": "livez",
+        "summary": "Проверить, работает ли процесс",
         "operationId": "get.livez",
         "responses": {
           "200": {
@@ -3332,27 +4456,43 @@
       }
     },
     "/locations/current": {
-      "post": {
+      "get": {
         "tags": [
-          "locations"
+          "Позиции и маршруты · Чтение"
         ],
-        "summary": "GetCurrentLocation",
+        "summary": "Получить последние координаты",
         "operationId": "privateLocations.GetCurrentLocation",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetCurrentLocationRequest"
-              }
+        "parameters": [
+          {
+            "name": "subject_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "subject_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "brigade",
+                "vehicle",
+                "device",
+                "BRIGADE",
+                "VEHICLE",
+                "DEVICE"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3363,9 +4503,9 @@
     "/locations/current-batch": {
       "post": {
         "tags": [
-          "locations"
+          "Позиции и маршруты · Чтение"
         ],
-        "summary": "GetCurrentLocations",
+        "summary": "Получить координаты нескольких бригад",
         "operationId": "privateLocations.GetCurrentLocations",
         "security": [
           {
@@ -3390,27 +4530,77 @@
       }
     },
     "/locations/history": {
-      "post": {
+      "get": {
         "tags": [
-          "locations"
+          "Позиции и маршруты · Чтение"
         ],
-        "summary": "ListPositionHistory",
+        "summary": "Получить историю перемещений бригады",
         "operationId": "privateLocations.ListPositionHistory",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListPositionHistoryRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc",
+                "ASC",
+                "DESC"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3419,27 +4609,88 @@
       }
     },
     "/locations/nearby": {
-      "post": {
+      "get": {
         "tags": [
-          "locations"
+          "Позиции и маршруты · Чтение"
         ],
-        "summary": "FindNearbyBrigades",
+        "summary": "Найти ближайшие бригады",
         "operationId": "privateLocations.FindNearbyBrigades",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FindNearbyBrigadesRequest"
-              }
+        "parameters": [
+          {
+            "name": "radius_meters",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": true,
+              "minimum": 0,
+              "type": "number"
             }
           },
-          "required": true
-        },
+          {
+            "name": "brigade_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "name": "freshness_window_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "latitude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 90,
+              "minimum": -90,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "longitude",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 180,
+              "minimum": -180,
+              "type": "number"
+            }
+          },
+          {
+            "name": "only_fresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3450,9 +4701,9 @@
     "/locations/record": {
       "post": {
         "tags": [
-          "locations"
+          "Позиции и маршруты · Действия"
         ],
-        "summary": "RecordPosition",
+        "summary": "Записать координаты транспорта",
         "operationId": "privateLocations.RecordPosition",
         "security": [
           {
@@ -3477,27 +4728,51 @@
       }
     },
     "/notifications/deliveries/list": {
-      "post": {
+      "get": {
         "tags": [
-          "notifications"
+          "Уведомления · Чтение"
         ],
-        "summary": "ListDeliveries",
+        "summary": "Получить историю доставки уведомлений",
         "operationId": "privateNotifications.ListDeliveries",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListDeliveriesRequest"
-              }
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3506,27 +4781,28 @@
       }
     },
     "/notifications/devices/delete": {
-      "post": {
+      "delete": {
         "tags": [
-          "notifications"
+          "Уведомления · Действия"
         ],
-        "summary": "DeleteDevice",
+        "summary": "Удалить устройство",
         "operationId": "privateNotifications.DeleteDevice",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeleteDeviceRequest"
-              }
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3537,9 +4813,9 @@
     "/notifications/devices/register": {
       "post": {
         "tags": [
-          "notifications"
+          "Уведомления · Действия"
         ],
-        "summary": "RegisterDevice",
+        "summary": "Зарегистрировать устройство",
         "operationId": "privateNotifications.RegisterDevice",
         "security": [
           {
@@ -3564,27 +4840,43 @@
       }
     },
     "/notifications/list": {
-      "post": {
+      "get": {
         "tags": [
-          "notifications"
+          "Уведомления · Чтение"
         ],
-        "summary": "List",
+        "summary": "Получить список уведомлений",
         "operationId": "privateNotifications.List",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NotificationListRequest"
-              }
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
             }
           },
-          "required": true
-        },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "unread_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3593,11 +4885,11 @@
       }
     },
     "/notifications/preferences/get": {
-      "post": {
+      "get": {
         "tags": [
-          "notifications"
+          "Уведомления · Чтение"
         ],
-        "summary": "GetPreferences",
+        "summary": "Получить настройки уведомлений",
         "operationId": "privateNotifications.GetPreferences",
         "security": [
           {
@@ -3612,11 +4904,11 @@
       }
     },
     "/notifications/preferences/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "notifications"
+          "Уведомления · Действия"
         ],
-        "summary": "UpdatePreferences",
+        "summary": "Изменить настройки уведомлений",
         "operationId": "privateNotifications.UpdatePreferences",
         "security": [
           {
@@ -3641,11 +4933,11 @@
       }
     },
     "/notifications/read": {
-      "post": {
+      "patch": {
         "tags": [
-          "notifications"
+          "Уведомления · Действия"
         ],
-        "summary": "MarkRead",
+        "summary": "Отметить уведомление прочитанным",
         "operationId": "privateNotifications.MarkRead",
         "security": [
           {
@@ -3670,11 +4962,11 @@
       }
     },
     "/notifications/read-all": {
-      "post": {
+      "patch": {
         "tags": [
-          "notifications"
+          "Уведомления · Действия"
         ],
-        "summary": "MarkAllRead",
+        "summary": "Отметить все уведомления прочитанными",
         "operationId": "privateNotifications.MarkAllRead",
         "security": [
           {
@@ -3689,27 +4981,51 @@
       }
     },
     "/notifications/templates/list": {
-      "post": {
+      "get": {
         "tags": [
-          "notifications"
+          "Уведомления · Чтение"
         ],
-        "summary": "ListTemplates",
+        "summary": "Получить шаблоны уведомлений",
         "operationId": "privateNotifications.ListTemplates",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListNotificationTemplatesRequest"
-              }
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "event_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3718,11 +5034,11 @@
       }
     },
     "/notifications/templates/upsert": {
-      "post": {
+      "put": {
         "tags": [
-          "notifications"
+          "Уведомления · Действия"
         ],
-        "summary": "UpsertTemplate",
+        "summary": "Создать или обновить шаблон уведомления",
         "operationId": "privateNotifications.UpsertTemplate",
         "security": [
           {
@@ -3747,27 +5063,46 @@
       }
     },
     "/profile-checks/can-join-brigade": {
-      "post": {
+      "get": {
         "tags": [
-          "profile-checks"
+          "Состав бригад · Чтение"
         ],
-        "summary": "CheckProfileCanJoinBrigade",
+        "summary": "Проверить возможность вступления в бригаду",
         "operationId": "privateProfileChecks.CheckProfileCanJoinBrigade",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CheckProfileCanJoinBrigadeRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_department_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "work_profile_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3783,27 +5118,28 @@
       }
     },
     "/profile-checks/resolve-working-department": {
-      "post": {
+      "get": {
         "tags": [
-          "profile-checks"
+          "Рабочие профили · Чтение"
         ],
-        "summary": "ResolveWorkingDepartment",
+        "summary": "Определить подразделение сотрудника",
         "operationId": "privateProfileChecks.ResolveWorkingDepartment",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResolveWorkingDepartmentRequest"
-              }
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3821,9 +5157,9 @@
     "/readyz": {
       "get": {
         "tags": [
-          "system"
+          "Состояние шлюза · Чтение"
         ],
-        "summary": "readyz",
+        "summary": "Проверить готовность к обработке запросов",
         "operationId": "get.readyz",
         "responses": {
           "200": {
@@ -3835,9 +5171,9 @@
     "/reports/cancel": {
       "post": {
         "tags": [
-          "reports"
+          "Отчёты · Действия"
         ],
-        "summary": "Cancel",
+        "summary": "Отменить формирование отчёта",
         "operationId": "privateReports.Cancel",
         "security": [
           {
@@ -3864,9 +5200,9 @@
     "/reports/completion/create": {
       "post": {
         "tags": [
-          "reports"
+          "Отчёты · Действия"
         ],
-        "summary": "CreateCompletion",
+        "summary": "Сформировать отчёт о завершении работ",
         "operationId": "privateReports.CreateCompletion",
         "security": [
           {
@@ -3884,8 +5220,16 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "Успешный ответ"
+          "202": {
+            "description": "Запрос принят. Для проверки результата прочитайте Location с той же авторизацией.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -3893,9 +5237,9 @@
     "/reports/create": {
       "post": {
         "tags": [
-          "reports"
+          "Отчёты · Действия"
         ],
-        "summary": "Create",
+        "summary": "Заказать формирование отчёта",
         "operationId": "privateReports.Create",
         "security": [
           {
@@ -3920,27 +5264,28 @@
       }
     },
     "/reports/download-url": {
-      "post": {
+      "get": {
         "tags": [
-          "reports"
+          "Отчёты · Чтение"
         ],
-        "summary": "Download",
+        "summary": "Получить ссылку для скачивания отчёта",
         "operationId": "privateReports.Download",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetReportRequest"
-              }
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3949,27 +5294,28 @@
       }
     },
     "/reports/get": {
-      "post": {
+      "get": {
         "tags": [
-          "reports"
+          "Отчёты · Чтение"
         ],
-        "summary": "Get",
+        "summary": "Получить сведения о подготовке отчёта",
         "operationId": "privateReports.Get",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetReportRequest"
-              }
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -3978,27 +5324,53 @@
       }
     },
     "/reports/list": {
-      "post": {
+      "get": {
         "tags": [
-          "reports"
+          "Отчёты · Чтение"
         ],
-        "summary": "List",
+        "summary": "Найти отчёты по фильтрам",
         "operationId": "privateReports.List",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListReportsRequest"
-              }
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
             }
           },
-          "required": true
-        },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "processing",
+                "completed",
+                "failed",
+                "canceled"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -4009,9 +5381,9 @@
     "/reports/retry": {
       "post": {
         "tags": [
-          "reports"
+          "Отчёты · Действия"
         ],
-        "summary": "Retry",
+        "summary": "Повторить формирование отчёта",
         "operationId": "privateReports.Retry",
         "security": [
           {
@@ -4038,9 +5410,9 @@
     "/routing/build": {
       "post": {
         "tags": [
-          "routing"
+          "Позиции и маршруты · Чтение"
         ],
-        "summary": "BuildRoute",
+        "summary": "Рассчитать маршрут по точкам",
         "operationId": "privateRoutes.BuildRoute",
         "security": [
           {
@@ -4067,9 +5439,9 @@
     "/routing/create": {
       "post": {
         "tags": [
-          "routing"
+          "Позиции и маршруты · Действия"
         ],
-        "summary": "CreateRoute",
+        "summary": "Создать маршрут для бригады",
         "operationId": "privateRoutes.CreateRoute",
         "security": [
           {
@@ -4094,27 +5466,28 @@
       }
     },
     "/routing/get": {
-      "post": {
+      "get": {
         "tags": [
-          "routing"
+          "Позиции и маршруты · Чтение"
         ],
-        "summary": "GetRoute",
+        "summary": "Получить маршрут",
         "operationId": "privateRoutes.GetRoute",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetRoutingRouteRequest"
-              }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -4123,27 +5496,70 @@
       }
     },
     "/routing/list": {
-      "post": {
+      "get": {
         "tags": [
-          "routing"
+          "Позиции и маршруты · Чтение"
         ],
-        "summary": "ListRoutes",
+        "summary": "Найти маршруты по фильтрам",
         "operationId": "privateRoutes.ListRoutes",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListRoutingRoutesRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "PLANNED",
+                "ACTIVE",
+                "COMPLETED",
+                "CANCELLED"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -4154,9 +5570,9 @@
     "/routing/matrix": {
       "post": {
         "tags": [
-          "routing"
+          "Позиции и маршруты · Чтение"
         ],
-        "summary": "BuildMatrix",
+        "summary": "Рассчитать матрицу расстояний и времени в пути",
         "operationId": "privateRoutes.BuildMatrix",
         "security": [
           {
@@ -4183,9 +5599,9 @@
     "/routing/rank-candidates": {
       "post": {
         "tags": [
-          "routing"
+          "Позиции и маршруты · Чтение"
         ],
-        "summary": "RankCandidates",
+        "summary": "Упорядочить кандидатов по времени прибытия",
         "operationId": "privateRoutes.RankCandidates",
         "security": [
           {
@@ -4212,9 +5628,9 @@
     "/routing/recalculate": {
       "post": {
         "tags": [
-          "routing"
+          "Позиции и маршруты · Действия"
         ],
-        "summary": "RecalculateRoute",
+        "summary": "Пересчитать маршрут",
         "operationId": "privateRoutes.RecalculateRoute",
         "security": [
           {
@@ -4239,11 +5655,11 @@
       }
     },
     "/routing/set-status": {
-      "post": {
+      "patch": {
         "tags": [
-          "routing"
+          "Позиции и маршруты · Действия"
         ],
-        "summary": "SetRouteStatus",
+        "summary": "Изменить статус маршрута",
         "operationId": "privateRoutes.SetRouteStatus",
         "security": [
           {
@@ -4270,9 +5686,9 @@
     "/skills/create": {
       "post": {
         "tags": [
-          "skills"
+          "Справочники навыков и сертификатов · Действия"
         ],
-        "summary": "CreateSkill",
+        "summary": "Создать навык",
         "operationId": "privateSkills.CreateSkill",
         "security": [
           {
@@ -4306,9 +5722,9 @@
     "/skills/deactivate": {
       "post": {
         "tags": [
-          "skills"
+          "Справочники навыков и сертификатов · Действия"
         ],
-        "summary": "DeactivateSkill",
+        "summary": "Деактивировать навык",
         "operationId": "privateSkills.DeactivateSkill",
         "security": [
           {
@@ -4340,27 +5756,54 @@
       }
     },
     "/skills/list": {
-      "post": {
+      "get": {
         "tags": [
-          "skills"
+          "Справочники навыков и сертификатов · Чтение"
         ],
-        "summary": "ListSkills",
+        "summary": "Получить список навыков",
         "operationId": "privateSkills.ListSkills",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListSkillsRequest"
-              }
+        "parameters": [
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4376,11 +5819,11 @@
       }
     },
     "/skills/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "skills"
+          "Справочники навыков и сертификатов · Действия"
         ],
-        "summary": "UpdateSkill",
+        "summary": "Изменить навык",
         "operationId": "privateSkills.UpdateSkill",
         "security": [
           {
@@ -4412,27 +5855,28 @@
       }
     },
     "/sla/history/list": {
-      "post": {
+      "get": {
         "tags": [
-          "sla"
+          "Сроки и правила SLA · Чтение"
         ],
-        "summary": "ListHistory",
+        "summary": "Получить историю изменений SLA",
         "operationId": "privateSLA.ListHistory",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TicketIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -4443,9 +5887,9 @@
     "/sla/rules/create": {
       "post": {
         "tags": [
-          "sla"
+          "Сроки и правила SLA · Действия"
         ],
-        "summary": "CreateRule",
+        "summary": "Создать правило SLA",
         "operationId": "privateSLA.CreateRule",
         "security": [
           {
@@ -4470,27 +5914,28 @@
       }
     },
     "/sla/rules/delete": {
-      "post": {
+      "delete": {
         "tags": [
-          "sla"
+          "Сроки и правила SLA · Действия"
         ],
-        "summary": "DeleteRule",
+        "summary": "Удалить правило SLA",
         "operationId": "privateSLA.DeleteRule",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SLAIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -4499,27 +5944,28 @@
       }
     },
     "/sla/rules/get": {
-      "post": {
+      "get": {
         "tags": [
-          "sla"
+          "Сроки и правила SLA · Чтение"
         ],
-        "summary": "GetRule",
+        "summary": "Получить правило SLA",
         "operationId": "privateSLA.GetRule",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SLAIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -4528,27 +5974,67 @@
       }
     },
     "/sla/rules/list": {
-      "post": {
+      "get": {
         "tags": [
-          "sla"
+          "Сроки и правила SLA · Чтение"
         ],
-        "summary": "ListRules",
+        "summary": "Получить список правил SLA",
         "operationId": "privateSLA.ListRules",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListSLARulesRequest"
-              }
+        "parameters": [
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
-          "required": true
-        },
+          {
+            "name": "category_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -4557,11 +6043,11 @@
       }
     },
     "/sla/rules/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "sla"
+          "Сроки и правила SLA · Действия"
         ],
-        "summary": "UpdateRule",
+        "summary": "Изменить правило SLA",
         "operationId": "privateSLA.UpdateRule",
         "security": [
           {
@@ -4586,27 +6072,28 @@
       }
     },
     "/sla/tickets/get": {
-      "post": {
+      "get": {
         "tags": [
-          "sla"
+          "Сроки и правила SLA · Чтение"
         ],
-        "summary": "GetTicketSLA",
+        "summary": "Получить сроки по заявке",
         "operationId": "privateSLA.GetTicketSLA",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TicketIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -4615,27 +6102,59 @@
       }
     },
     "/sla/tickets/list": {
-      "post": {
+      "get": {
         "tags": [
-          "sla"
+          "Сроки и правила SLA · Чтение"
         ],
-        "summary": "ListTicketSLAs",
+        "summary": "Найти заявки по параметрам SLA",
         "operationId": "privateSLA.ListTicketSLAs",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListTicketSLAsRequest"
-              }
+        "parameters": [
+          {
+            "name": "breached",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
-          "required": true
-        },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -4646,9 +6165,9 @@
     "/ticket-categories/create": {
       "post": {
         "tags": [
-          "ticket-categories"
+          "Подразделения и категории заявок · Действия"
         ],
-        "summary": "CreateCategory",
+        "summary": "Создать категорию заявок",
         "operationId": "privateCategories.CreateCategory",
         "security": [
           {
@@ -4680,27 +6199,28 @@
       }
     },
     "/ticket-categories/delete": {
-      "post": {
+      "delete": {
         "tags": [
-          "ticket-categories"
+          "Подразделения и категории заявок · Действия"
         ],
-        "summary": "DeleteCategory",
+        "summary": "Удалить категорию заявок",
         "operationId": "privateCategories.DeleteCategory",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeleteCategoryRequest"
-              }
+        "parameters": [
+          {
+            "name": "category_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4716,27 +6236,28 @@
       }
     },
     "/ticket-categories/get": {
-      "post": {
+      "get": {
         "tags": [
-          "ticket-categories"
+          "Подразделения и категории заявок · Чтение"
         ],
-        "summary": "GetCategory",
+        "summary": "Получить категорию заявки",
         "operationId": "privateCategories.GetCategory",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetCategoryRequest"
-              }
+        "parameters": [
+          {
+            "name": "category_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4752,27 +6273,46 @@
       }
     },
     "/ticket-categories/list": {
-      "post": {
+      "get": {
         "tags": [
-          "ticket-categories"
+          "Подразделения и категории заявок · Чтение"
         ],
-        "summary": "ListCategories",
+        "summary": "Получить список категорий заявок",
         "operationId": "privateCategories.ListCategories",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListCategoriesRequest"
-              }
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
             }
           },
-          "required": true
-        },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "only_active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4788,11 +6328,11 @@
       }
     },
     "/ticket-categories/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "ticket-categories"
+          "Подразделения и категории заявок · Действия"
         ],
-        "summary": "UpdateCategory",
+        "summary": "Изменить категорию заявок",
         "operationId": "privateCategories.UpdateCategory",
         "security": [
           {
@@ -4826,9 +6366,9 @@
     "/tickets/assign-brigade": {
       "post": {
         "tags": [
-          "tickets"
+          "Заявки · Действия"
         ],
-        "summary": "AssignBrigade",
+        "summary": "Назначить бригаду на заявку",
         "operationId": "privateTickets.AssignBrigade",
         "security": [
           {
@@ -4862,9 +6402,9 @@
     "/tickets/cancel": {
       "post": {
         "tags": [
-          "tickets"
+          "Заявки · Действия"
         ],
-        "summary": "CancelTicket",
+        "summary": "Отменить заявку",
         "operationId": "privateTickets.CancelTicket",
         "security": [
           {
@@ -4896,11 +6436,11 @@
       }
     },
     "/tickets/change-status": {
-      "post": {
+      "patch": {
         "tags": [
-          "tickets"
+          "Заявки · Действия"
         ],
-        "summary": "ChangeTicketStatus",
+        "summary": "Изменить статус заявки",
         "operationId": "privateTickets.ChangeTicketStatus",
         "security": [
           {
@@ -4934,9 +6474,9 @@
     "/tickets/complete": {
       "post": {
         "tags": [
-          "tickets"
+          "Заявки · Действия"
         ],
-        "summary": "CompleteTicket",
+        "summary": "Завершить заявку",
         "operationId": "privateTickets.CompleteTicket",
         "security": [
           {
@@ -4970,9 +6510,9 @@
     "/tickets/create": {
       "post": {
         "tags": [
-          "tickets"
+          "Заявки · Действия"
         ],
-        "summary": "CreateTicket",
+        "summary": "Создать заявку",
         "operationId": "privateTickets.CreateTicket",
         "security": [
           {
@@ -5004,27 +6544,28 @@
       }
     },
     "/tickets/feedback/get": {
-      "post": {
+      "get": {
         "tags": [
-          "tickets"
+          "Заявки · Чтение"
         ],
-        "summary": "GetFeedback",
+        "summary": "Получить оценку выполненных работ",
         "operationId": "privateTickets.GetFeedback",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetTicketFeedbackRequest"
-              }
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -5035,9 +6576,9 @@
     "/tickets/feedback/submit": {
       "post": {
         "tags": [
-          "tickets"
+          "Заявки · Действия"
         ],
-        "summary": "SubmitFeedback",
+        "summary": "Оценить результат работ",
         "operationId": "privateTickets.SubmitFeedback",
         "security": [
           {
@@ -5062,27 +6603,28 @@
       }
     },
     "/tickets/get": {
-      "post": {
+      "get": {
         "tags": [
-          "tickets"
+          "Заявки · Чтение"
         ],
-        "summary": "GetTicket",
+        "summary": "Получить карточку заявки",
         "operationId": "privateTickets.GetTicket",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetTicketRequest"
-              }
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5098,27 +6640,38 @@
       }
     },
     "/tickets/integrations/list": {
-      "post": {
+      "get": {
         "tags": [
-          "tickets"
+          "Интеграции заявок · Чтение"
         ],
-        "summary": "ListIntegrations",
+        "summary": "Получить список интеграций",
         "operationId": "privateTickets.ListIntegrations",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListTicketIntegrationsRequest"
-              }
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
             }
           },
-          "required": true
-        },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5136,9 +6689,9 @@
     "/tickets/integrations/register": {
       "post": {
         "tags": [
-          "tickets"
+          "Интеграции заявок · Действия"
         ],
-        "summary": "RegisterIntegration",
+        "summary": "Зарегистрировать внешнюю систему",
         "operationId": "privateTickets.RegisterIntegration",
         "security": [
           {
@@ -5172,9 +6725,9 @@
     "/tickets/integrations/rotate-secret": {
       "post": {
         "tags": [
-          "tickets"
+          "Интеграции заявок · Действия"
         ],
-        "summary": "RotateIntegrationSecret",
+        "summary": "Заменить секрет интеграции",
         "operationId": "privateTickets.RotateIntegrationSecret",
         "security": [
           {
@@ -5206,11 +6759,11 @@
       }
     },
     "/tickets/integrations/set-active": {
-      "post": {
+      "patch": {
         "tags": [
-          "tickets"
+          "Интеграции заявок · Действия"
         ],
-        "summary": "SetIntegrationActive",
+        "summary": "Включить или отключить интеграцию",
         "operationId": "privateTickets.SetIntegrationActive",
         "security": [
           {
@@ -5235,27 +6788,145 @@
       }
     },
     "/tickets/list": {
-      "post": {
+      "get": {
         "tags": [
-          "tickets"
+          "Заявки · Чтение"
         ],
-        "summary": "ListTicket",
+        "summary": "Найти заявки по фильтрам",
         "operationId": "privateTickets.ListTicket",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListTicketRequest"
-              }
+        "parameters": [
+          {
+            "name": "brigade_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "category_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "LOW",
+                "MEDIUM",
+                "HIGH",
+                "EMERGENCY"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "created_at",
+                "updated_at",
+                "priority",
+                "status"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "NEW",
+                "ASSIGNED",
+                "IN_PROGRESS",
+                "DONE",
+                "CANCELED"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5273,9 +6944,9 @@
     "/tickets/reports/create": {
       "post": {
         "tags": [
-          "tickets"
+          "Заявки · Действия"
         ],
-        "summary": "CreateWorkReport",
+        "summary": "Добавить отчёт о выполненных работах",
         "operationId": "privateTickets.CreateWorkReport",
         "security": [
           {
@@ -5300,27 +6971,37 @@
       }
     },
     "/tickets/reports/list": {
-      "post": {
+      "get": {
         "tags": [
-          "tickets"
+          "Заявки · Чтение"
         ],
-        "summary": "ListWorkReports",
+        "summary": "Получить отчёты о выполнении заявки",
         "operationId": "privateTickets.ListWorkReports",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListWorkReportsRequest"
-              }
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "work_report_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -5331,9 +7012,9 @@
     "/tickets/requests/attach": {
       "post": {
         "tags": [
-          "tickets"
+          "Обращения и инциденты · Действия"
         ],
-        "summary": "AttachRequest",
+        "summary": "Привязать обращение к инциденту",
         "operationId": "privateTickets.AttachRequest",
         "security": [
           {
@@ -5360,9 +7041,9 @@
     "/tickets/requests/create": {
       "post": {
         "tags": [
-          "tickets"
+          "Обращения и инциденты · Действия"
         ],
-        "summary": "CreateRequest",
+        "summary": "Зарегистрировать обращение жителя",
         "operationId": "privateTickets.CreateRequest",
         "security": [
           {
@@ -5396,9 +7077,9 @@
     "/tickets/requests/detach": {
       "post": {
         "tags": [
-          "tickets"
+          "Обращения и инциденты · Действия"
         ],
-        "summary": "DetachRequest",
+        "summary": "Отвязать обращение от инцидента",
         "operationId": "privateTickets.DetachRequest",
         "security": [
           {
@@ -5423,27 +7104,47 @@
       }
     },
     "/tickets/requests/list": {
-      "post": {
+      "get": {
         "tags": [
-          "tickets"
+          "Обращения и инциденты · Чтение"
         ],
-        "summary": "ListIncidentRequests",
+        "summary": "Получить обращения, связанные с инцидентом",
         "operationId": "privateTickets.ListIncidentRequests",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListIncidentRequestsRequest"
-              }
+        "parameters": [
+          {
+            "name": "incident_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5459,27 +7160,47 @@
       }
     },
     "/tickets/status-history": {
-      "post": {
+      "get": {
         "tags": [
-          "tickets"
+          "Заявки · Чтение"
         ],
-        "summary": "GetTicketStatusHistory",
+        "summary": "Получить историю статусов заявки",
         "operationId": "privateTickets.GetTicketStatusHistory",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetTicketStatusHistoryRequest"
-              }
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5495,11 +7216,11 @@
       }
     },
     "/tickets/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "tickets"
+          "Заявки · Действия"
         ],
-        "summary": "UpdateTicket",
+        "summary": "Изменить данные заявки",
         "operationId": "privateTickets.UpdateTicket",
         "security": [
           {
@@ -5533,9 +7254,9 @@
     "/user-profiles/create": {
       "post": {
         "tags": [
-          "user-profiles"
+          "Профили пользователей · Действия"
         ],
-        "summary": "CreateUserProfile",
+        "summary": "Создать профиль пользователя",
         "operationId": "privateUserProfiles.CreateUserProfile",
         "security": [
           {
@@ -5567,27 +7288,28 @@
       }
     },
     "/user-profiles/get": {
-      "post": {
+      "get": {
         "tags": [
-          "user-profiles"
+          "Профили пользователей · Чтение"
         ],
-        "summary": "GetUserProfileByID",
+        "summary": "Получить профиль по его идентификатору",
         "operationId": "privateUserProfiles.GetUserProfileByID",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetUserProfileByIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5603,27 +7325,28 @@
       }
     },
     "/user-profiles/get-by-user": {
-      "post": {
+      "get": {
         "tags": [
-          "user-profiles"
+          "Профили пользователей · Чтение"
         ],
-        "summary": "GetUserProfileByUserID",
+        "summary": "Найти профиль по идентификатору пользователя",
         "operationId": "privateUserProfiles.GetUserProfileByUserID",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetUserProfileByUserIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5639,27 +7362,72 @@
       }
     },
     "/user-profiles/list": {
-      "post": {
+      "get": {
         "tags": [
-          "user-profiles"
+          "Профили пользователей · Чтение"
         ],
-        "summary": "ListUserProfiles",
+        "summary": "Найти профили пользователей",
         "operationId": "privateUserProfiles.ListUserProfiles",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListUserProfilesRequest"
-              }
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
             }
           },
-          "required": true
-        },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "created_at",
+                "updated_at",
+                "full_name"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5677,9 +7445,9 @@
     "/user-profiles/me": {
       "get": {
         "tags": [
-          "user-profiles"
+          "Профили пользователей · Чтение"
         ],
-        "summary": "GetMyUserProfile",
+        "summary": "Получить свой профиль",
         "operationId": "privateUserProfiles.GetMyUserProfile",
         "security": [
           {
@@ -5701,11 +7469,11 @@
       }
     },
     "/user-profiles/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "user-profiles"
+          "Профили пользователей · Действия"
         ],
-        "summary": "UpdateUserProfile",
+        "summary": "Изменить профиль пользователя",
         "operationId": "privateUserProfiles.UpdateUserProfile",
         "security": [
           {
@@ -5739,9 +7507,9 @@
     "/work-profile-certifications/expire": {
       "post": {
         "tags": [
-          "work-profile-certifications"
+          "Навыки и сертификаты сотрудников · Действия"
         ],
-        "summary": "ExpireWorkProfileCertifications",
+        "summary": "Пометить просроченные сертификаты",
         "operationId": "privateWorkProfileCertifications.ExpireWorkProfileCertifications",
         "security": [
           {
@@ -5773,27 +7541,71 @@
       }
     },
     "/work-profile-certifications/list": {
-      "post": {
+      "get": {
         "tags": [
-          "work-profile-certifications"
+          "Навыки и сертификаты сотрудников · Чтение"
         ],
-        "summary": "ListWorkProfileCertifications",
+        "summary": "Получить сертификаты сотрудника",
         "operationId": "privateWorkProfileCertifications.ListWorkProfileCertifications",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListWorkProfileCertificationsRequest"
-              }
+        "parameters": [
+          {
+            "name": "work_profile_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "certification_type_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "verified",
+                "rejected",
+                "expired",
+                "revoked"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -5811,9 +7623,9 @@
     "/work-profile-certifications/reject": {
       "post": {
         "tags": [
-          "work-profile-certifications"
+          "Навыки и сертификаты сотрудников · Действия"
         ],
-        "summary": "RejectWorkProfileCertification",
+        "summary": "Отклонить сертификат",
         "operationId": "privateWorkProfileCertifications.RejectWorkProfileCertification",
         "security": [
           {
@@ -5847,9 +7659,9 @@
     "/work-profile-certifications/revoke": {
       "post": {
         "tags": [
-          "work-profile-certifications"
+          "Навыки и сертификаты сотрудников · Действия"
         ],
-        "summary": "RevokeWorkProfileCertification",
+        "summary": "Отозвать сертификат",
         "operationId": "privateWorkProfileCertifications.RevokeWorkProfileCertification",
         "security": [
           {
@@ -5883,9 +7695,9 @@
     "/work-profile-certifications/upload": {
       "post": {
         "tags": [
-          "work-profile-certifications"
+          "Навыки и сертификаты сотрудников · Действия"
         ],
-        "summary": "UploadWorkProfileCertification",
+        "summary": "Загрузить сертификат сотрудника",
         "operationId": "privateWorkProfileCertifications.UploadWorkProfileCertification",
         "security": [
           {
@@ -5919,9 +7731,9 @@
     "/work-profile-certifications/verify": {
       "post": {
         "tags": [
-          "work-profile-certifications"
+          "Навыки и сертификаты сотрудников · Действия"
         ],
-        "summary": "VerifyWorkProfileCertification",
+        "summary": "Подтвердить сертификат",
         "operationId": "privateWorkProfileCertifications.VerifyWorkProfileCertification",
         "security": [
           {
@@ -5955,9 +7767,9 @@
     "/work-profile-skills/batch-list-effective": {
       "post": {
         "tags": [
-          "work-profile-skills"
+          "Навыки и сертификаты сотрудников · Чтение"
         ],
-        "summary": "BatchListEffectiveWorkProfileSkills",
+        "summary": "Получить навыки нескольких сотрудников",
         "operationId": "privateWorkProfileSkills.BatchListEffectiveWorkProfileSkills",
         "security": [
           {
@@ -5991,9 +7803,9 @@
     "/work-profile-skills/grant-manual": {
       "post": {
         "tags": [
-          "work-profile-skills"
+          "Навыки и сертификаты сотрудников · Действия"
         ],
-        "summary": "GrantManualWorkProfileSkill",
+        "summary": "Назначить навык вручную",
         "operationId": "privateWorkProfileSkills.GrantManualWorkProfileSkill",
         "security": [
           {
@@ -6025,27 +7837,41 @@
       }
     },
     "/work-profile-skills/has-skills": {
-      "post": {
+      "get": {
         "tags": [
-          "work-profile-skills"
+          "Навыки и сертификаты сотрудников · Чтение"
         ],
-        "summary": "CheckWorkProfileHasSkills",
+        "summary": "Проверить наличие требуемых навыков",
         "operationId": "privateWorkProfileSkills.CheckWorkProfileHasSkills",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CheckWorkProfileHasSkillsRequest"
-              }
+        "parameters": [
+          {
+            "name": "required_skill_ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
             }
           },
-          "required": true
-        },
+          {
+            "name": "work_profile_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -6061,27 +7887,28 @@
       }
     },
     "/work-profile-skills/list-effective": {
-      "post": {
+      "get": {
         "tags": [
-          "work-profile-skills"
+          "Навыки и сертификаты сотрудников · Чтение"
         ],
-        "summary": "ListEffectiveWorkProfileSkills",
+        "summary": "Получить действующие навыки сотрудника",
         "operationId": "privateWorkProfileSkills.ListEffectiveWorkProfileSkills",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListEffectiveWorkProfileSkillsRequest"
-              }
+        "parameters": [
+          {
+            "name": "work_profile_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -6099,9 +7926,9 @@
     "/work-profile-skills/revoke": {
       "post": {
         "tags": [
-          "work-profile-skills"
+          "Навыки и сертификаты сотрудников · Действия"
         ],
-        "summary": "RevokeWorkProfileSkillGrant",
+        "summary": "Отозвать назначенный навык",
         "operationId": "privateWorkProfileSkills.RevokeWorkProfileSkillGrant",
         "security": [
           {
@@ -6133,11 +7960,11 @@
       }
     },
     "/work-profiles/change-department": {
-      "post": {
+      "patch": {
         "tags": [
-          "work-profiles"
+          "Рабочие профили · Действия"
         ],
-        "summary": "ChangeWorkProfileDepartment",
+        "summary": "Перевести сотрудника в другое подразделение",
         "operationId": "privateWorkProfiles.ChangeWorkProfileDepartment",
         "security": [
           {
@@ -6171,9 +7998,9 @@
     "/work-profiles/create": {
       "post": {
         "tags": [
-          "work-profiles"
+          "Рабочие профили · Действия"
         ],
-        "summary": "CreateWorkProfile",
+        "summary": "Создать рабочий профиль",
         "operationId": "privateWorkProfiles.CreateWorkProfile",
         "security": [
           {
@@ -6207,9 +8034,9 @@
     "/work-profiles/deactivate": {
       "post": {
         "tags": [
-          "work-profiles"
+          "Рабочие профили · Действия"
         ],
-        "summary": "DeactivateWorkProfile",
+        "summary": "Деактивировать рабочий профиль",
         "operationId": "privateWorkProfiles.DeactivateWorkProfile",
         "security": [
           {
@@ -6241,27 +8068,28 @@
       }
     },
     "/work-profiles/get": {
-      "post": {
+      "get": {
         "tags": [
-          "work-profiles"
+          "Рабочие профили · Чтение"
         ],
-        "summary": "GetWorkProfileByID",
+        "summary": "Получить рабочий профиль",
         "operationId": "privateWorkProfiles.GetWorkProfileByID",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetWorkProfileByIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -6277,27 +8105,28 @@
       }
     },
     "/work-profiles/get-by-user": {
-      "post": {
+      "get": {
         "tags": [
-          "work-profiles"
+          "Рабочие профили · Чтение"
         ],
-        "summary": "GetWorkProfileByUserID",
+        "summary": "Найти рабочий профиль пользователя",
         "operationId": "privateWorkProfiles.GetWorkProfileByUserID",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GetWorkProfileByUserIDRequest"
-              }
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -6313,27 +8142,99 @@
       }
     },
     "/work-profiles/list": {
-      "post": {
+      "get": {
         "tags": [
-          "work-profiles"
+          "Рабочие профили · Чтение"
         ],
-        "summary": "ListWorkProfiles",
+        "summary": "Найти рабочие профили по фильтрам",
         "operationId": "privateWorkProfiles.ListWorkProfiles",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ListWorkProfilesRequest"
-              }
+        "parameters": [
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "created_at",
+                "updated_at",
+                "full_name",
+                "position",
+                "status",
+                "employee_number"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "inactive",
+                "on_shift",
+                "off_shift",
+                "suspended"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -6349,11 +8250,11 @@
       }
     },
     "/work-profiles/set-status": {
-      "post": {
+      "patch": {
         "tags": [
-          "work-profiles"
+          "Рабочие профили · Действия"
         ],
-        "summary": "SetWorkProfileStatus",
+        "summary": "Изменить статус рабочего профиля",
         "operationId": "privateWorkProfiles.SetWorkProfileStatus",
         "security": [
           {
@@ -6385,27 +8286,47 @@
       }
     },
     "/work-profiles/status-history": {
-      "post": {
+      "get": {
         "tags": [
-          "work-profiles"
+          "Рабочие профили · Чтение"
         ],
-        "summary": "GetWorkProfileStatusHistory",
+        "summary": "Получить историю статусов рабочего профиля",
         "operationId": "privateWorkProfiles.GetWorkProfileStatusHistory",
         "security": [
           {
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkProfileStatusHistoryRequest"
-              }
+        "parameters": [
+          {
+            "name": "work_profile_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -6421,11 +8342,11 @@
       }
     },
     "/work-profiles/update": {
-      "post": {
+      "patch": {
         "tags": [
-          "work-profiles"
+          "Рабочие профили · Действия"
         ],
-        "summary": "UpdateWorkProfile",
+        "summary": "Изменить рабочий профиль",
         "operationId": "privateWorkProfiles.UpdateWorkProfile",
         "security": [
           {
@@ -6677,6 +8598,10 @@
             "type": "string"
           },
           "kind": {
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uuid",
             "type": "string"
           },
           "recommendation": {
@@ -8331,6 +10256,13 @@
             "maxLength": 3000,
             "type": "string"
           },
+          "intake_kind": {
+            "enum": [
+              "REPORT",
+              "WORK_PART"
+            ],
+            "type": "string"
+          },
           "latitude": {
             "type": "number"
           },
@@ -9972,6 +11904,9 @@
           "is_composite": {
             "type": "boolean"
           },
+          "report_total": {
+            "type": "integer"
+          },
           "requests": {
             "items": {
               "$ref": "#/components/schemas/Ticket"
@@ -9979,6 +11914,9 @@
             "type": "array"
           },
           "total": {
+            "type": "integer"
+          },
+          "work_total": {
             "type": "integer"
           }
         },
@@ -10466,6 +12404,10 @@
           "ticket_id": {
             "format": "uuid",
             "type": "string"
+          },
+          "work_report_id": {
+            "format": "uuid",
+            "type": "string"
           }
         },
         "required": [
@@ -10815,6 +12757,10 @@
       },
       "RecalculateRoutingRouteRequest": {
         "properties": {
+          "completed_waypoints": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "current_position": {
             "$ref": "#/components/schemas/RoutingPoint"
           },
@@ -11612,6 +13558,9 @@
           "description": {
             "type": "string"
           },
+          "dispatch_kind": {
+            "type": "string"
+          },
           "external_id": {
             "type": "string"
           },
@@ -11647,6 +13596,9 @@
           },
           "user_id": {
             "type": "string"
+          },
+          "work_status": {
+            "$ref": "#/components/schemas/TicketStatus"
           }
         },
         "type": "object"

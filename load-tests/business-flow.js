@@ -1,3 +1,4 @@
+import { send } from "./transport.js";
 import http from "k6/http";
 import { check, fail, sleep } from "k6";
 
@@ -39,8 +40,8 @@ function headers(token, extra = {}) {
   return result;
 }
 
-function post(path, body, token, expected, extraHeaders = {}) {
-  const res = http.post(`${baseUrl}${path}`, JSON.stringify(body), {
+function callGateway(method, path, body, token, expected, extraHeaders = {}) {
+  const res = send(method, `${baseUrl}${path}`, body, {
     headers: headers(token, extraHeaders),
   });
 
@@ -132,38 +133,38 @@ export default function () {
 
   get("/health", token, 200);
 
-  const departmentRes = post("/departments/create", {
+  const departmentRes = callGateway("POST", "/departments/create", {
     name: `Load Department ${unique}`,
     description: "Created by k6 business flow",
   }, token, 201);
   const departmentID = idFrom(departmentRes, "/departments/create", (body) => body.department && body.department.id);
 
-  post("/departments/get", { id: departmentID }, token, 200);
-  post("/departments/list", { limit: 20, offset: 0, sort_by: "created_at", sort_order: "desc" }, token, 200);
-  post("/departments/update", {
+  callGateway("GET", "/departments/get", { id: departmentID }, token, 200);
+  callGateway("GET", "/departments/list", { limit: 20, offset: 0, sort_by: "created_at", sort_order: "desc" }, token, 200);
+  callGateway("PATCH", "/departments/update", {
     id: departmentID,
     name: `Load Department ${unique} Updated`,
     description: "Updated by k6 business flow",
     status: "active",
   }, token, 200);
 
-  const categoryRes = post("/ticket-categories/create", {
+  const categoryRes = callGateway("POST", "/ticket-categories/create", {
     code: `k6-${unique}`,
     name: `Load Category ${unique}`,
     description: "Created by k6 business flow",
   }, token, 201);
   const categoryID = idFrom(categoryRes, "/ticket-categories/create", (body) => body.category && body.category.id);
 
-  post("/ticket-categories/get", { category_id: categoryID }, token, 200);
-  post("/ticket-categories/list", { only_active: true, limit: 20, offset: 0 }, token, 200);
-  post("/ticket-categories/update", {
+  callGateway("GET", "/ticket-categories/get", { category_id: categoryID }, token, 200);
+  callGateway("GET", "/ticket-categories/list", { only_active: true, limit: 20, offset: 0 }, token, 200);
+  callGateway("PATCH", "/ticket-categories/update", {
     category_id: categoryID,
     name: `Load Category ${unique} Updated`,
     description: "Updated by k6 business flow",
     is_active: true,
   }, token, 200);
 
-  const brigadeRes = post("/brigades/create", {
+  const brigadeRes = callGateway("POST", "/brigades/create", {
     department_id: departmentID,
     name: `Load Brigade ${unique}`,
     description: "Created by k6 business flow",
@@ -171,17 +172,17 @@ export default function () {
   }, token, 201, { "X-Actor-Department-ID": departmentID });
   const brigadeID = idFrom(brigadeRes, "/brigades/create", (body) => body.brigade && body.brigade.id);
 
-  post("/brigades/get", { id: brigadeID }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigades/list", { department_id: departmentID, limit: 20, offset: 0 }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigades/update", {
+  callGateway("GET", "/brigades/get", { id: brigadeID }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("GET", "/brigades/list", { department_id: departmentID, limit: 20, offset: 0 }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("PATCH", "/brigades/update", {
     id: brigadeID,
     name: `Load Brigade ${unique} Updated`,
     description: "Updated by k6 business flow",
     specialization: "water_repair",
   }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigades/status-history", { brigade_id: brigadeID, limit: 20, offset: 0 }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("GET", "/brigades/status-history", { brigade_id: brigadeID, limit: 20, offset: 0 }, token, 200, { "X-Actor-Department-ID": departmentID });
 
-  const memberRes = post("/brigade-members/add", {
+  const memberRes = callGateway("POST", "/brigade-members/add", {
     brigade_id: brigadeID,
     user_id: actorID,
     role: "lead",
@@ -189,42 +190,42 @@ export default function () {
   }, token, 201, { "X-Actor-Department-ID": departmentID });
   const memberID = idFrom(memberRes, "/brigade-members/add", (body) => body.member && body.member.id);
 
-  post("/brigade-members/list", { brigade_id: brigadeID, active: true, limit: 20, offset: 0 }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigade-members/change-role", {
+  callGateway("GET", "/brigade-members/list", { brigade_id: brigadeID, active: true, limit: 20, offset: 0 }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("PATCH", "/brigade-members/change-role", {
     brigade_id: brigadeID,
     member_id: memberID,
     role: "driver",
     changed_by_user_id: actorID,
   }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigade-members/set-availability", {
+  callGateway("PATCH", "/brigade-members/set-availability", {
     brigade_id: brigadeID,
     member_id: memberID,
     status: "available",
     reason: "k6 availability",
     changed_by_user_id: actorID,
   }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigade-members/history", { brigade_id: brigadeID, member_id: memberID, limit: 20, offset: 0 }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigade-members/status-history", { brigade_id: brigadeID, member_id: memberID, limit: 20, offset: 0 }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigades/get-by-user", { user_id: actorID, only_active: true }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("GET", "/brigade-members/history", { brigade_id: brigadeID, member_id: memberID, limit: 20, offset: 0 }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("GET", "/brigade-members/status-history", { brigade_id: brigadeID, member_id: memberID, limit: 20, offset: 0 }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("GET", "/brigades/get-by-user", { user_id: actorID, only_active: true }, token, 200, { "X-Actor-Department-ID": departmentID });
 
-  const skillRes = post("/skills/create", {
+  const skillRes = callGateway("POST", "/skills/create", {
     code: `skill-${unique}`,
     name: `Load Skill ${unique}`,
     description: "Created by k6 business flow",
   }, token, 201);
   const skillID = idFrom(skillRes, "/skills/create", (body) => body.skill && body.skill.id);
 
-  post("/skills/list", { active: true, limit: 20, offset: 0 }, token, 200);
-  post("/skills/update", {
+  callGateway("GET", "/skills/list", { active: true, limit: 20, offset: 0 }, token, 200);
+  callGateway("PATCH", "/skills/update", {
     id: skillID,
     name: `Load Skill ${unique} Updated`,
     description: "Updated by k6 business flow",
     active: true,
   }, token, 200);
-  post("/brigade-skills/add", { brigade_id: brigadeID, skill_id: skillID }, token, 201, { "X-Actor-Department-ID": departmentID });
-  post("/brigade-skills/list", { brigade_id: brigadeID, active: true }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("POST", "/brigade-skills/add", { brigade_id: brigadeID, skill_id: skillID }, token, 201, { "X-Actor-Department-ID": departmentID });
+  callGateway("GET", "/brigade-skills/list", { brigade_id: brigadeID, active: true }, token, 200, { "X-Actor-Department-ID": departmentID });
 
-  post("/brigade-schedules/set", {
+  callGateway("PUT", "/brigade-schedules/set", {
     brigade_id: brigadeID,
     items: [1, 2, 3, 4, 5, 6, 7].map(function (day) {
       return {
@@ -235,7 +236,7 @@ export default function () {
       };
     }),
   }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigade-schedules/list", { brigade_id: brigadeID, active: true }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("GET", "/brigade-schedules/list", { brigade_id: brigadeID, active: true }, token, 200, { "X-Actor-Department-ID": departmentID });
 
   const geoJSON = JSON.stringify({
     type: "Polygon",
@@ -247,7 +248,7 @@ export default function () {
       [37.50, 55.70],
     ]],
   });
-  const zoneRes = post("/brigade-zones/create", {
+  const zoneRes = callGateway("POST", "/brigade-zones/create", {
     brigade_id: brigadeID,
     department_id: departmentID,
     name: `Load Zone ${unique}`,
@@ -256,9 +257,9 @@ export default function () {
   }, token, 201, { "X-Actor-Department-ID": departmentID });
   const zoneID = idFrom(zoneRes, "/brigade-zones/create", (body) => body.zone && body.zone.id);
 
-  post("/brigade-zones/list", { brigade_id: brigadeID, active: true }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigade-zones/covers-point", { brigade_id: brigadeID, longitude: 37.6173, latitude: 55.7558 }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigade-zones/find-by-point", {
+  callGateway("GET", "/brigade-zones/list", { brigade_id: brigadeID, active: true }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("GET", "/brigade-zones/covers-point", { brigade_id: brigadeID, longitude: 37.6173, latitude: 55.7558 }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("GET", "/brigade-zones/find-by-point", {
     department_id: departmentID,
     longitude: 37.6173,
     latitude: 55.7558,
@@ -268,7 +269,7 @@ export default function () {
     limit: 20,
     offset: 0,
   }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigade-zones/update", {
+  callGateway("PATCH", "/brigade-zones/update", {
     id: zoneID,
     name: `Load Zone ${unique} Updated`,
     geo_json: geoJSON,
@@ -276,20 +277,20 @@ export default function () {
     active: true,
   }, token, 200, { "X-Actor-Department-ID": departmentID });
 
-  post("/brigades/set-status", {
+  callGateway("PATCH", "/brigades/set-status", {
     brigade_id: brigadeID,
     status: "active",
     reason: "k6 activation",
     changed_by_user_id: actorID,
   }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigades/set-status", {
+  callGateway("PATCH", "/brigades/set-status", {
     brigade_id: brigadeID,
     status: "available",
     reason: "k6 availability",
     changed_by_user_id: actorID,
   }, token, 200, { "X-Actor-Department-ID": departmentID });
 
-  const ticketRes = post("/tickets/create", {
+  const ticketRes = callGateway("POST", "/tickets/create", {
     department_id: departmentID,
     category_id: categoryID,
     title: `Load Ticket ${unique}`,
@@ -301,9 +302,9 @@ export default function () {
   }, token, 201);
   const ticketID = idFrom(ticketRes, "/tickets/create", (body) => body.ticket && body.ticket.id);
 
-  post("/tickets/get", { ticket_id: ticketID }, token, 200);
-  post("/tickets/list", { department_id: departmentID, limit: 20, offset: 0 }, token, 200);
-  post("/tickets/update", {
+  callGateway("GET", "/tickets/get", { ticket_id: ticketID }, token, 200);
+  callGateway("GET", "/tickets/list", { department_id: departmentID, limit: 20, offset: 0 }, token, 200);
+  callGateway("PATCH", "/tickets/update", {
     ticket_id: ticketID,
     title: `Load Ticket ${unique} Updated`,
     description: "Updated by k6 business flow",
@@ -312,20 +313,20 @@ export default function () {
     latitude: 55.756,
     longitude: 37.618,
   }, token, 200);
-  post("/tickets/assign-brigade", {
+  callGateway("POST", "/tickets/assign-brigade", {
     ticket_id: ticketID,
     brigade_id: brigadeID,
     comment: "Assigned by k6",
   }, token, 200);
-  post("/tickets/change-status", {
+  callGateway("PATCH", "/tickets/change-status", {
     ticket_id: ticketID,
     new_status: "in_progress",
     comment: "Started by k6",
   }, token, 200);
-  post("/tickets/status-history", { ticket_id: ticketID, limit: 20, offset: 0 }, token, 200);
-  post("/tickets/complete", { ticket_id: ticketID, comment: "Completed by k6" }, token, 200);
+  callGateway("GET", "/tickets/status-history", { ticket_id: ticketID, limit: 20, offset: 0 }, token, 200);
+  callGateway("POST", "/tickets/complete", { ticket_id: ticketID, comment: "Completed by k6" }, token, 200);
 
-  const cancelTicketRes = post("/tickets/create", {
+  const cancelTicketRes = callGateway("POST", "/tickets/create", {
     department_id: departmentID,
     category_id: categoryID,
     title: `Load Cancel Ticket ${unique}`,
@@ -336,9 +337,9 @@ export default function () {
     longitude: 37.6173,
   }, token, 201);
   const cancelTicketID = idFrom(cancelTicketRes, "/tickets/create cancel", (body) => body.ticket && body.ticket.id);
-  post("/tickets/cancel", { ticket_id: cancelTicketID, reason: "Canceled by k6" }, token, 200);
+  callGateway("POST", "/tickets/cancel", { ticket_id: cancelTicketID, reason: "Canceled by k6" }, token, 200);
 
-  post("/brigades/available", {
+  callGateway("GET", "/brigades/available", {
     department_id: departmentID,
     longitude: 37.6173,
     latitude: 55.7558,
@@ -347,7 +348,7 @@ export default function () {
     limit: 20,
     offset: 0,
   }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigades/can-handle-ticket", {
+  callGateway("GET", "/brigades/can-handle-ticket", {
     brigade_id: brigadeID,
     department_id: departmentID,
     longitude: 37.6173,
@@ -356,19 +357,19 @@ export default function () {
     required_roles: [],
   }, token, 200, { "X-Actor-Department-ID": departmentID });
 
-  post("/brigades/deactivate", { id: brigadeID, reason: "Deactivated by k6", changed_by_user_id: actorID }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigade-zones/delete", { id: zoneID }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigade-skills/remove", { brigade_id: brigadeID, skill_id: skillID }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/brigade-members/remove", {
+  callGateway("POST", "/brigades/deactivate", { id: brigadeID, reason: "Deactivated by k6", changed_by_user_id: actorID }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("DELETE", "/brigade-zones/delete", { id: zoneID }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("DELETE", "/brigade-skills/remove", { brigade_id: brigadeID, skill_id: skillID }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("DELETE", "/brigade-members/remove", {
     brigade_id: brigadeID,
     member_id: memberID,
     reason: "Removed by k6",
     changed_by_user_id: actorID,
   }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/skills/deactivate", { id: skillID }, token, 200);
-  post("/ticket-categories/delete", { category_id: categoryID }, token, 200);
-  post("/brigades/archive", { id: brigadeID, reason: "Archived by k6", changed_by_user_id: actorID }, token, 200, { "X-Actor-Department-ID": departmentID });
-  post("/departments/delete", { id: departmentID }, token, 200);
+  callGateway("POST", "/skills/deactivate", { id: skillID }, token, 200);
+  callGateway("DELETE", "/ticket-categories/delete", { category_id: categoryID }, token, 200);
+  callGateway("POST", "/brigades/archive", { id: brigadeID, reason: "Archived by k6", changed_by_user_id: actorID }, token, 200, { "X-Actor-Department-ID": departmentID });
+  callGateway("DELETE", "/departments/delete", { id: departmentID }, token, 200);
 
   sleep(sleepSeconds);
 }

@@ -867,7 +867,9 @@ func (r *AnalyticsRepoStruct) routingEfficiency(ctx context.Context, filter mode
 }
 
 // etaAccuracy сравнивает ETA последней ревизии маршрута с первой последующей позицией
-// бригады в пределах max(100 м, точность GPS) от цели. Возвращает MAE, смещение,
+// с явным simulated=false в интервале назначения этой заявки этой бригаде. Неясная
+// принадлежность и точки после закрытия маршрута или заявки не являются прибытием.
+// Радиус — max(100 м, точность GPS). Возвращает MAE, смещение,
 // P95 абсолютной ошибки в секундах и долю ошибок не больше пяти минут.
 func (r *AnalyticsRepoStruct) etaAccuracy(ctx context.Context, filter models.Filter) (models.RoutingEfficiency, error) {
 	timeWhere, args := buildTimeFilter(filter, "route.occurred_at")
@@ -876,14 +878,25 @@ func (r *AnalyticsRepoStruct) etaAccuracy(ctx context.Context, filter models.Fil
 		dimensionWhere = strings.ReplaceAll(dimensionWhere, dimension, "ticket."+dimension)
 	}
 	args = append(args, dimensionArgs...)
+	positionLimit := "1=1"
+	if filter.To != nil {
+		positionLimit = "occurred_at<=?"
+		args = append(args, *filter.To)
+	}
+
+	// До Ticket.AssignBrigade Dispatch уже создаёт прогноз. Сначала ищем
+	// действующее назначение в момент прогноза; иначе — первое назначение
+	// этой заявки после прогноза, только если его получатель тот же.
 	query := `WITH tickets AS (
 		SELECT ticket_id,argMaxIf(department_id,occurred_at,department_id!='') department_id,
 			argMaxIf(category_id,occurred_at,category_id!='') category_id,argMaxIf(priority,occurred_at,priority!='') priority,
 			argMaxIf(brigade_id,occurred_at,brigade_id!='') brigade_id,
-			argMaxIf(assignment_mode,occurred_at,assignment_mode!='') assignment_mode
+			argMaxIf(assignment_mode,occurred_at,assignment_mode!='') assignment_mode,
+			minIf(occurred_at,upperUTF8(status) IN ('DONE','CANCELED','CANCELLED','ARCHIVED')
+				OR lowerUTF8(event_type) IN ('ticket.completed','ticket.canceled','ticket.cancelled')) terminal_at
 		FROM domain_events_projection_v1 FINAL WHERE projection_eligible AND topic='tickets.events.v1' AND ticket_id!='' GROUP BY ticket_id
 	), predictions AS (
-		SELECT route.route_id route_id,any(route.brigade_id) brigade_id,
+		SELECT route.route_id route_id,any(route.ticket_id) ticket_id,any(route.brigade_id) brigade_id,any(ticket.terminal_at) terminal_at,
 			argMax(route.occurred_at,ifNull(route.route_revision,0)) predicted_at,
 			argMax(ifNull(route.duration_seconds,0),ifNull(route.route_revision,0)) duration_seconds,
 			argMax(ifNull(route.destination_latitude,0),ifNull(route.route_revision,0)) destination_latitude,
@@ -894,15 +907,60 @@ func (r *AnalyticsRepoStruct) etaAccuracy(ctx context.Context, filter models.Fil
 			AND route.route_id!='' AND route.duration_seconds>0 AND route.destination_latitude IS NOT NULL
 			AND route.destination_longitude IS NOT NULL AND ` + timeWhere + ` AND ` + dimensionWhere + `
 		GROUP BY route.route_id
+	), assignments AS (
+		SELECT brigade_id,ticket_id,occurred_at AS assigned_at,
+			leadInFrame(occurred_at,1,toDateTime64('2299-12-31',3,'UTC')) OVER
+				(PARTITION BY brigade_id ORDER BY occurred_at,event_id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) brigade_until,
+			leadInFrame(occurred_at,1,toDateTime64('2299-12-31',3,'UTC')) OVER
+				(PARTITION BY ticket_id ORDER BY occurred_at,event_id ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) ticket_until,
+			lagInFrame(occurred_at,1,toDateTime64(0,3,'UTC')) OVER
+				(PARTITION BY ticket_id ORDER BY occurred_at,event_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) previous_ticket_assignment,
+			count() OVER (PARTITION BY brigade_id,occurred_at) simultaneous_brigade,
+			count() OVER (PARTITION BY ticket_id,occurred_at) simultaneous_ticket
+		FROM domain_events_projection_v1 FINAL WHERE projection_eligible AND topic='tickets.events.v1'
+			AND lowerUTF8(event_type)='ticket.assigned' AND brigade_id!='' AND ticket_id!=''
+	), candidate_assignments AS (
+		SELECT prediction.route_id AS route_id,
+			prediction.brigade_id AS brigade_id,
+			prediction.predicted_at AS predicted_at,
+			prediction.duration_seconds AS duration_seconds,
+			prediction.destination_longitude AS destination_longitude,
+			prediction.destination_latitude AS destination_latitude,
+			prediction.terminal_at AS terminal_at,
+			assignment.assigned_at AS assigned_at,
+			least(assignment.brigade_until,assignment.ticket_until) AS assigned_until,
+			row_number() OVER (PARTITION BY prediction.route_id
+				ORDER BY (prediction.predicted_at>=assignment.assigned_at) DESC, assignment.assigned_at ASC) AS precedence
+		FROM predictions prediction INNER JOIN assignments assignment
+			ON assignment.brigade_id=prediction.brigade_id AND assignment.ticket_id=prediction.ticket_id
+		WHERE assignment.simultaneous_brigade=1 AND assignment.simultaneous_ticket=1
+			AND prediction.predicted_at>=assignment.previous_ticket_assignment
+			AND prediction.predicted_at<least(assignment.brigade_until,assignment.ticket_until)
+	), route_ends AS (
+		SELECT route_id,min(occurred_at) AS ended_at FROM domain_events_projection_v1 FINAL
+		WHERE projection_eligible AND topic='routing.events.v1' AND route_id!=''
+			AND upperUTF8(status) IN ('COMPLETED','CANCELLED','CANCELED') GROUP BY route_id
 	), arrivals AS (
-		SELECT prediction.route_id,prediction.predicted_at,prediction.duration_seconds,
+		SELECT prediction.route_id AS route_id,
+			prediction.predicted_at AS predicted_at,
+			prediction.duration_seconds AS duration_seconds,
 			minIf(position.occurred_at,position.occurred_at>prediction.predicted_at
+				AND position.occurred_at>=prediction.assigned_at
+				AND position.occurred_at<prediction.assigned_until
+				AND (prediction.terminal_at=toDateTime64(0,3) OR position.occurred_at<=prediction.terminal_at)
+				AND (ifNull(route_end.ended_at,toDateTime64(0,3))=toDateTime64(0,3) OR position.occurred_at<=route_end.ended_at)
 				AND greatCircleDistance(position.longitude,position.latitude,prediction.destination_longitude,prediction.destination_latitude)
 				<=greatest(100,ifNull(position.accuracy_meters,100))) actual_at
-		FROM predictions prediction LEFT JOIN (
+		FROM candidate_assignments prediction
+		LEFT JOIN route_ends route_end ON route_end.route_id=prediction.route_id
+		INNER JOIN (
 			SELECT * FROM domain_events_projection_v1 FINAL WHERE projection_eligible AND topic='locations.events.v1'
 				AND lowerUTF8(event_type)='vehiclepositionupdated' AND latitude IS NOT NULL AND longitude IS NOT NULL
+				AND if(JSONHas(payload,'payload'),JSONExtractRaw(payload,'payload','simulated'),
+					JSONExtractRaw(payload,'simulated'))='false'
+				AND ` + positionLimit + `
 		) position ON position.brigade_id=prediction.brigade_id
+		WHERE prediction.precedence=1
 		GROUP BY prediction.route_id,prediction.predicted_at,prediction.duration_seconds
 	), errors AS (
 		SELECT toFloat64(dateDiff('second',addSeconds(predicted_at,toInt64(duration_seconds)),actual_at)) error_seconds
@@ -947,9 +1005,20 @@ func (r *AnalyticsRepoStruct) capacityForecast(ctx context.Context, filter model
 		return models.CapacityForecast{}, err
 	}
 
-	result.RequiredBrigades = uint64(math.Ceil(result.PeakHourlyIncoming * overview.AvgResolutionSeconds / 3600))
-	result.Formula = "ceil(peak_hourly_incoming × average_resolution_seconds / 3600)"
+	applyCrewEstimate(&result, overview.AvgResolutionSeconds)
 	return result, nil
+}
+
+// applyCrewEstimate различает нулевой спрос и неизвестную трудоёмкость заявок.
+// Числовое поле старого контракта не nullable: формула маркирует отсутствие оценки.
+func applyCrewEstimate(result *models.CapacityForecast, seconds float64) {
+	if result.PeakHourlyIncoming > 0 && seconds <= 0 {
+		result.Formula = "insufficient_resolution_data"
+		return
+	}
+
+	result.RequiredBrigades = uint64(math.Ceil(result.PeakHourlyIncoming * seconds / 3600))
+	result.Formula = "ceil(peak_hourly_incoming × average_resolution_seconds / 3600)"
 }
 
 // eligibleBrigadeIDs возвращает ID бригад со статусом ACTIVE, AVAILABLE, BUSY,
@@ -1837,23 +1906,36 @@ func (r *AnalyticsRepoStruct) AssetSummary(ctx context.Context, f models.Filter,
 	where, args := buildFilter(f, "occurred_at")
 	where += " AND projection_eligible AND topic='assets.events.v1'"
 	var v models.AssetSummary
-	e := r.db.QueryRow(ctx, `SELECT countIf(event_type='asset.CREATED'),countIf(event_type='asset.INCIDENT_RECORDED'),countIf(event_type='asset.INCIDENT_RECORDED' AND JSONExtractBool(payload,'data','Repeated')),countIf(event_type='asset.REPAIR_COMPLETED'),countIf(event_type='asset.INSPECTION_RECORDED'),countIf(event_type='asset.RISK_UPDATED' AND JSONExtractString(payload,'data','Level')='CRITICAL') FROM domain_events_projection_v1 FINAL WHERE `+where, args...).Scan(&v.Created, &v.Incidents, &v.Repeated, &v.Repairs, &v.Inspections, &v.Critical)
+	query := `SELECT
+		countIf(event_type='asset.CREATED'),
+		countIf(event_type='asset.INCIDENT_RECORDED'),
+		countIf(event_type='asset.INCIDENT_RECORDED' AND JSONExtractBool(payload,'data','Repeated')),
+		countIf(event_type='asset.REPAIR_COMPLETED'),
+		countIf(event_type='asset.INSPECTION_RECORDED'),
+		countIf(event_type='asset.RISK_UPDATED' AND JSONExtractString(payload,'data','Level')='CRITICAL')
+	FROM domain_events_projection_v1 FINAL WHERE ` + where
+	e := r.db.QueryRow(ctx, query, args...).Scan(
+		&v.Created, &v.Incidents, &v.Repeated, &v.Repairs, &v.Inspections, &v.Critical,
+	)
 
 	if e != nil {
 		return v, e
 	}
 
-	v.ByType, e = r.assetGroups(ctx, where, args, "JSONExtractString(payload,'data','Type')", assetType)
+	const typeDimension = "coalesce(nullIf(JSONExtractString(payload,'asset_type'),''),nullIf(JSONExtractString(payload,'data','Type'),''),'UNKNOWN')"
+	const districtDimension = "coalesce(nullIf(JSONExtractString(payload,'district'),''),nullIf(JSONExtractString(payload,'data','District'),''),'UNKNOWN')"
 
-	if e == nil {
-		v.ByDistrict, e = r.assetGroups(ctx, where, args, "JSONExtractString(payload,'data','District')", district)
+	v.ByType, e = r.assetGroups(ctx, where, args, typeDimension, assetType)
+	if e != nil {
+		return v, e
 	}
 
+	v.ByDistrict, e = r.assetGroups(ctx, where, args, districtDimension, district)
 	return v, e
 }
 
 // assetGroups возвращает до 50 групп событий объектов по внутреннему SQL-выражению,
-// с необязательным фильтром его значения. Исключает пустые ключи и сортирует по числу инцидентов.
+// с необязательным фильтром его значения. Отсутствующее измерение остаётся в UNKNOWN; сортирует по числу инцидентов.
 func (r *AnalyticsRepoStruct) assetGroups(ctx context.Context, where string, args []any, column string, filter *string) ([]models.AssetBreakdown, error) {
 
 	if filter != nil {
@@ -1861,7 +1943,16 @@ func (r *AnalyticsRepoStruct) assetGroups(ctx context.Context, where string, arg
 		args = append(args, *filter)
 	}
 
-	rows, e := r.db.Query(ctx, `SELECT `+column+` key,countIf(event_type='asset.INCIDENT_RECORDED') incidents,countIf(event_type='asset.INCIDENT_RECORDED' AND JSONExtractBool(payload,'data','Repeated')),countIf(event_type='asset.REPAIR_COMPLETED'),countIf(event_type='asset.RISK_UPDATED' AND JSONExtractString(payload,'data','Level')='CRITICAL') FROM domain_events_projection_v1 FINAL WHERE `+where+` GROUP BY key HAVING key!='' ORDER BY incidents DESC LIMIT 50`, args...)
+	query := `SELECT ` + column + ` AS key,
+		countIf(event_type='asset.INCIDENT_RECORDED') AS incidents,
+		countIf(event_type='asset.INCIDENT_RECORDED' AND JSONExtractBool(payload,'data','Repeated')),
+		countIf(event_type='asset.REPAIR_COMPLETED'),
+		countIf(event_type='asset.RISK_UPDATED' AND JSONExtractString(payload,'data','Level')='CRITICAL')
+	FROM domain_events_projection_v1 FINAL
+	WHERE ` + where + `
+	GROUP BY key ORDER BY incidents DESC,key LIMIT 50`
+
+	rows, e := r.db.Query(ctx, query, args...)
 
 	if e != nil {
 		return nil, e

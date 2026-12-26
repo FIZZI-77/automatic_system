@@ -85,6 +85,10 @@ func (h *Handler) ConfirmUpload(ctx context.Context, req *filev1.ConfirmUploadRe
 // LinkFile разбирает UUID файла, пользователя и ресурса и передаёт связь сервису.
 // Ошибки UUID возвращает как InvalidArgument, ошибки сервиса — через serviceError.
 func (h *Handler) LinkFile(ctx context.Context, req *filev1.LinkFileRequest) (*filev1.LinkFileResponse, error) {
+	if req.GetResourceType() == "work_report_bundle" {
+		return h.linkWorkReport(ctx, req)
+	}
+
 	if !h.canLink(ctx, req.GetActorRoles()) {
 		return nil, status.Error(codes.PermissionDenied, "resource linking requires the report workflow or admin")
 	}
@@ -115,6 +119,47 @@ func (h *Handler) LinkFile(ctx context.Context, req *filev1.LinkFileRequest) (*f
 	return &filev1.LinkFileResponse{File: toProtoFile(file)}, nil
 }
 
+// linkWorkReport принимает только внутреннюю команду Report. В базе набор
+// остаётся обычным ресурсом work_report; новый вид запроса не является ресурсом.
+func (h *Handler) linkWorkReport(ctx context.Context, req *filev1.LinkFileRequest) (*filev1.LinkFileResponse, error) {
+	if !h.isReportWorkflow(ctx) {
+		return nil, status.Error(codes.PermissionDenied, "report workflow required for bundle linking")
+	}
+
+	document, actor, err := parseFileAndActor(req.GetFileId(), req.GetActorUserId())
+	if err != nil {
+		return nil, invalidArgument(err)
+	}
+
+	report, err := parseUUID(req.GetResourceId(), "resource_id")
+	if err != nil {
+		return nil, invalidArgument(err)
+	}
+
+	md, _ := metadata.FromIncomingContext(ctx)
+	values := md.Get("x-work-report-attachment-id")
+	if len(values) > 20 {
+		return nil, status.Error(codes.InvalidArgument, "too many work report attachments")
+	}
+
+	attachments := make([]uuid.UUID, 0, len(values))
+	for _, value := range values {
+		id, err := parseUUID(value, "attachment_id")
+		if err != nil {
+			return nil, invalidArgument(err)
+		}
+
+		attachments = append(attachments, id)
+	}
+
+	file, err := h.service.LinkWorkReport(ctx, report, document, actor, attachments, hasPrivilegedRole(req.GetActorRoles()))
+	if err != nil {
+		return nil, serviceError(err)
+	}
+
+	return &filev1.LinkFileResponse{File: toProtoFile(file)}, nil
+}
+
 // canLink разрешает связывание файла для администратора или по доверенному токену отчета.
 func (h *Handler) canLink(ctx context.Context, roles []string) bool {
 	for _, role := range roles {
@@ -122,6 +167,11 @@ func (h *Handler) canLink(ctx context.Context, roles []string) bool {
 			return true
 		}
 	}
+	return h.isReportWorkflow(ctx)
+}
+
+// isReportWorkflow подтверждает отправителя внутреннего запроса Report Service.
+func (h *Handler) isReportWorkflow(ctx context.Context) bool {
 	md, _ := metadata.FromIncomingContext(ctx)
 	values := md.Get("x-report-link-token")
 	return h.linkToken != "" && len(values) == 1 && subtle.ConstantTimeCompare([]byte(values[0]), []byte(h.linkToken)) == 1
@@ -193,7 +243,26 @@ func (h *Handler) DeleteFile(ctx context.Context, req *filev1.DeleteFileRequest)
 		return nil, invalidArgument(err)
 	}
 
-	if err := h.service.Delete(ctx, fileID, actorID, hasPrivilegedRole(req.GetActorRoles())); err != nil {
+	privileged := hasPrivilegedRole(req.GetActorRoles())
+	md, _ := metadata.FromIncomingContext(ctx)
+	scope := md.Get("x-compensate-work-report-id")
+
+	if len(scope) == 0 {
+		err = h.service.Delete(ctx, fileID, actorID, privileged)
+	} else {
+		if len(scope) != 1 || !h.isReportWorkflow(ctx) {
+			return nil, status.Error(codes.PermissionDenied, "report workflow required for compensation")
+		}
+
+		reportID, parseErr := parseUUID(scope[0], "work_report_id")
+		if parseErr != nil || reportID == uuid.Nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid work_report_id")
+		}
+
+		err = h.service.CompensateReport(ctx, fileID, actorID, privileged, reportID)
+	}
+
+	if err != nil {
 		return nil, serviceError(err)
 	}
 

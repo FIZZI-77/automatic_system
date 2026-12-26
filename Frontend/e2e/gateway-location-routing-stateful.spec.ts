@@ -1,6 +1,6 @@
+import { gatewayRequest } from "./support/gateway-request";
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { gatewayUrl } from "./support/environment";
 import {
   bearer,
   createEphemeralAccount,
@@ -49,8 +49,8 @@ test.describe("Locations + Routing API", () => {
   test("record/current/history/nearby и полный lifecycle маршрута", async ({
     request,
   }) => {
-    const post = async (path: string, data: unknown = {}) => {
-      const response = await request.post(`${gatewayUrl}${path}`, {
+    const callGateway = async (path: string, data: unknown = {}) => {
+      const response = await gatewayRequest(request, path, {
         headers: bearer(admin.token),
         data,
       });
@@ -63,7 +63,7 @@ test.describe("Locations + Routing API", () => {
     );
     expect(
       (
-        await post("/locations/record", {
+        await callGateway("/locations/record", {
           event_id: eventID,
           event_version: 1,
           occurred_at: new Date().toISOString(),
@@ -82,7 +82,7 @@ test.describe("Locations + Routing API", () => {
         `SELECT count(*) FROM position_history WHERE brigade_id='${brigadeID}'`,
       ),
     ).toBe(invalidBefore);
-    const recorded = await post("/locations/record", {
+    const recorded = await callGateway("/locations/record", {
       event_id: eventID,
       event_version: 1,
       occurred_at: new Date().toISOString(),
@@ -100,7 +100,7 @@ test.describe("Locations + Routing API", () => {
     expect(recorded.response.status(), JSON.stringify(recorded.body)).toBe(201);
     expect(
       (
-        await post("/locations/current", {
+        await callGateway("/locations/current", {
           subject_type: "brigade",
           subject_id: brigadeID,
         })
@@ -108,7 +108,7 @@ test.describe("Locations + Routing API", () => {
     ).toBe(200);
     expect(
       (
-        await post("/locations/current-batch", {
+        await callGateway("/locations/current-batch", {
           brigade_ids: [brigadeID],
           allow_stale: true,
         })
@@ -116,7 +116,7 @@ test.describe("Locations + Routing API", () => {
     ).toBe(200);
     expect(
       (
-        await post("/locations/nearby", {
+        await callGateway("/locations/nearby", {
           latitude: 55.76,
           longitude: 37.61,
           radius_meters: 1000,
@@ -140,7 +140,7 @@ test.describe("Locations + Routing API", () => {
       .toBe(1);
     expect(
       (
-        await post("/locations/history", {
+        await callGateway("/locations/history", {
           brigade_id: brigadeID,
           from: "2026-01-01T00:00:00Z",
           to: "2027-01-01T00:00:00Z",
@@ -169,13 +169,13 @@ test.describe("Locations + Routing API", () => {
         },
       ],
     ] as const) {
-      const response = await post(path, data);
+      const response = await callGateway(path, data);
       expect(
         response.response.status(),
         `${path}: ${JSON.stringify(response.body)}`,
       ).toBe(200);
     }
-    const ticket = await post("/tickets/create", {
+    const ticket = await callGateway("/tickets/create", {
       department_id: "10000000-0000-4000-8000-000000000001",
       category_id: "20000000-0000-4000-8000-000000000001",
       title: `QA routing ${eventID}`,
@@ -186,13 +186,13 @@ test.describe("Locations + Routing API", () => {
     });
     expect(ticket.response.status(), JSON.stringify(ticket.body)).toBe(201);
     ticketID = ticket.body.ticket.id;
-    const routingBrigade = await post("/brigades/create", {
+    const routingBrigade = await callGateway("/brigades/create", {
       department_id: "10000000-0000-4000-8000-000000000001",
       name: `E2E routing ${eventID}`,
     });
     expect(routingBrigade.response.status(), JSON.stringify(routingBrigade.body)).toBe(201);
     routingBrigadeID = routingBrigade.body.brigade.id;
-    const created = await post("/routing/create", {
+    const created = await callGateway("/routing/create", {
       ticket_id: ticketID,
       brigade_id: routingBrigadeID,
       origin,
@@ -208,11 +208,11 @@ test.describe("Locations + Routing API", () => {
       ),
     ).toBe("PLANNED");
     expect(
-      (await post("/routing/get", { id: routeID })).response.status(),
+      (await callGateway("/routing/get", { id: routeID })).response.status(),
     ).toBe(200);
     expect(
       (
-        await post("/routing/list", {
+        await callGateway("/routing/list", {
           ticket_id: ticketID,
           limit: 20,
           offset: 0,
@@ -221,7 +221,7 @@ test.describe("Locations + Routing API", () => {
     ).toBe(200);
     expect(
       (
-        await post("/routing/recalculate", {
+        await callGateway("/routing/recalculate", {
           id: routeID,
           current_position: origin,
         })
@@ -237,12 +237,12 @@ test.describe("Locations + Routing API", () => {
     ).toBeGreaterThan(1);
     expect(
       (
-        await post("/routing/set-status", { id: routeID, status: "ACTIVE" })
+        await callGateway("/routing/set-status", { id: routeID, status: "ACTIVE" })
       ).response.status(),
     ).toBe(200);
     expect(
       (
-        await post("/routing/set-status", { id: routeID, status: "COMPLETED" })
+        await callGateway("/routing/set-status", { id: routeID, status: "COMPLETED" })
       ).response.status(),
     ).toBe(200);
     expect(

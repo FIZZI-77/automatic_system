@@ -49,7 +49,7 @@ function verifyHistory(point, timestamp, token) {
   params.tags = { work: 'support' };
   params.timeout = '500ms';
   while (!visible && Date.now() - started < 6500) {
-    const result = request('POST', '/locations/history', body, params);
+    const result = request('GET', '/locations/history', body, params);
     const data = result.status === 200 ? responseJSON(result) : null;
     visible = Boolean(data && Array.isArray(data.positions) && data.positions.some(position =>
       position.event_id === point.event_id && position.vehicle_id === point.vehicle_id,

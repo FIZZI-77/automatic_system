@@ -67,7 +67,7 @@ func (h *LocationHandler) RecordPosition(c *gin.Context) {
 func (h *LocationHandler) GetCurrentLocation(c *gin.Context) {
 	var req models.GetCurrentLocationRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -119,7 +119,7 @@ func (h *LocationHandler) GetCurrentLocations(c *gin.Context) {
 func (h *LocationHandler) ListPositionHistory(c *gin.Context) {
 	var req models.ListPositionHistoryRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -166,7 +166,7 @@ func (h *LocationHandler) ListPositionHistory(c *gin.Context) {
 func (h *LocationHandler) FindNearbyBrigades(c *gin.Context) {
 	var req models.FindNearbyBrigadesRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -257,7 +257,7 @@ func (h *LocationHandler) UpdateGeoZone(c *gin.Context) {
 func (h *LocationHandler) DeleteGeoZone(c *gin.Context) {
 	var req models.DeleteGeoZoneRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -279,7 +279,7 @@ func (h *LocationHandler) DeleteGeoZone(c *gin.Context) {
 func (h *LocationHandler) ListGeoZones(c *gin.Context) {
 	var req models.ListGeoZonesRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 
@@ -305,7 +305,7 @@ func (h *LocationHandler) ListGeoZones(c *gin.Context) {
 func (h *LocationHandler) CheckPointInZones(c *gin.Context) {
 	var req models.CheckPointInZonesRequest
 
-	if !bindJSON(c, &req) {
+	if !bindQuery(c, &req) {
 		return
 	}
 

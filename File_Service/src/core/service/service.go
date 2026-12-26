@@ -140,7 +140,47 @@ func (s *Service) Link(ctx context.Context, id, actor uuid.UUID, privileged bool
 		return nil, models.ErrPermissionDenied
 	}
 
+	if f.ResourceType != nil && *f.ResourceType == "work_report" {
+		if in.ResourceType != "work_report" || f.ResourceID == nil || in.ResourceID != *f.ResourceID {
+			return nil, models.ErrLinkedEvidence
+		}
+	}
+
 	return s.repo.Link(ctx, id, in)
+}
+
+// LinkWorkReport подтверждает набор файлов и закрепляет его без промежуточных привязок.
+func (s *Service) LinkWorkReport(ctx context.Context, report, document, actor uuid.UUID, attachments []uuid.UUID, privileged bool) (*models.File, error) {
+	files, err := workReportFiles(report, document, attachments)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.repo.LinkWorkReport(ctx, report, document, actor, files, privileged)
+}
+
+// workReportFiles добавляет документ в набор и исключает повторяющиеся или пустые ID.
+func workReportFiles(report, document uuid.UUID, attachments []uuid.UUID) ([]uuid.UUID, error) {
+	const maxAttachments = 20
+
+	if report == uuid.Nil || document == uuid.Nil || len(attachments) > maxAttachments {
+		return nil, fmt.Errorf("%w: invalid work report bundle", models.ErrValidation)
+	}
+
+	seen := map[uuid.UUID]struct{}{document: {}}
+	files := make([]uuid.UUID, 1, len(attachments)+1)
+	files[0] = document
+	for _, id := range attachments {
+		_, duplicate := seen[id]
+		if id == uuid.Nil || duplicate {
+			return nil, fmt.Errorf("%w: duplicate or empty work report attachment", models.ErrValidation)
+		}
+
+		seen[id] = struct{}{}
+		files = append(files, id)
+	}
+
+	return files, nil
 }
 
 // Download выдаёт подписанную ссылку скачивания файла UPLOADED или LINKED
@@ -181,6 +221,21 @@ func downloadable(status models.Status) bool {
 // Delete проверяет права, помечает метаданные удалёнными и ставит объект
 // в постоянную очередь очистки S3.
 func (s *Service) Delete(ctx context.Context, id, actor uuid.UUID, privileged bool) error {
+	return s.deleteForReport(ctx, id, actor, privileged, uuid.Nil)
+}
+
+// CompensateReport удаляет только файл конкретного акта от имени его инициатора.
+// За проверку внутреннего отправителя отвечает транспортный обработчик.
+func (s *Service) CompensateReport(ctx context.Context, id, actor uuid.UUID, privileged bool, reportID uuid.UUID) error {
+	if reportID == uuid.Nil {
+		return models.ErrValidation
+	}
+
+	return s.deleteForReport(ctx, id, actor, privileged, reportID)
+}
+
+// deleteForReport одинаково проверяет владельца для обычного удаления и компенсации.
+func (s *Service) deleteForReport(ctx context.Context, id, actor uuid.UUID, privileged bool, reportID uuid.UUID) error {
 	f, err := s.repo.GetForDeletion(ctx, id)
 
 	if err != nil {
@@ -191,10 +246,11 @@ func (s *Service) Delete(ctx context.Context, id, actor uuid.UUID, privileged bo
 		return models.ErrPermissionDenied
 	}
 
-	if err = s.repo.QueueDeletion(ctx, id); err != nil {
-		return err
+	if reportID != uuid.Nil {
+		return s.repo.CompensateReport(ctx, id, reportID)
 	}
-	return nil
+
+	return s.repo.QueueDeletion(ctx, id)
 }
 
 // List возвращает связанные файлы ресурса, ограничивая обычного пользователя его файлами.

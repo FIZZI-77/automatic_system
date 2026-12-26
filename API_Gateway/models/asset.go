@@ -122,6 +122,8 @@ type AssetRepairRequest struct {
 
 // AssetInspectionRequest содержит параметры API-запроса.
 type AssetInspectionRequest struct {
+	// PlanID явно связывает осмотр с планом; InspectedAt сохраняется при повторе.
+	PlanID         string     `json:"plan_id,omitempty" binding:"omitempty,uuid"`
 	AssetID        string     `json:"asset_id" binding:"required,uuid"`
 	Kind           string     `json:"kind,omitempty"`
 	Result         string     `json:"result,omitempty"`

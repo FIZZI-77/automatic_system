@@ -248,13 +248,14 @@ func (s *CertificationServiceStruct) UploadWorkProfileCertification(ctx context.
 		return nil, validationError(method, err)
 	}
 
-	if err := s.ensureCertificationCanBeUploaded(ctx, method, in); err != nil {
-		logOperationFailed(logger, method, start, err, fields...)
-		return nil, err
-	}
-
 	result, err := runCommand(ctx, s.repo, method, in.ActorUserID, in, func(ctx context.Context) (*models.UploadWorkProfileCertificationResult, uuid.UUID, error) {
-		result, err := s.repo.UploadWorkProfileCertification(ctx, in)
+		// В ключе идемпотентности остаётся исходная команда, а не вычисленный срок.
+		prepared := *in
+		if err := s.prepareCertificationUpload(ctx, method, &prepared); err != nil {
+			return nil, uuid.Nil, err
+		}
+
+		result, err := s.repo.UploadWorkProfileCertification(ctx, &prepared)
 
 		if err != nil {
 			return nil, uuid.Nil, err
@@ -608,16 +609,16 @@ func (s *CertificationServiceStruct) CheckWorkProfileHasSkills(ctx context.Conte
 	return result, nil
 }
 
-// ensureCertificationCanBeUploaded читает тип и профиль, проверяет условия загрузки,
+// prepareCertificationUpload читает тип и профиль, проверяет условия загрузки,
 // доступ инициатора и допустимость статуса профиля. Сохранение не выполняет.
-func (s *CertificationServiceStruct) ensureCertificationCanBeUploaded(ctx context.Context, method string, in *models.UploadWorkProfileCertificationInput) error {
+func (s *CertificationServiceStruct) prepareCertificationUpload(ctx context.Context, method string, in *models.UploadWorkProfileCertificationInput) error {
 	certificationType, err := s.repo.GetCertificationTypeByID(ctx, in.CertificationTypeID)
 
 	if err != nil {
 		return wrapServiceError(method, err)
 	}
 
-	if err := ensureCertificationTypeAcceptsUpload(certificationType, in); err != nil {
+	if err := applyCertificationPolicy(certificationType, in, time.Now()); err != nil {
 		return validationError(method, err)
 	}
 
@@ -634,9 +635,9 @@ func (s *CertificationServiceStruct) ensureCertificationCanBeUploaded(ctx contex
 	return ensureWorkProfileAcceptsCertification(method, details.Details.WorkProfile)
 }
 
-// ensureCertificationTypeAcceptsUpload требует активный тип, заданный файл при
-// RequiresFile и будущий ExpiresAt, если он указан. Обе модели должны быть ненулевыми.
-func ensureCertificationTypeAcceptsUpload(certificationType *models.CertificationType, in *models.UploadWorkProfileCertificationInput) error {
+// applyCertificationPolicy переносит срок типа в новый сертификат, не подменяя
+// дату выдачи датой загрузки. Явный срок из документа имеет приоритет.
+func applyCertificationPolicy(certificationType *models.CertificationType, in *models.UploadWorkProfileCertificationInput, now time.Time) error {
 
 	if !certificationType.Active {
 		return fmt.Errorf("certification type %s is inactive", certificationType.Code)
@@ -646,7 +647,16 @@ func ensureCertificationTypeAcceptsUpload(certificationType *models.Certificatio
 		return fmt.Errorf("certificate_file_id is required for certification type %s", certificationType.Code)
 	}
 
-	if in.ExpiresAt != nil && !in.ExpiresAt.After(time.Now()) {
+	if in.ExpiresAt == nil && certificationType.DefaultValidityDays != nil {
+		if in.IssuedAt == nil {
+			return fmt.Errorf("issued_at or expires_at is required for certification type %s", certificationType.Code)
+		}
+
+		expiry := in.IssuedAt.AddDate(0, 0, int(*certificationType.DefaultValidityDays))
+		in.ExpiresAt = &expiry
+	}
+
+	if in.ExpiresAt != nil && !in.ExpiresAt.After(now) {
 		return fmt.Errorf("expires_at must be in the future")
 	}
 

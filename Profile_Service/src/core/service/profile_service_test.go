@@ -519,6 +519,8 @@ func TestCertificationService_UploadWorkProfileCertification_Success(t *testing.
 	certificationTypeID := uuid.New()
 	certificationID := uuid.New()
 	fileID := uuid.New()
+	days := int32(30)
+	issued := time.Now().UTC().Truncate(24 * time.Hour)
 
 	svc := NewCertificationServiceStruct(newTestServiceRepo(&mockProfileRepo{
 		getCertificationTypeByIDFunc: func(ctx context.Context, id uuid.UUID) (*models.CertificationType, error) {
@@ -528,13 +530,14 @@ func TestCertificationService_UploadWorkProfileCertification_Success(t *testing.
 			}
 
 			return &models.CertificationType{
-				ID:           certificationTypeID,
-				Code:         "ELECTRICIAN",
-				Name:         "Electrician",
-				RequiresFile: true,
-				Active:       true,
-				CreatedAt:    time.Now(),
-				UpdatedAt:    time.Now(),
+				ID:                  certificationTypeID,
+				Code:                "ELECTRICIAN",
+				Name:                "Electrician",
+				DefaultValidityDays: &days,
+				RequiresFile:        true,
+				Active:              true,
+				CreatedAt:           time.Now(),
+				UpdatedAt:           time.Now(),
 			}, nil
 		},
 		getWorkProfileByIDFunc: func(ctx context.Context, in *models.GetWorkProfileByIDInput) (*models.GetWorkProfileByIDResult, error) {
@@ -543,6 +546,10 @@ func TestCertificationService_UploadWorkProfileCertification_Success(t *testing.
 			}, nil
 		},
 		uploadWorkProfileCertificationFunc: func(ctx context.Context, in *models.UploadWorkProfileCertificationInput) (*models.UploadWorkProfileCertificationResult, error) {
+
+			if in.ExpiresAt == nil || !in.ExpiresAt.Equal(issued.AddDate(0, 0, int(days))) {
+				t.Fatalf("default expiry did not reach storage: %v", in.ExpiresAt)
+			}
 
 			if in.CertificateFileID == nil || *in.CertificateFileID != fileID {
 				t.Fatalf("expected certificate file id %s, got %v", fileID, in.CertificateFileID)
@@ -565,6 +572,7 @@ func TestCertificationService_UploadWorkProfileCertification_Success(t *testing.
 	result, err := svc.UploadWorkProfileCertification(context.Background(), &models.UploadWorkProfileCertificationInput{
 		WorkProfileID:       workProfileID,
 		CertificationTypeID: certificationTypeID,
+		IssuedAt:            &issued,
 		CertificateFileID:   &fileID,
 		ActorUserID:         &userID,
 		ActorRoles:          []string{"worker"},
@@ -648,4 +656,46 @@ func TestCertificationService_BatchListEffectiveSkills_InternalAllowed(t *testin
 		t.Fatalf("expected one skill grant, got %+v", result.SkillGrantsByWorkProfileID)
 	}
 
+}
+
+func TestUploadCertificationValidityPolicy(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	days := int32(30)
+	issued := now.AddDate(0, 0, -5)
+	old := now.AddDate(0, 0, -40)
+	explicit := now.AddDate(0, 0, 5)
+	derived := issued.AddDate(0, 0, 30)
+
+	for _, tc := range []struct {
+		name                   string
+		days                   *int32
+		issued, explicit, want *time.Time
+		wantError              bool
+	}{
+		{"derive from issue date", &days, &issued, nil, &derived, false},
+		{"explicit date wins", &days, &issued, &explicit, &explicit, false},
+		{"finite type with unknown date", &days, nil, nil, nil, true},
+		{"already expired when uploaded", &days, &old, nil, nil, true},
+		{"unlimited type", nil, nil, nil, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := &models.UploadWorkProfileCertificationInput{IssuedAt: tc.issued, ExpiresAt: tc.explicit}
+			kind := &models.CertificationType{Active: true, DefaultValidityDays: tc.days}
+
+			err := applyCertificationPolicy(kind, input, now)
+			if tc.wantError {
+				if err == nil {
+					t.Fatal("expected invalid dates")
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (input.ExpiresAt == nil) != (tc.want == nil) || tc.want != nil && !tc.want.Equal(*input.ExpiresAt) {
+				t.Fatalf("expires at %v, want %v", input.ExpiresAt, tc.want)
+			}
+		})
+	}
 }

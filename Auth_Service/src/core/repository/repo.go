@@ -75,6 +75,8 @@ type TXRepository interface {
 }
 
 type OneTimeTokenRepo interface {
+	// ReplaceDeliveredToken атомарно заменяет активную ссылку после подтверждения SMTP.
+	ReplaceDeliveredToken(ctx context.Context, token *models.OneTimeToken) error
 	// CreateOneTimeToken сохраняет одноразовый токен, дополняя его ID и временем создания.
 	CreateOneTimeToken(ctx context.Context, token *models.OneTimeToken) error
 	// GetOneTimeTokenByHashAndType ищет токен по хешу и назначению без проверки срока и использования.

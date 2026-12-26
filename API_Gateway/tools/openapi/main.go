@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,13 +23,22 @@ type operation struct {
 	Summary     string                 `json:"summary"`
 	OperationID string                 `json:"operationId"`
 	Security    []map[string][]string  `json:"security,omitempty"`
+	Parameters  []queryParameter       `json:"parameters,omitempty"`
 	RequestBody any                    `json:"requestBody,omitempty"`
 	Responses   map[string]interface{} `json:"responses"`
+}
+
+type queryParameter struct {
+	Name     string `json:"name"`
+	In       string `json:"in"`
+	Required bool   `json:"required"`
+	Schema   any    `json:"schema"`
 }
 
 type document struct {
 	OpenAPI    string                    `json:"openapi"`
 	Info       map[string]string         `json:"info"`
+	Tags       []section                 `json:"tags"`
 	Paths      map[string]map[string]any `json:"paths"`
 	Components map[string]any            `json:"components"`
 }
@@ -159,8 +169,9 @@ func generate(root string) ([]byte, error) {
 		Info: map[string]string{
 			"title":       "Automatic City Services HTTP API",
 			"version":     "1.0.0",
-			"description": "Контракт HTTP-шлюза. Запросы и ответы выведены из маршрутов и моделей; для ответов без однозначной структуры схема не указывается.",
+			"description": "GET и DELETE принимают параметры в URL. Для массива повторите имя параметра. PATCH изменяет отдельные поля, PUT сохраняет расписание или шаблон целиком. POST используется для создания, команд и сложных запросов с JSON. В фильтре разделов можно указать тему, «Чтение» или «Действия».",
 		},
+		Tags:  sections,
 		Paths: make(map[string]map[string]any),
 		Components: map[string]any{
 			"securitySchemes": map[string]any{
@@ -175,8 +186,13 @@ func generate(root string) ([]byte, error) {
 	}
 
 	groups := map[string]string{"router": ""}
+	operations := make(map[string]*operation)
+	var routeErr error
 
 	ast.Inspect(router, func(node ast.Node) bool {
+		if routeErr != nil {
+			return false
+		}
 		switch n := node.(type) {
 		case *ast.AssignStmt:
 
@@ -205,7 +221,7 @@ func generate(root string) ([]byte, error) {
 		case *ast.CallExpr:
 			method := selector(n.Fun)
 
-			if (method != "GET" && method != "POST") || len(n.Args) != 2 {
+			if len(n.Args) != 2 || !slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, method) {
 				break
 			}
 
@@ -228,17 +244,12 @@ func generate(root string) ([]byte, error) {
 				break
 			}
 
-			op := operation{
-				Tags: []string{strings.Trim(prefix, "/")},
+			op := &operation{
 				Responses: map[string]interface{}{
 					"200": map[string]any{
 						"description": "Успешный ответ",
 					},
 				},
-			}
-
-			if op.Tags[0] == "" {
-				op.Tags[0] = "system"
 			}
 
 			if group.Name != "router" && group.Name != "publicAuth" && group.Name != "publicTicketIntegrations" {
@@ -250,17 +261,25 @@ func generate(root string) ([]byte, error) {
 			}
 
 			if handler, ok := n.Args[1].(*ast.SelectorExpr); ok {
-				op.Summary = handler.Sel.Name
 				op.OperationID = group.Name + "." + handler.Sel.Name
 
 				if fn := methods[routeHandlerName(handler.X, handlerTypes)+"."+handler.Sel.Name]; fn != nil {
-					fillOperation(&op, fn)
+					fillOperation(op, fn, method, schemas)
 				}
 
 			} else {
-				op.Summary = strings.Trim(path, "/")
 				op.OperationID = strings.ToLower(method) + "." + strings.Trim(path, "/")
 			}
+
+			if operations[op.OperationID] != nil {
+				routeErr = fmt.Errorf("duplicate operationId %s", op.OperationID)
+				return false
+			}
+			if op.OperationID == "privateReports.CreateCompletion" {
+				describeCompletionAccepted(op)
+			}
+
+			operations[op.OperationID] = op
 
 			if doc.Paths[path] == nil {
 				doc.Paths[path] = make(map[string]any)
@@ -271,12 +290,43 @@ func generate(root string) ([]byte, error) {
 		return true
 	})
 
+	if routeErr != nil {
+		return nil, routeErr
+	}
 	if len(doc.Paths) < 100 {
 		return nil, fmt.Errorf("only %d routes discovered: check router parser", len(doc.Paths))
 	}
 
+	for _, section := range sections {
+		for id, summary := range section.Summaries {
+			op := operations[id]
+			if op == nil || summary == "" {
+				return nil, fmt.Errorf("unknown, duplicate or empty operation in tools/openapi/sections.go: %s", id)
+			}
+			op.Tags = []string{section.Name}
+			op.Summary = summary
+			delete(operations, id)
+		}
+	}
+	for id := range operations {
+		return nil, fmt.Errorf("add %s to tools/openapi/sections.go", id)
+	}
+
 	data, err := json.MarshalIndent(doc, "", "  ")
 	return append(data, '\n'), err
+}
+
+// describeCompletionAccepted описывает асинхронный ответ: Location ведёт
+// в доступную пользователю карточку акта, а не на ещё не созданный PDF.
+func describeCompletionAccepted(op *operation) {
+	op.Responses = map[string]interface{}{
+		"202": map[string]any{
+			"description": "Запрос принят. Для проверки результата прочитайте Location с той же авторизацией.",
+			"headers": map[string]any{
+				"Location": map[string]any{"schema": map[string]string{"type": "string", "format": "uri-reference"}},
+			},
+		},
+	}
 }
 
 func parseDir(fset *token.FileSet, path string) (map[string]*parsedPackage, error) {
@@ -316,7 +366,7 @@ func parseDir(fset *token.FileSet, path string) (map[string]*parsedPackage, erro
 	return packages, nil
 }
 
-func fillOperation(op *operation, fn *ast.FuncDecl) {
+func fillOperation(op *operation, fn *ast.FuncDecl, method string, schemas map[string]any) {
 	locals := make(map[string]string)
 	request := ""
 
@@ -346,7 +396,7 @@ func fillOperation(op *operation, fn *ast.FuncDecl) {
 
 		case *ast.CallExpr:
 
-			if (selector(n.Fun) == "ShouldBindJSON" || identifier(n.Fun) == "bindJSON") && len(n.Args) > 0 {
+			if (selector(n.Fun) == "ShouldBindJSON" || identifier(n.Fun) == "bindJSON" || identifier(n.Fun) == "bindQuery") && len(n.Args) > 0 {
 				arg := n.Args[len(n.Args)-1]
 
 				if unary, ok := arg.(*ast.UnaryExpr); ok {
@@ -421,7 +471,25 @@ func fillOperation(op *operation, fn *ast.FuncDecl) {
 		return true
 	})
 
-	if request != "" {
+	if request == "" {
+		return
+	}
+	if method == "GET" || method == "DELETE" {
+		model := schemas[request].(map[string]any)
+		required, _ := model["required"].([]string)
+		for name, property := range model["properties"].(map[string]any) {
+			op.Parameters = append(op.Parameters, queryParameter{
+				Name: name, In: "query", Required: slices.Contains(required, name), Schema: property,
+			})
+		}
+		sort.Slice(op.Parameters, func(i, j int) bool {
+			a, b := op.Parameters[i], op.Parameters[j]
+			if a.Required != b.Required {
+				return a.Required
+			}
+			return a.Name < b.Name
+		})
+	} else {
 		op.RequestBody = map[string]any{
 			"required": fn.Name.Name != "SendVerificationEmail",
 			"content": map[string]any{
