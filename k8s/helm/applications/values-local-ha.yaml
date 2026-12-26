@@ -26,7 +26,7 @@ dispatch:
 applications:
   notification:
     fcm:
-      enabled: false
+      enabled: true
 apiGateway:
   serviceType: LoadBalancer
   pdb:

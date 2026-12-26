@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -28,16 +29,16 @@ func TestTicketStatusCollectorSnapshots(t *testing.T) {
 			t.Fatalf("Gather before first successful query returned %d metrics, error=%v; want no metrics", len(before), err)
 		}
 
-		var calls int
+		var calls atomic.Int32
 		done := make(chan struct{})
 
 		go func() {
 			defer close(done)
 
 			collector.run(ctx, func(ctx context.Context) (map[string]int64, error) {
-				calls++
+				call := calls.Add(1)
 
-				switch calls {
+				switch call {
 				case 1:
 					return map[string]int64{"NEW": 3, "DONE": 0}, nil
 				case 2:
@@ -76,15 +77,19 @@ func TestTicketStatusCollectorSnapshots(t *testing.T) {
 		time.Sleep(ticketStatusSnapshotInterval)
 		synctest.Wait()
 
-		if got := collector.latest.Load(); calls != 2 || got != snapshot {
-			t.Fatalf("snapshot after failure changed: calls = %d, snapshot preserved = %t", calls, got == snapshot)
+		afterFailure := calls.Load()
+
+		if got := collector.latest.Load(); afterFailure != 2 || got != snapshot {
+			t.Fatalf("snapshot after failure changed: calls = %d, snapshot preserved = %t", afterFailure, got == snapshot)
 		}
 
 		time.Sleep(ticketStatusSnapshotInterval + ticketStatusSnapshotTimeout)
 		synctest.Wait()
 
-		if got := collector.latest.Load(); calls != 3 || got != snapshot {
-			t.Fatalf("snapshot after deadline changed: calls = %d, snapshot preserved = %t", calls, got == snapshot)
+		afterDeadline := calls.Load()
+
+		if got := collector.latest.Load(); afterDeadline != 3 || got != snapshot {
+			t.Fatalf("snapshot after deadline changed: calls = %d, snapshot preserved = %t", afterDeadline, got == snapshot)
 		}
 
 		cancel()
