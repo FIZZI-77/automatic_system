@@ -39,10 +39,19 @@ Frontend/
 ## Push-уведомления
 
 Для браузерных уведомлений заполните параметры `NEXT_PUBLIC_FIREBASE_*` из
-`.env.example`. В сборке GitHub Actions им соответствуют переменные репозитория
-`FIREBASE_WEB_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`,
+`.env.example`. Задача `frontend-image` в GitHub Actions читает секрет Actions
+`FIREBASE_WEB_API_KEY` и переменные `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`,
 `FIREBASE_STORAGE_BUCKET`, `FIREBASE_MESSAGING_SENDER_ID`, `FIREBASE_APP_ID` и
-`FIREBASE_WEB_VAPID_KEY`.
+`FIREBASE_WEB_VAPID_KEY` в окружении `development` с настройками репозитория
+по умолчанию. Все семь значений должны относиться к одному веб-приложению
+Firebase. `FIREBASE_WEB_VAPID_KEY` — публичный ключ Web Push.
+
+`FIREBASE_PROJECT_ID` фронтенда должен совпадать с `project_id` учётной записи,
+которую читает Notification Service из серверного секрета через
+`FCM_SERVICE_ACCOUNT_FILE`. JSON учётной записи и приватный ключ не передаются
+во фронтенд. Actions встраивает Web config в JavaScript при сборке, поэтому
+после обновления настроек нужен новый образ фронтенда. Изменение в `Frontend/`
+включает его сборку на следующем пуше.
 
 Пользователь подключает браузер в разделе «Уведомления». Фронтенд получает токен
 FCM, регистрирует его через `/notifications/devices/register` и принимает
