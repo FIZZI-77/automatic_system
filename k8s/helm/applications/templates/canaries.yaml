@@ -50,6 +50,47 @@ spec:
         interval: {{ $root.Values.canary.analysis.interval }}
         thresholdRange:
           max: {{ $root.Values.canary.analysis.requestDuration.maxMilliseconds }}
+    {{- $probe := $root.Values.canary.rolloutProbe }}
+    {{- $grpc := eq $service.portName "grpc" }}
+    {{- if and $probe (or $grpc $service.httpProbePath) }}
+    {{- $address := printf "%s-canary.%s.svc.cluster.local:%v" $service.service $root.Release.Namespace $service.port }}
+    webhooks:
+      - name: canary-health-traffic
+        type: rollout
+        url: http://flagger-loadtester.{{ $root.Release.Namespace }}/
+        timeout: 5s
+        metadata:
+          type: cmd
+          cmd: |-
+            bash -c '
+              deadline=$((SECONDS + $1))
+              pause=$2
+              target=$3
+              failures=0
+
+              sleep "$((RANDOM % pause + 1))"
+              while (( SECONDS < deadline )); do
+                {{- if $grpc }}
+                if ! grpc_health_probe -connect-timeout 2s -rpc-timeout 2s -addr "$target" >/dev/null; then
+                  (( failures += 1 ))
+                fi
+                {{- else }}
+                if ! status=$(curl --silent --show-error --connect-timeout 1 --max-time 3 \
+                    --output /dev/null --write-out "%{http_code}" "$target") || [[ "$status" != 200 ]]; then
+                  printf "Canary %s returned HTTP %s\n" "$target" "$status" >&2
+                  (( failures += 1 ))
+                fi
+                {{- end }}
+
+                sleep "$pause"
+              done
+
+              if (( failures > 0 )); then
+                printf "Canary %s: %d unsuccessful probes\n" "$target" "$failures" >&2
+                exit 1
+              fi
+            ' flagger-probe {{ $probe.durationSeconds }} {{ $probe.pauseSeconds }} {{ ternary $address (printf "http://%s%s" $address (default "" $service.httpProbePath)) $grpc | quote }}
+    {{- else if $service.loadTest }}
     {{- with $service.loadTest }}
     webhooks:
       - name: load-test
@@ -59,8 +100,8 @@ spec:
         metadata:
           type: cmd
           cmd: {{ .command | quote }}
-    {{- else }}
-    {{- if eq $service.portName "grpc" }}
+    {{- end }}
+    {{- else if $grpc }}
     webhooks:
       - name: grpc-health-traffic
         type: rollout
@@ -69,7 +110,6 @@ spec:
         metadata:
           type: cmd
           cmd: {{ printf "bash -c 'for i in $(seq 1 720); do grpc_health_probe -connect-timeout 5s -rpc-timeout 5s -addr %s-canary.%s.svc.cluster.local:%v >/dev/null 2>&1 || true; sleep 1; done'" $service.service $root.Release.Namespace $service.port | quote }}
-    {{- end }}
     {{- end }}
 {{- end }}
 {{- end }}

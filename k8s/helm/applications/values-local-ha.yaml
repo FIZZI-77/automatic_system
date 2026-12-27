@@ -1,4 +1,15 @@
 environment: local-ha
+canary:
+  analysis:
+    interval: 3m
+  rolloutProbe:
+    durationSeconds: 165
+    pauseSeconds: 4
+  services:
+    api-gateway:
+      httpProbePath: /readyz
+    frontend:
+      httpProbePath: /
 dispatch:
   replicaCount: 2
   image:
