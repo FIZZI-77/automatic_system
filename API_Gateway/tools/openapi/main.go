@@ -279,6 +279,10 @@ func generate(root string) ([]byte, error) {
 				describeCompletionAccepted(op)
 			}
 
+			if op.OperationID == "privateTickets.CreateRequest" || op.OperationID == "privateTickets.CancelTicket" {
+				describeUnconfirmedWrite(op)
+			}
+
 			operations[op.OperationID] = op
 
 			if doc.Paths[path] == nil {
@@ -314,6 +318,13 @@ func generate(root string) ([]byte, error) {
 
 	data, err := json.MarshalIndent(doc, "", "  ")
 	return append(data, '\n'), err
+}
+
+// describeUnconfirmedWrite поясняет внешнему клиенту, как разрешить неопределённый результат.
+func describeUnconfirmedWrite(op *operation) {
+	op.Responses["408"] = map[string]any{"description": "Утерян ответ на запрос. Сверьте результат; для повтора сохраните прежние данные и X-Idempotency-Key."}
+	op.Responses["503"] = map[string]any{"description": "Сервис недоступен либо вернул COMMIT_OUTCOME_UNKNOWN: подтверждение фиксации не получено. Это не означает откат."}
+	op.Responses["504"] = map[string]any{"description": "Дедлайн ответа истёк. Для повтора используйте те же данные и X-Idempotency-Key."}
 }
 
 // describeCompletionAccepted описывает асинхронный ответ: Location ведёт

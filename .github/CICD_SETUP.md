@@ -164,6 +164,18 @@ Deploy выполняется фазами:
 Это сделано специально: обычный `kubectl apply -k overlays/...` одновременно запускает infra, migrations и приложения,
 а Kubernetes Job нельзя просто обновить новым Pod template после выполнения — template Job immutable.
 
+### Какой API Gateway попадёт на локальный стенд
+
+Ветки `test`, `feature` и `feature/**` используют один `deploy/local`. На каждом push в эти ветки CI собирает API Gateway из проверяемого коммита с тегом `sha-<12 символов>`, даже если менялся только интерфейс или документация. Слои Docker кешируются. При доступном стенде этот тег записывается в `globalImage.tags.api-gateway`; CI ждёт, пока его получит `api-gateway-primary`. Остальные образы по-прежнему выбираются по изменениям. Правило действует для веток, в которых уже есть эта версия workflow.
+
+Это важно после пропущенного деплоя: зелёный CI при выключенном стенде не доказывает, что в кластере уже есть нужные маршруты. После выкладки проверьте тег в `deploy/local:k8s/flux/clusters/local-ha/applications-values.yaml` и образ в кластере:
+
+```powershell
+kubectl -n automatic-system get deployment api-gateway-primary -o jsonpath='{.spec.template.spec.containers[0].image}'
+```
+
+Без авторизации запросы `GET /tickets/list?limit=1` и `GET /departments/list?limit=1` через входной адрес стенда должны вернуть 401, а не 404. После входа под тестовым диспетчером откройте оба списка: для проверки доступа к данным ожидается 200. Эти действия не создают заявок.
+
 ## Важный момент по production promotion
 
 Сейчас `main/master` build заново публикует image для SHA production commit.

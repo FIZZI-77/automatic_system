@@ -281,7 +281,7 @@ test.describe("Заявки и пользовательские функции",
     await page.getByRole("button", { name: "Создать заявку" }).click();
 
     await expect(page.getByRole("status")).toContainText(
-      "Сервис временно недоступен",
+      "Сохранение заявки ещё не подтверждено",
     );
     await expect(page.getByLabel("Заголовок")).toHaveValue(title);
     await expect(

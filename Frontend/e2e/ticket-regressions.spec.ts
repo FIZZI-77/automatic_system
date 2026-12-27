@@ -114,7 +114,9 @@ test("форма повторяет обращение с тем же ключо
   await page.route("**/tickets/requests/create", (route) => {
     if (route.request().method() === "OPTIONS") return respond(route, {});
     keys.push(route.request().headers()["x-idempotency-key"]);
-    if (keys.length === 1) return respond(route, { code: "UPSTREAM_TIMEOUT" }, 504);
+    if (keys.length === 1) return respond(route, { code: "REQUEST_CANCELED" }, 408);
+    if (keys.length === 2) return respond(route, { code: "COMMIT_OUTCOME_UNKNOWN" }, 503);
+    if (keys.length === 3) return respond(route, {}, 201);
     return respond(route, { request: { ...ticket(1), title, ticket_type: "REQUEST" }, duplicate_matched: true }, 201);
   });
 
@@ -129,9 +131,16 @@ test("форма повторяет обращение с тем же ключо
   await expect(page.getByRole("status")).toContainText("Сохранение заявки ещё не подтверждено");
   await expect(page.getByLabel("Заголовок")).toHaveValue(title);
   await submit.click();
+  await expect.poll(() => keys.length).toBe(2);
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect.poll(() => keys.length).toBe(3);
+  await expect(page.getByRole("status")).toContainText("Сохранение заявки ещё не подтверждено");
+  await expect(submit).toBeEnabled();
+  await submit.click();
   await expect(page.getByRole("status")).toContainText("добавлена к существующему инциденту");
   expect(keys[0]).toBeTruthy();
-  expect(keys).toEqual([keys[0], keys[0]]);
+  expect(keys).toEqual([keys[0], keys[0], keys[0], keys[0]]);
 });
 
 test("в паспорте повреждённого объекта есть запись истории со связанной заявкой", async ({ page }) => {

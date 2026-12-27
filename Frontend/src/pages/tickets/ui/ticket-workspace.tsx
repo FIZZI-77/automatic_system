@@ -2,7 +2,7 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, api, type Session } from "@/shared/api";
+import { ApiError, api, isUnconfirmedWrite, type Session } from "@/shared/api";
 import { config } from "@/shared/config";
 import { enumLabel } from "@/shared/lib/format";
 import { attachmentAccept, uploadAttachments } from "@/shared/lib/report-attachments";
@@ -871,11 +871,13 @@ export function TicketWorkspace({
             session.accessToken,
             { idempotencyKey: cancelSubmission.current.key },
           );
+          if (result?.ticket?.id !== selected.id || result.ticket.status !== "CANCELED") {
+            onNotice("Отмена ещё не подтверждена. Проверьте статус или повторите отмену с той же причиной.");
+            return;
+          }
           updated = { ...result.ticket, dispatch_kind: result.ticket.dispatch_kind ?? selected.dispatch_kind };
         } catch (error) {
-          const ambiguous = error instanceof TypeError ||
-            (error instanceof ApiError && [502, 503, 504].includes(error.status));
-          if (!ambiguous) throw error;
+          if (!isUnconfirmedWrite(error)) throw error;
 
           const current = await api<{ ticket: Ticket }>(
             config.endpoints.ticketsGet,
@@ -884,11 +886,16 @@ export function TicketWorkspace({
             session.accessToken,
             { signal: AbortSignal.timeout(6000) },
           ).catch(() => undefined);
-          if (current?.ticket.status !== "CANCELED") {
+          if (current?.ticket?.id !== selected.id || current.ticket.status !== "CANCELED") {
             onNotice("Отмена ещё не подтверждена. Проверьте статус или повторите отмену с той же причиной.");
             return;
           }
-          updated = current.ticket;
+          // Сверка подтверждает статус заявки, но не автора отмены.
+          cancelSubmission.current = undefined;
+          setSelected(current.ticket);
+          onUpdate(current.ticket);
+          onNotice("По данным сервера заявка уже отменена.");
+          return;
         }
         cancelSubmission.current = undefined;
       }

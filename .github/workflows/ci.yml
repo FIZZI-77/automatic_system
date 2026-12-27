@@ -46,7 +46,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Find last successful deployment baseline
+      - name: Test build target selection and GitOps tag updates
+        run: python3 -m unittest discover -s .github/scripts/tests -p "test_*.py"
+
+      - name: Find last successful workflow baseline
         id: baseline
         if: >
           github.event_name == 'push' &&
@@ -95,6 +98,8 @@ jobs:
           elif [[ "$GITHUB_REF" == "refs/heads/test" ||
                   "$GITHUB_REF" == "refs/heads/feature" ||
                   "$GITHUB_REF" == refs/heads/feature/* ]]; then
+            args+=(--local-deploy)
+
             if [ -n "${SUCCESSFUL_SHA:-}" ] &&
                git merge-base --is-ancestor "$SUCCESSFUL_SHA" "$GITHUB_SHA"; then
               echo "Detecting changes since last successful workflow run: $SUCCESSFUL_SHA"

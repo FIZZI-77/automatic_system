@@ -124,6 +124,11 @@ def main() -> None:
     parser.add_argument("--base")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--force-all", action="store_true")
+    parser.add_argument(
+        "--local-deploy",
+        action="store_true",
+        help="Always build and promote the API Gateway paired with this source revision",
+    )
     parser.add_argument("--changed-file", action="append")
     parser.add_argument("--output-file", type=Path)
     args = parser.parse_args()
@@ -138,6 +143,12 @@ def main() -> None:
         for service, _, _, _, prefix in APPLICATIONS
         if force_all or starts_with_any(paths, (prefix,))
     }
+    # The last successful CI run may have skipped the offline stand; feature
+    # branches also share deploy/local. Its existing Gateway tag is not a
+    # safe baseline for the public routes used by this revision.
+    if args.local_deploy:
+        applications.add("api-gateway")
+
     migrators = {
         service
         for service, _, context in MIGRATORS

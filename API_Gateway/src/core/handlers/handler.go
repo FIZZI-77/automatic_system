@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -40,11 +41,22 @@ func handleGRPCError(c *gin.Context, err error) {
 	st, ok := status.FromError(err)
 
 	if !ok {
-		writeAPIError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "Внутренняя ошибка сервера")
-		return
+		// Интерцептор повтора может вернуть обычный ctx.Err() без gRPC-статуса.
+		st = status.FromContextError(err)
 	}
 
 	switch st.Code() {
+	case codes.Unknown:
+		for _, detail := range st.Details() {
+			info, ok := detail.(*errdetails.ErrorInfo)
+
+			if ok && info.GetDomain() == "ticket" && info.GetReason() == "COMMIT_OUTCOME_UNKNOWN" {
+				writeAPIError(c, http.StatusServiceUnavailable, "COMMIT_OUTCOME_UNKNOWN", "Результат операции не подтверждён. При повторе используйте тот же ключ")
+				return
+			}
+		}
+
+		writeAPIError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "Внутренняя ошибка сервера")
 	case codes.InvalidArgument:
 		writeAPIError(c, http.StatusBadRequest, "INVALID_ARGUMENT", "Проверьте введённые данные")
 	case codes.ResourceExhausted:

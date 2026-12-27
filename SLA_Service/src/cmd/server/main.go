@@ -2,15 +2,21 @@ package main
 
 import (
 	"context"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
 	slav1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/sla/v1"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
-	"log"
-	"net"
-	"os"
-	"os/signal"
+
 	"sla/pkg"
 	appconfig "sla/pkg/config"
 	"sla/pkg/telemetry"
@@ -19,9 +25,6 @@ import (
 	"sla/src/core/service"
 	"sla/src/infrastructure/outboxrelay"
 	"sla/src/infrastructure/ticketconsumer"
-	"strings"
-	"syscall"
-	"time"
 )
 
 func main() {
@@ -64,6 +67,9 @@ func main() {
 		logger.Fatal("database unavailable", zap.Error(e))
 	}
 
+	hs := health.NewServer()
+	var workers sync.WaitGroup
+
 	s := service.New(repository.New(db))
 	brokers := split(os.Getenv("KAFKA_BROKERS"))
 
@@ -72,11 +78,11 @@ func main() {
 		relay := outboxrelay.New(db, brokers, env("KAFKA_SLA_TOPIC", "sla.events.v1"), logger)
 		defer func() { _ = consumer.Close() }() // Best effort cleanup after the operation.
 		defer func() { _ = relay.Close() }()    // Best effort cleanup after the operation.
-		go run(ctx, "ticket consumer", consumer.Run, logger)
-		go run(ctx, "outbox relay", relay.Run, logger)
+		workers.Go(func() { supervise(ctx, "ticket consumer", consumer.Run, hs, logger) })
+		workers.Go(func() { supervise(ctx, "outbox relay", relay.Run, hs, logger) })
 	}
 
-	go deadlines(ctx, s, duration("DEADLINE_SCAN_INTERVAL", time.Second), logger)
+	workers.Go(func() { deadlines(ctx, s, duration("DEADLINE_SCAN_INTERVAL", time.Second), logger) })
 	lis, e := net.Listen("tcp", ":"+env("GRPC_PORT", "50060"))
 
 	if e != nil {
@@ -85,9 +91,7 @@ func main() {
 
 	server := grpc.NewServer(telemetry.GRPCServerOption())
 	slav1.RegisterSLAServiceServer(server, handler.New(s))
-	hs := health.NewServer()
 	healthv1.RegisterHealthServer(server, hs)
-	hs.SetServingStatus("", healthv1.HealthCheckResponse_SERVING)
 	go func() {
 		logger.Info("SLA gRPC started", zap.String("address", lis.Addr().String()))
 
@@ -99,14 +103,21 @@ func main() {
 	<-ctx.Done()
 	hs.Shutdown()
 	server.GracefulStop()
+	workers.Wait()
 }
-func run(ctx context.Context, name string, f func(context.Context) error, l *zap.Logger) {
 
-	if e := f(ctx); e != nil && ctx.Err() == nil {
-		l.Error(name+" stopped", zap.Error(e))
+// supervise снимает общий статус готовности только при неожиданном выходе
+// обязательного воркера. Во время обычной остановки статусом управляет main.
+func supervise(ctx context.Context, name string, run func(context.Context) error, hs *health.Server, logger *zap.Logger) {
+	err := run(ctx)
+	if ctx.Err() != nil {
+		return
 	}
 
+	hs.SetServingStatus("", healthv1.HealthCheckResponse_NOT_SERVING)
+	logger.Error("required worker stopped; SLA is not serving", zap.String("worker", name), zap.Error(err))
 }
+
 func deadlines(ctx context.Context, s *service.Service, d time.Duration, l *zap.Logger) {
 	t := time.NewTicker(d)
 	defer t.Stop()
