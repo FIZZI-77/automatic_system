@@ -188,7 +188,7 @@ func NewHandler(
 func handleGRPCError(c *gin.Context, err error)
 ```
 
-Преобразует `InvalidArgument` в 400, `Unauthenticated` в 401, `PermissionDenied` в 403, `NotFound` в 404, `AlreadyExists`/`Aborted`/`FailedPrecondition` в 409, `Canceled` в 408, `DeadlineExceeded` в 504, `Unavailable` в 503, остальные ошибки в 500.
+Преобразует `InvalidArgument` в 400, `Unauthenticated` в 401, `PermissionDenied` в 403, `NotFound` в 404, `AlreadyExists`/`Aborted`/`FailedPrecondition` в 409, `Canceled` в 408, `DeadlineExceeded` в 504, `Unavailable` в 503, остальные ошибки в 500. Обычные ошибки контекста также дают 408/504. Если Ticket сообщает о потере подтверждения `COMMIT`, Gateway возвращает 503 с кодом `COMMIT_OUTCOME_UNKNOWN`: это не доказательство отката. Для сверки нельзя создавать новый ключ идемпотентности.
 
 ### func [writeAPIError](https://github.com/FIZZI-77/automatic_system/blob/test/API_Gateway/src/core/handlers/handler.go#L46)
 

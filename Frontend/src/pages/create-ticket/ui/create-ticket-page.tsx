@@ -4,7 +4,7 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, api, type Session } from "@/shared/api";
+import { api, isUnconfirmedWrite, type Session } from "@/shared/api";
 import { config } from "@/shared/config";
 import type { Role } from "@/entities/user";
 import type { Ticket, Category } from "@/entities/ticket";
@@ -13,6 +13,8 @@ import { TicketLocationPicker, type TicketLocation } from "@/features/select-tic
 
 import type { Notice } from "@/shared/ui";
 import type { Department } from "@/entities/department";
+
+const unconfirmedNotice = "Сохранение заявки ещё не подтверждено. Проверьте список заявок в другой вкладке или повторите отправку здесь, не меняя данные.";
 
 export function CreateTicketPage({
   session,
@@ -143,6 +145,11 @@ export function CreateTicketPage({
           session.accessToken,
           { idempotencyKey: submission.current.key },
         );
+        // Код 201 без читаемого тела не подтверждает, какую именно заявку создали.
+        if (!result?.request?.id) {
+          onNotice(unconfirmedNotice);
+          return;
+        }
         ticket = result.request;
         duplicate = result.duplicate_matched;
       }
@@ -155,8 +162,8 @@ export function CreateTicketPage({
         : `Заявка «${ticket.title}» создана`);
     } catch (error) {
       onNotice(
-        error instanceof ApiError && error.status === 504
-          ? "Сохранение заявки ещё не подтверждено. Повторите отправку с теми же данными."
+        isUnconfirmedWrite(error)
+          ? unconfirmedNotice
           : error instanceof Error ? error.message : "Не удалось создать заявку",
       );
     } finally {

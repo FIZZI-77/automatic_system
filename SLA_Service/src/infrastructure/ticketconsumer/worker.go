@@ -5,26 +5,50 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
-
-	"sla/models"
-	"sla/pkg/telemetry"
-	"sla/src/core/service"
 
 	"github.com/google/uuid"
 	"github.com/segmentio/kafka-go"
 	"go.uber.org/zap"
+
+	"sla/models"
+	"sla/pkg/telemetry"
+	"sla/src/core/service"
 )
 
+type ticketReader interface {
+	FetchMessage(context.Context) (kafka.Message, error)
+	CommitMessages(context.Context, ...kafka.Message) error
+	Close() error
+}
+
+type ticketProcessor interface {
+	Consume(context.Context, models.TicketEvent) error
+}
+
+type deadLetterWriter interface {
+	write(context.Context, kafka.Message) error
+	Close() error
+}
+
+type tracedWriter struct{ *kafka.Writer }
+
+func (w tracedWriter) write(ctx context.Context, message kafka.Message) error {
+	return telemetry.WriteKafka(ctx, w.Writer, message)
+}
+
 type Worker struct {
-	reader *kafka.Reader
-	s      *service.Service
+	reader ticketReader
+	s      ticketProcessor
 	log    *zap.Logger
 	group  string
 	topic  string
-	writer *kafka.Writer
+	writer deadLetterWriter
 }
 
 func New(brokers []string, topic, group string, s *service.Service, l *zap.Logger) *Worker {
@@ -41,10 +65,10 @@ func New(brokers []string, topic, group string, s *service.Service, l *zap.Logge
 		log:   l,
 		group: group,
 		topic: topic,
-		writer: &kafka.Writer{
+		writer: tracedWriter{&kafka.Writer{
 			Addr:         kafka.TCP(brokers...),
 			RequiredAcks: kafka.RequireAll,
-		},
+		}},
 	}
 }
 
@@ -67,66 +91,156 @@ type payload struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
+// Run не читает следующее сообщение, пока обработка и commit текущего не завершены.
+// На повторном commit не выполняются ни переход SLA, ни запись в DLQ.
 func (w *Worker) Run(ctx context.Context) error {
-	for {
-		m, e := w.reader.FetchMessage(ctx)
-
-		if e != nil {
-
-			if errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
+	for ctx.Err() == nil {
+		message, err := w.reader.FetchMessage(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
 				return nil
 			}
 
-			w.log.Warn("fetch ticket event failed; retrying", zap.Error(e))
-			select {
-			case <-ctx.Done():
+			if !temporaryBrokerError(err) || errors.Is(err, io.EOF) {
+				return fmt.Errorf("fetch ticket event: %w", err)
+			}
+
+			w.log.Warn("fetch ticket event failed; retrying", zap.Error(err))
+
+			if !waitForRetry(ctx, time.Second) {
 				return nil
-			case <-time.After(time.Second):
-				continue
-			}
-		}
-
-		messageCtx, span := telemetry.StartKafkaConsumer(ctx, m, w.group)
-		event, relevant, parseErr := decodeTicketEvent(m)
-		if parseErr != nil {
-			telemetry.End(span, parseErr)
-			w.log.Error("invalid ticket event", zap.Error(parseErr))
-
-			if err := w.publishDLQ(messageCtx, m, parseErr); err != nil {
-				return err
-			}
-			if err := w.reader.CommitMessages(ctx, m); err != nil {
-				return err
 			}
 
 			continue
 		}
 
-		if !relevant {
-			if err := w.reader.CommitMessages(ctx, m); err != nil {
-				telemetry.End(span, err)
-				return err
+		err = w.deliver(ctx, message)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
 			}
 
-			telemetry.End(span, nil)
-			continue
+			return fmt.Errorf("ticket event %s/%d/%d: %w", message.Topic, message.Partition, message.Offset, err)
 		}
+	}
 
-		e = retryCurrent(messageCtx, func() error { return w.s.Consume(messageCtx, event) }, func(attempt int, retryErr error) {
-			w.log.Error("ticket event processing failed; retrying current offset", zap.Int("attempt", attempt), zap.Int64("offset", m.Offset), zap.Error(retryErr))
+	return nil
+}
+
+// deliver сохраняет одну трассу от чтения до подтверждения. Некорректный payload
+// отмечается как ошибка в трассе даже при успешной записи в DLQ и успешном commit.
+func (w *Worker) deliver(ctx context.Context, message kafka.Message) (err error) {
+	ctx, span := telemetry.StartKafkaConsumer(ctx, message, w.group)
+	event, relevant, parseErr := decodeTicketEvent(message)
+	defer func() { telemetry.End(span, errors.Join(parseErr, err)) }()
+
+	switch {
+	case parseErr != nil:
+		w.log.Error("invalid ticket event", zap.Error(parseErr))
+		deadLetter := dlqMessage(w.topic, message, parseErr)
+
+		err = w.retryDelivery(ctx, message, "publish DLQ", func(attempt context.Context) error {
+			return w.writer.write(attempt, deadLetter)
 		})
+	case relevant:
+		err = retryCurrent(ctx, func() error {
+			return w.s.Consume(ctx, event)
+		}, func(attempt int, cause error) {
+			w.log.Error("ticket event processing failed; retrying current offset",
+				zap.Int("attempt", attempt), zap.Int64("offset", message.Offset), zap.Error(cause))
+		})
+	}
 
-		if e != nil {
-			telemetry.End(span, e)
+	if err != nil {
+		return err
+	}
+
+	return w.retryDelivery(ctx, message, "commit", func(attempt context.Context) error {
+		return w.reader.CommitMessages(attempt, message)
+	})
+}
+
+// retryDelivery повторяет только незавершённый шаг с теми же координатами.
+// При потере поколения или прав нельзя подтверждать смещение от старого владельца:
+// возвращаем ошибку супервизору, чтобы новая сессия начала с подтверждённого offset.
+func (w *Worker) retryDelivery(ctx context.Context, message kafka.Message, operation string, run func(context.Context) error) error {
+	const attemptTimeout = 10 * time.Second
+	delay := 250 * time.Millisecond
+
+	for ctx.Err() == nil {
+		attempt, cancel := context.WithTimeout(ctx, attemptTimeout)
+		err := run(attempt)
+		cancel()
+
+		if err == nil {
 			return nil
 		}
 
-		if e = w.reader.CommitMessages(ctx, m); e != nil {
-			telemetry.End(span, e)
-			return e
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 
-		telemetry.End(span, nil)
+		if !temporaryBrokerError(err) {
+			return fmt.Errorf("%s: %w", operation, err)
+		}
+
+		w.log.Warn("retry ticket event delivery",
+			zap.String("operation", operation), zap.String("topic", message.Topic),
+			zap.Int("partition", message.Partition), zap.Int64("offset", message.Offset),
+			zap.Duration("retry_in", delay), zap.Error(err))
+
+		if !waitForRetry(ctx, delay) {
+			break
+		}
+
+		delay = min(2*delay, 5*time.Second)
+	}
+
+	return ctx.Err()
+}
+
+func temporaryBrokerError(err error) bool {
+	var writes kafka.WriteErrors
+	if errors.As(err, &writes) {
+		hasError := false
+
+		for _, cause := range writes {
+			if cause == nil {
+				continue
+			}
+
+			if !temporaryBrokerError(cause) {
+				return false
+			}
+
+			hasError = true
+		}
+
+		return hasError
+	}
+
+	var brokerErr kafka.Error
+	if errors.As(err, &brokerErr) {
+		return brokerErr.Temporary()
+	}
+
+	var netErr net.Error
+
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE) ||
+		errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func waitForRetry(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return ctx.Err() == nil
 	}
 }
 
@@ -209,10 +323,6 @@ func optionalEventUUID(value string) (uuid.UUID, error) {
 	return uuid.Parse(value)
 }
 
-func (w *Worker) publishDLQ(ctx context.Context, message kafka.Message, processErr error) error {
-	return telemetry.WriteKafka(ctx, w.writer, dlqMessage(w.topic, message, processErr))
-}
-
 func dlqMessage(topic string, message kafka.Message, processErr error) kafka.Message {
 	errorText := processErr.Error()
 
@@ -237,7 +347,7 @@ func dlqMessage(topic string, message kafka.Message, processErr error) kafka.Mes
 }
 
 func retryCurrent(ctx context.Context, process func() error, onError func(int, error)) error {
-	for attempt := 1; ; attempt++ {
+	for attempt := 1; ctx.Err() == nil; attempt++ {
 
 		if err := process(); err == nil {
 			return nil
@@ -246,14 +356,12 @@ func retryCurrent(ctx context.Context, process func() error, onError func(int, e
 		}
 
 		delay := time.Duration(1<<min(attempt-1, 5)) * time.Second
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
+		if !waitForRetry(ctx, delay) {
+			break
 		}
 	}
+
+	return ctx.Err()
 }
 
 func header(m kafka.Message, key string) string {

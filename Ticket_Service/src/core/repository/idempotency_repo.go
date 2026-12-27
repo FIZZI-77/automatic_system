@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"time"
 
+	"ticket/models"
+
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type IdempotencyRecord struct {
@@ -71,11 +74,22 @@ func completeIdempotency(ctx context.Context, q Querier, actorKey, operation, ke
 	return nil
 }
 
+type commandDB interface {
+	Querier
+	Begin(context.Context) (pgx.Tx, error)
+}
+
 // RunIdempotentTx выполняет захват ключа, fn и сохранение JSON-ответа в одной транзакции.
 // Передаёт fn контекст общей транзакции. Для существующего ключа возвращает его запись
-// и acquired=false без вызова fn; ошибочное новое выполнение откатывает.
+// и acquired=false без вызова fn. При потере подтверждения COMMIT сверяет запись
+// с primary либо сообщает о неопределённом результате; fn повторно не вызывает.
 func (r *Repository) RunIdempotentTx(ctx context.Context, actorKey, operation, key, requestHash string, ttl time.Duration, fn func(context.Context) (any, any, error)) (any, *IdempotencyRecord, bool, error) {
-	tx, err := r.writePool.Begin(ctx)
+	return runIdempotentTx(ctx, r.writePool, actorKey, operation, key, requestHash, ttl, fn)
+}
+
+// runIdempotentTx не повторяет fn при потере ответа на COMMIT: выполняется только сверка.
+func runIdempotentTx(ctx context.Context, db commandDB, actorKey, operation, key, requestHash string, ttl time.Duration, fn func(context.Context) (any, any, error)) (any, *IdempotencyRecord, bool, error) {
+	tx, err := db.Begin(ctx)
 
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("repository: RunIdempotentTx(): begin: %w", err)
@@ -105,10 +119,68 @@ func (r *Repository) RunIdempotentTx(ctx context.Context, actorKey, operation, k
 	}
 
 	if err = tx.Commit(ctx); err != nil {
-		return nil, nil, true, fmt.Errorf("repository: RunIdempotentTx(): commit: %w", err)
+
+		if !commitMayHaveSucceeded(err) {
+			return nil, nil, true, fmt.Errorf("repository: RunIdempotentTx(): commit: %w", err)
+		}
+
+		// Только чтение с primary: отсутствие строки ещё не доказывает откат.
+		// Если дедлайн истёк, результат вернёт обычный повтор с тем же ключом.
+		if ctx.Err() == nil {
+			checkCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			defer cancel()
+
+			record, readErr := readCompletedCommand(checkCtx, db, actorKey, operation, key, requestHash)
+
+			if readErr == nil {
+				return nil, record, false, nil
+			}
+		}
+
+		return nil, nil, true, fmt.Errorf("repository: RunIdempotentTx(): commit: %w: %w", models.ErrCommitUnconfirmed, err)
 	}
 
 	return result, record, true, nil
+}
+
+// commitMayHaveSucceeded отличает доказанный откат от потери ответа на COMMIT.
+// Контекст или разрыв соединения сами по себе не доказывают исход транзакции.
+func commitMayHaveSucceeded(err error) bool {
+	if errors.Is(err, pgx.ErrTxCommitRollback) || pgconn.SafeToRetry(err) {
+		return false
+	}
+
+	var dbErr *pgconn.PgError
+
+	if errors.As(err, &dbErr) && len(dbErr.Code) >= 2 {
+		switch dbErr.Code[:2] {
+		case "23":
+			return false // Нарушение ограничения, в том числе отложенного.
+		case "40":
+			return dbErr.Code == "40003" // statement_completion_unknown.
+		}
+	}
+
+	return true
+}
+
+// readCompletedCommand читает только результат той же команды с тем же содержимым.
+// Совпадения статуса заявки недостаточно: его мог изменить другой пользователь.
+func readCompletedCommand(ctx context.Context, q Querier, actorKey, operation, key, requestHash string) (*IdempotencyRecord, error) {
+	record := &IdempotencyRecord{}
+	err := q.QueryRow(ctx, `
+		SELECT status, request_hash, response
+		FROM idempotency_keys
+		WHERE actor_key = $1 AND operation = $2 AND idempotency_key = $3
+		  AND request_hash = $4 AND status = 'COMPLETED'`,
+		actorKey, operation, key, requestHash,
+	).Scan(&record.Status, &record.RequestHash, &record.Response)
+
+	if err != nil {
+		return nil, err
+	}
+
+	return record, nil
 }
 
 // BeginIdempotency отдельно занимает ключ либо возвращает существующую запись без блокировки.

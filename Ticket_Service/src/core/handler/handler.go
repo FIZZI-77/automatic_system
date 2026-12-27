@@ -13,6 +13,7 @@ import (
 
 	ticketv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/ticket/v1"
 	"github.com/google/uuid"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -1850,6 +1851,20 @@ func protoHasField(message interface {
 // ticketStatusError формирует gRPC-ошибку с доменным кодом, именем метода
 // и исходным текстом; предназначена для ненулевой ошибки.
 func ticketStatusError(method string, err error) error {
+	if errors.Is(err, models.ErrCommitUnconfirmed) {
+		unknown := status.New(codes.Unknown, "result of the ticket command is unconfirmed")
+		detail, detailErr := unknown.WithDetails(&errdetails.ErrorInfo{
+			Domain: "ticket",
+			Reason: "COMMIT_OUTCOME_UNKNOWN",
+		})
+
+		if detailErr == nil {
+			return detail.Err()
+		}
+
+		return unknown.Err()
+	}
+
 	return status.Errorf(ticketErrorCode(err), "failed %s: %v", method, err)
 }
 

@@ -18,6 +18,8 @@ var (
 	ErrIdempotencyConflict     = errors.New("idempotency key reused with different request")
 	ErrIdempotencyInProgress   = errors.New("idempotent operation is still processing")
 	ErrIdempotencyFailed       = errors.New("idempotent operation failed previously")
+	// ErrCommitUnconfirmed означает потерю подтверждения COMMIT, а не доказанный откат.
+	ErrCommitUnconfirmed       = errors.New("transaction commit outcome not confirmed")
 	ErrInvalidTicketType       = errors.New("invalid ticket type")
 	ErrInvalidTicketRelation   = errors.New("invalid ticket relation")
 	ErrRequestAlreadyAttached  = errors.New("request is already attached to incident")

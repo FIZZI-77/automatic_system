@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("существующая отмена подтверждается после таймаута", async ({ page }) => {
+test("после потери подтверждения отмены отображается статус сервера без выдуманного автора", async ({ page }) => {
   const ticket: Ticket = {
     id: "30000000-0000-4000-8000-000000000001",
     user_id: userID,
@@ -35,12 +35,18 @@ test("существующая отмена подтверждается пос�
   };
   await page.route((url) => url.pathname === "/tickets/list", (route) => route.fulfill({ json: { tickets: [ticket] } }));
   await page.route((url) => url.pathname === "/tickets/get", (route) => route.fulfill({ json: { ticket } }));
+  await page.route((url) => url.pathname === "/tickets/status-history", (route) => route.fulfill({ json: {
+    history: ticket.status === "CANCELED" ? [{
+      id: "server-entry", new_status: "CANCELED", old_status: "NEW",
+      changed_by: "Другой диспетчер", comment: "Решение диспетчера", created_at: ticket.updated_at,
+    }] : [],
+  } }));
   let cancellations = 0;
   await page.route("**/tickets/cancel", async (route) => {
     cancellations++;
     expect(route.request().headers()["x-idempotency-key"]).toBeTruthy();
     ticket.status = "CANCELED";
-    await route.fulfill({ status: 504, json: { code: "UPSTREAM_TIMEOUT" } });
+    await route.fulfill({ status: 503, json: { code: "COMMIT_OUTCOME_UNKNOWN" } });
   });
 
   await page.goto("/");
@@ -49,8 +55,11 @@ test("существующая отмена подтверждается пос�
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Причина отмены").fill("Проблема уже устранена");
   await dialog.getByRole("button", { name: "Отменить заявку" }).click();
-  await expect(page.getByText("Заявка отменена", { exact: true })).toBeVisible();
+  await expect(page.getByText("По данным сервера заявка уже отменена.", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Отменить заявку" })).toHaveCount(0);
+  const history = dialog.locator(".ticket-history");
+  await expect(history).toContainText("Решение диспетчера · Другой диспетчер");
+  await expect(history).not.toContainText("Проблема уже устранена");
   expect(cancellations).toBe(1);
 });
 

@@ -81,6 +81,12 @@ export class ApiError extends Error {
   }
 }
 
+// Потеря ответа на запись не доказывает откат. Ключ попытки сохраняет сама форма.
+export function isUnconfirmedWrite(error: unknown): boolean {
+  return error instanceof TypeError ||
+    (error instanceof ApiError && [408, 502, 503, 504].includes(error.status));
+}
+
 const errorMessagesByCode: Record<string, string> = {
   ASSET_MISMATCH: "Заявка связана с другим объектом",
   INVALID_ARGUMENT: "Проверьте введённые данные",
@@ -91,6 +97,7 @@ const errorMessagesByCode: Record<string, string> = {
   INVALID_STATE: "Действие невозможно в текущем состоянии",
   UPSTREAM_TIMEOUT: "Сервис не успел ответить. Попробуйте ещё раз",
   SERVICE_UNAVAILABLE: "Сервис временно недоступен",
+  COMMIT_OUTCOME_UNKNOWN: "Результат операции пока не подтверждён",
   INTERNAL_ERROR: "Произошла внутренняя ошибка. Попробуйте позже",
 };
 

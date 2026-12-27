@@ -22,6 +22,17 @@ func TestGenerateFromGatewayCode(t *testing.T) {
 		t.Fatalf("expected all Gateway routes, got %d", len(doc.Paths))
 	}
 
+	for _, path := range []string{"/tickets/requests/create", "/tickets/cancel"} {
+		op := doc.Paths[path]["post"].(map[string]any)
+		responses := op["responses"].(map[string]any)
+
+		for _, code := range []string{"408", "503", "504"} {
+			if responses[code] == nil {
+				t.Errorf("%s missing write outcome %s", path, code)
+			}
+		}
+	}
+
 	login := doc.Paths["/auth/login"]["post"].(map[string]any)
 
 	if login["requestBody"] == nil || login["security"] != nil {

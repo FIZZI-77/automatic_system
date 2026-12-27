@@ -5,7 +5,11 @@ import (
 	"fmt"
 	"testing"
 
+	"ticket/models"
+
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestTicketErrorCode_ContextErrors(t *testing.T) {
@@ -37,5 +41,20 @@ func TestTicketErrorCode_ContextErrors(t *testing.T) {
 			}
 
 		})
+	}
+}
+
+func TestTicketStatusErrorMarksUnconfirmedCommit(t *testing.T) {
+	err := fmt.Errorf("%w: %w", models.ErrCommitUnconfirmed, context.Canceled)
+	st := status.Convert(ticketStatusError("CreateRequest", err))
+
+	if st.Code() != codes.Unknown || len(st.Details()) != 1 {
+		t.Fatalf("unconfirmed commit returned %v", st)
+	}
+
+	info, ok := st.Details()[0].(*errdetails.ErrorInfo)
+
+	if !ok || info.GetDomain() != "ticket" || info.GetReason() != "COMMIT_OUTCOME_UNKNOWN" {
+		t.Fatalf("unexpected details: %v", st.Details())
 	}
 }
