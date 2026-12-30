@@ -173,10 +173,68 @@ INSERT INTO outbox_events(id,aggregate_type,aggregate_id,event_type,payload,stat
 
 Invoke-Postgres dispatch @"
 $prefix
-INSERT INTO dispatch_operations(id,ticket_id,brigade_id,route_id,mode,status,version,requested_by,failure_reason,expires_at,created_at,updated_at,department_id,failure_code,category_id,priority,failure_stage,trigger_event_id)
-SELECT pg_temp.seed_uuid('dispatch-'||g),pg_temp.seed_uuid('ticket-'||g),CASE WHEN g%5=0 THEN NULL ELSE pg_temp.seed_uuid('brigade-'||(1+g%40)) END,CASE WHEN g%5=0 THEN NULL ELSE pg_temp.seed_uuid('route-'||g) END,(ARRAY['AUTO','MANUAL'])[1+g%2],(ARRAY['PENDING','RESERVED','CONFIRMING','ASSIGNED','FAILED','CANCELLED','EXPIRED'])[1+g%7],1+g%4,pg_temp.seed_uuid('user-'||(1+g%GREATEST(100,$Scale/5))),CASE WHEN g%7=4 THEN 'Нет подходящей бригады' END,now()+interval '2 hours',now()-(g%365||' days')::interval,now(),pg_temp.seed_uuid('dep-'||(1+g%12)),CASE WHEN g%7=4 THEN 'NO_BRIGADE' END,pg_temp.seed_uuid('cat-'||(1+g%16)),(ARRAY['LOW','MEDIUM','HIGH','EMERGENCY'])[1+g%4],CASE WHEN g%7=4 THEN 'RESERVATION' END,pg_temp.seed_uuid('dispatch-trigger-'||g)
-FROM generate_series(1,$Scale) g ON CONFLICT DO NOTHING;
-INSERT INTO dispatch_outbox_events(id,aggregate_id,event_type,payload,status,attempts,next_attempt_at,created_at,sent_at) SELECT pg_temp.seed_uuid('dispatch-outbox-'||g),pg_temp.seed_uuid('dispatch-'||g),'dispatch.completed','{}','SENT',1,now(),now(),now() FROM generate_series(1,$Scale) g ON CONFLICT DO NOTHING;
+-- Historical analytics fixtures must not become live reservation/compensation work.
+-- Keep deterministic IDs and never rewrite previously seeded operations on a rerun.
+WITH fixture AS (
+    SELECT g,
+           pg_temp.seed_uuid('dispatch-'||g) AS operation_id,
+           (ARRAY['FAILED','CANCELLED','EXPIRED'])[1+g%3] AS status,
+           now()-((1+g%365)||' days')::interval AS created_at
+    FROM generate_series(1,$Scale) g
+), inserted AS (
+    INSERT INTO dispatch_operations(
+        id,ticket_id,brigade_id,route_id,mode,status,version,requested_by,
+        failure_reason,expires_at,created_at,updated_at,department_id,failure_code,
+        category_id,priority,failure_stage,trigger_event_id,
+        release_pending,release_actor_id,reservation_owned,route_cleanup_id
+    )
+    SELECT operation_id,pg_temp.seed_uuid('ticket-'||g),
+           NULL,NULL,(ARRAY['AUTOMATIC','MANUAL'])[1+g%2],status,2+g%3,
+           pg_temp.seed_uuid('user-'||(1+g%GREATEST(100,$Scale/5))),
+           CASE status WHEN 'FAILED' THEN 'Нет подходящей бригады'
+                       WHEN 'CANCELLED' THEN 'Отмена до резервирования'
+                       ELSE 'Истёк срок до резервирования' END,
+           created_at+interval '2 hours',created_at,
+           created_at+CASE WHEN status='EXPIRED' THEN interval '2 hours' ELSE interval '30 minutes' END,
+           pg_temp.seed_uuid('dep-'||(1+g%12)),
+           CASE status WHEN 'FAILED' THEN 'NO_BRIGADE'
+                       WHEN 'CANCELLED' THEN 'CANCELED_BY_USER'
+                       ELSE 'RESERVATION_EXPIRED' END,
+           pg_temp.seed_uuid('cat-'||(1+g%16)),(ARRAY['LOW','MEDIUM','HIGH','EMERGENCY'])[1+g%4],
+           CASE WHEN status='CANCELLED' THEN 'USER_CANCELLATION' ELSE 'RESERVATION' END,
+           pg_temp.seed_uuid('dispatch-trigger-'||g),
+           FALSE,NULL,FALSE,NULL
+    FROM fixture
+    ON CONFLICT DO NOTHING
+    RETURNING id,ticket_id,department_id,category_id,priority,mode,status,
+              failure_code,failure_stage,failure_reason,created_at,expires_at,updated_at
+), fixture_events AS (
+    SELECT i.*,pg_temp.seed_uuid('dispatch-outbox-'||f.g) AS event_id,
+           CASE i.status WHEN 'FAILED' THEN 'dispatch.failed'
+                         WHEN 'CANCELLED' THEN 'dispatch.canceled'
+                         ELSE 'dispatch.expired' END AS event_type,
+           CASE i.status WHEN 'FAILED' THEN 'failed_at'
+                         WHEN 'CANCELLED' THEN 'canceled_at'
+                         ELSE 'expired_at' END AS transition_time_field
+    FROM inserted i
+    JOIN fixture f ON f.operation_id=i.id
+)
+-- Only newly inserted operations get synthetic, already sent events.
+INSERT INTO dispatch_outbox_events(
+    id,aggregate_id,event_type,payload,status,attempts,next_attempt_at,created_at,sent_at
+)
+SELECT event_id,id,event_type,
+       jsonb_build_object(
+           'seed',true,'event_id',event_id,'event_type',event_type,'event_version',1,
+           'producer','dispatch-service','operation_id',id,'ticket_id',ticket_id,
+           'department_id',department_id,'category_id',category_id,'priority',priority,
+           'brigade_id',NULL,'route_id',NULL,'mode',mode,'status',status,
+           'failure_code',failure_code,'failure_stage',failure_stage,'failure_reason',failure_reason,
+           'requested_at',created_at,'expires_at',expires_at,'occurred_at',updated_at,'trace_id',''
+       ) || jsonb_build_object(transition_time_field,updated_at),
+       'SENT',1,updated_at,updated_at,updated_at
+FROM fixture_events
+ON CONFLICT DO NOTHING;
 "@
 
 Invoke-Postgres routing @"

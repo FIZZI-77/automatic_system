@@ -102,6 +102,14 @@ func TestReleaseRemainsPendingUntilDatabaseAcknowledges(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `DROP TRIGGER reject_release ON dispatch_operations`); err != nil {
 		t.Fatal(err)
 	}
+	if err := svc.Cleanup(t.Context()); err != nil || releases != 1 {
+		t.Fatalf("Cleanup(before retry due) = %v, releases=%d, want no second attempt", err, releases)
+	}
+
+	if _, err := pool.Exec(t.Context(), `UPDATE dispatch_operations SET cleanup_next_at = now() WHERE id = $1`, op.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := svc.Cleanup(t.Context()); err != nil {
 		t.Fatalf("Cleanup(retry acknowledgement) error = %v, want nil", err)
 	}

@@ -560,9 +560,15 @@ func (s *Service) confirm(ctx context.Context, in *models.ConfirmInput) (*models
 // При ошибке назначения принимает уже назначенную ту же бригаду как успех;
 // иначе отменяет маршрут и завершает операцию с освобождением резерва.
 func (s *Service) finishConfirm(ctx context.Context, op *models.Operation, actor uuid.UUID) (*models.Operation, error) {
+	confirmed, assignmentErr, recoveryErr := s.resolveConfirmation(ctx, op, actor)
+	return confirmed, errors.Join(assignmentErr, recoveryErr)
+}
 
+// resolveConfirmation отдельно возвращает результат назначения для API и ошибку
+// восстановления для фоновой очереди. Уже компенсированный отказ не требует повтора.
+func (s *Service) resolveConfirmation(ctx context.Context, op *models.Operation, actor uuid.UUID) (confirmed *models.Operation, assignmentErr, recoveryErr error) {
 	if op.BrigadeID == nil || (op.RouteID == nil && op.Mode != models.ModeAutomatic) {
-		return nil, fmt.Errorf("%w: confirming dispatch misses brigade or route", models.ErrConflict)
+		return nil, nil, fmt.Errorf("%w: confirming dispatch misses brigade or route", models.ErrConflict)
 	}
 
 	_, err := s.deps.Tickets.AssignBrigade(ctx, &ticketv1.AssignBrigadeRequest{
@@ -573,21 +579,28 @@ func (s *Service) finishConfirm(ctx context.Context, op *models.Operation, actor
 	})
 	if err != nil {
 		ticket, getErr := s.deps.Tickets.GetTicket(ctx, &ticketv1.GetTicketRequest{TicketId: op.TicketID.String()})
-		if getErr != nil || ticket.GetTicket() == nil {
-			return nil, fmt.Errorf("assignment outcome unknown: %w", err)
+		if getErr != nil {
+			return nil, err, fmt.Errorf("reconcile ticket assignment: %w", getErr)
 		}
+
+		if ticket.GetTicket() == nil {
+			return nil, err, errors.New("ticket missing from reconciliation response")
+		}
+
 		if ticket.GetTicket().GetBrigadeId() != op.BrigadeID.String() {
 			switch status.Code(err) {
 			case codes.FailedPrecondition, codes.InvalidArgument, codes.PermissionDenied,
 				codes.Unauthenticated, codes.NotFound, codes.AlreadyExists, codes.Aborted:
-				return s.failAndRelease(ctx, op, fmt.Errorf("assign ticket: %w", err))
+				rejected := fmt.Errorf("assign ticket: %w", err)
+				return nil, rejected, s.recordFailureAndRelease(ctx, op, rejected)
 			default:
-				return nil, fmt.Errorf("assignment outcome unknown: %w", err)
+				return nil, nil, fmt.Errorf("assignment outcome unknown: %w", err)
 			}
 		}
 	}
 
-	return s.repo.FinishConfirm(ctx, op.ID, op.Version)
+	confirmed, recoveryErr = s.repo.FinishConfirm(ctx, op.ID, op.Version)
+	return confirmed, nil, recoveryErr
 }
 
 // Get возвращает операцию диспетчеризации по ID либо ErrNotFound.
@@ -787,21 +800,22 @@ func (s *Service) getNewTicket(ctx context.Context, id uuid.UUID) (*ticketv1.Tic
 // успешной смены статуса. Возвращает nil и исходную причину, присоединяя ошибки
 // перехода или освобождения; cause должен быть ненулевым.
 func (s *Service) failAndRelease(ctx context.Context, op *models.Operation, cause error) (*models.Operation, error) {
-	failed, transitionErr := s.repo.SetFailed(ctx, op.ID, dispatchFailureStage(op), dispatchFailureCode(cause), cause.Error(), op.Version)
+	return nil, errors.Join(cause, s.recordFailureAndRelease(ctx, op, cause))
+}
 
-	if transitionErr != nil {
-		return nil, errors.Join(cause, transitionErr)
+// recordFailureAndRelease сохраняет причину бизнес-отказа отдельно от результата
+// компенсации. Возвращённая ошибка означает, что предстоит восстанавливать.
+func (s *Service) recordFailureAndRelease(ctx context.Context, op *models.Operation, cause error) error {
+	failed, err := s.repo.SetFailed(ctx, op.ID, dispatchFailureStage(op), dispatchFailureCode(cause), cause.Error(), op.Version)
+	if err != nil {
+		return err
 	}
 
-	if failed.BrigadeID != nil {
-
-		if releaseErr := s.releaseOperation(compensationContext(ctx, failed), failed); releaseErr != nil {
-			return nil, errors.Join(cause, releaseErr)
-		}
-
+	if failed.BrigadeID == nil {
+		return nil
 	}
 
-	return nil, cause
+	return s.releaseOperation(compensationContext(ctx, failed), failed)
 }
 
 // dispatchFailureCode сопоставляет отсутствие зависимости, конфликт или gRPC Unavailable
@@ -885,24 +899,45 @@ func (s *Service) release(ctx context.Context, id, actor uuid.UUID) error {
 // releaseOperation освобождает бригаду и только затем подтверждает компенсацию в БД.
 // Пока подтверждение не записано, уникальные индексы не допускают новый резерв.
 func (s *Service) releaseOperation(ctx context.Context, operation *models.Operation) error {
+	if err := requireCleanupIdentity(operation); err != nil {
+		return err
+	}
+
 	actor := operation.RequestedBy
 	if operation.ReleaseActorID != nil {
 		actor = *operation.ReleaseActorID
 	}
-	if operation.RouteID != nil {
-		if err := s.cancelRoute(ctx, operation.RouteID.String()); err != nil {
-			return errors.Join(err, s.repo.DeferRelease(ctx, operation.ID))
+
+	// Деградированное назначение могло начать создание маршрута до потери ответа.
+	// Пока хотя бы один маршрут не подтверждён, бригада остаётся зарезервированной.
+	if operation.RouteCleanupID != nil {
+		if err := s.cancelOwnedRoute(ctx, operation, *operation.RouteCleanupID); err != nil {
+			return fmt.Errorf("cancel deferred dispatch route: %w", err)
+		}
+
+		if err := s.repo.CompleteRouteCleanup(ctx, operation.ID, *operation.RouteCleanupID); err != nil {
+			return err
 		}
 	}
+
+	if operation.RouteID != nil && (operation.RouteCleanupID == nil || *operation.RouteCleanupID != *operation.RouteID) {
+		if err := s.cancelOwnedRoute(ctx, operation, *operation.RouteID); err != nil {
+			return fmt.Errorf("cancel dispatch route: %w", err)
+		}
+	}
+
 	if operation.BrigadeID != nil {
 		if err := s.release(reservationContext(ctx, operation), *operation.BrigadeID, actor); err != nil {
-			return errors.Join(err, s.repo.DeferRelease(ctx, operation.ID))
+			return fmt.Errorf("release dispatch brigade: %w", err)
 		}
 	}
+
 	if err := s.repo.CompleteRelease(ctx, operation.ID); err != nil {
-		return errors.Join(err, s.repo.DeferRelease(ctx, operation.ID))
+		return err
 	}
+
 	operation.ReleasePending = false
+
 	return nil
 }
 
@@ -949,24 +984,6 @@ func compensationContext(ctx context.Context, operation *models.Operation) conte
 	}
 
 	return metadata.NewOutgoingContext(ctx, metadata.Pairs(values...))
-}
-
-// cancelRoute retries safely when the previous cancellation committed.
-func (s *Service) cancelRoute(ctx context.Context, id string) error {
-	_, err := s.deps.Routing.SetRouteStatus(ctx, &routingv1.SetRouteStatusRequest{
-		Id:     id,
-		Status: routingv1.RouteStatus_ROUTE_STATUS_CANCELLED,
-	})
-	if status.Code(err) == codes.NotFound {
-		return nil
-	}
-	if err != nil && (status.Code(err) == codes.FailedPrecondition || status.Code(err) == codes.Aborted) {
-		route, getErr := s.deps.Routing.GetRoute(ctx, &routingv1.GetRouteRequest{Id: id})
-		if getErr == nil && route.GetRoute().GetStatus() == routingv1.RouteStatus_ROUTE_STATUS_CANCELLED {
-			return nil
-		}
-	}
-	return err
 }
 
 // forwardMetadata сохраняет непустые исходящие метаданные, иначе копирует входящие
