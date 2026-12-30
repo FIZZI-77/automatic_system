@@ -84,7 +84,7 @@ func TestManualConfirmStillRequiresRoute(t *testing.T) {
 		t.Fatalf("Confirm(manual outage) = %v; want unavailable", err)
 	}
 	stored, err := repo.Get(ctx, op.ID)
-	if err != nil || stored.Status != models.StatusFailed || tickets.assigned != 0 || brigades.released != 1 {
+	if err != nil || stored.Status != models.StatusFailed || !stored.ReleasePending || tickets.assigned != 0 || brigades.released != 0 {
 		t.Fatalf("manual outage state = %+v, %v assignments=%d releases=%d", stored, err, tickets.assigned, brigades.released)
 	}
 }
@@ -146,11 +146,27 @@ type routeCancellationCounter struct {
 	routingv1.RoutingServiceClient
 	calls int
 	err   error
+	route *routingv1.Route
+}
+
+func (c *routeCancellationCounter) GetRoute(context.Context, *routingv1.GetRouteRequest, ...grpc.CallOption) (*routingv1.GetRouteResponse, error) {
+	if c.route == nil {
+		return nil, status.Error(codes.NotFound, "no route observed yet")
+	}
+
+	return &routingv1.GetRouteResponse{Route: c.route}, nil
 }
 
 func (c *routeCancellationCounter) SetRouteStatus(context.Context, *routingv1.SetRouteStatusRequest, ...grpc.CallOption) (*routingv1.SetRouteStatusResponse, error) {
 	c.calls++
-	return &routingv1.SetRouteStatusResponse{}, c.err
+
+	if c.err != nil {
+		return nil, c.err
+	}
+
+	c.route.Status = routingv1.RouteStatus_ROUTE_STATUS_CANCELLED
+
+	return &routingv1.SetRouteStatusResponse{Route: c.route}, nil
 }
 
 func TestConfirmRecoversWhenTicketReplyIsLost(t *testing.T) {
@@ -207,7 +223,13 @@ func TestRouteCancellationRecoversAfterRestart(t *testing.T) {
 		assignErr: status.Error(codes.FailedPrecondition, "ticket rejected assignment"),
 	}
 	brigades := &fallbackBrigades{}
-	routes := &routeCancellationCounter{err: status.Error(codes.Unavailable, "routing offline")}
+	routes := &routeCancellationCounter{
+		err: status.Error(codes.Unavailable, "routing offline"),
+		route: &routingv1.Route{
+			Id: route.String(), TicketId: op.TicketID.String(), BrigadeId: brigade.String(),
+			Status: routingv1.RouteStatus_ROUTE_STATUS_PLANNED,
+		},
+	}
 	deps := Dependencies{Tickets: tickets, Brigades: brigades, Routing: routes}
 	svc := &Service{repo: repo, deps: deps}
 	if _, err := svc.finishConfirm(ctx, op, actor); err == nil {

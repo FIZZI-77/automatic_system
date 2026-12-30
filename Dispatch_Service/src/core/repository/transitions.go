@@ -71,12 +71,6 @@ func (r *Repository) CompleteRelease(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// DeferRelease переносит неудачную компенсацию в конец очереди обработки.
-func (r *Repository) DeferRelease(ctx context.Context, id uuid.UUID) error {
-	_, err := r.writeDB.Exec(ctx, `UPDATE dispatch_operations SET updated_at=clock_timestamp() WHERE id=$1 AND (release_pending OR route_cleanup_id IS NOT NULL OR status='CONFIRMING')`, id)
-	return err
-}
-
 // RecordRouteAttempt сохраняет ID для возможной компенсации до вызова CreateRoute;
 // просроченный резерв не начинает создание маршрута.
 func (r *Repository) RecordRouteAttempt(ctx context.Context, id, routeID uuid.UUID, expected int32) error {

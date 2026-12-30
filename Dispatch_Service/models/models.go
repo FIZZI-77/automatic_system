@@ -54,6 +54,7 @@ type Operation struct {
 	ExpiresAt         time.Time
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
+	CleanupClaim      *uuid.UUID // Internal fence; never sent to API clients.
 	RouteCleanupID    *uuid.UUID
 	ReservationOwned  bool
 	ReleasePending    bool

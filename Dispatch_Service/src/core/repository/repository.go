@@ -306,43 +306,10 @@ func (r *Repository) List(ctx context.Context, in *models.ListInput) ([]*models.
 	return result, total, nil
 }
 
-// Expire выбирает незавершённые компенсации и просроченные открытые операции.
-// Не меняет их статусы; неположительный limit заменяет на 100.
-func (r *Repository) Expire(ctx context.Context, limit int) ([]*models.Operation, error) {
-
-	if limit <= 0 {
-		limit = 100
-	}
-
-	rows, err := r.writeDB.Query(ctx, baseSelect+` WHERE release_pending OR (route_cleanup_id IS NOT NULL AND status <> 'CONFIRMING') OR (status IN ('PENDING','RESERVED','CONFIRMING') AND expires_at<=now()) ORDER BY updated_at,id LIMIT $1`, limit)
-
-	if err != nil {
-		return nil, err
-	}
-
-	defer rows.Close()
-	result := make([]*models.Operation, 0)
-	for rows.Next() {
-		item, scanErr := scan(rows)
-
-		if scanErr != nil {
-			return nil, scanErr
-		}
-
-		result = append(result, item)
-	}
-
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-
-	return result, nil
-}
-
 // scan читает операцию в порядке baseSelect; при ошибке возвращает nil и исходную ошибку.
 func scan(row scanner) (*models.Operation, error) {
 	op := new(models.Operation)
-	err := row.Scan(&op.ID, &op.TicketID, &op.DepartmentID, &op.CategoryID, &op.Priority, &op.BrigadeID, &op.RouteID, &op.Mode, &op.Status, &op.Version, &op.RequestedBy, &op.FailureCode, &op.FailureStage, &op.FailureReason, &op.ExpiresAt, &op.CreatedAt, &op.UpdatedAt, &op.ReleasePending, &op.ReleaseActorID, &op.AssignmentComment, &op.ReservationOwned, &op.RouteCleanupID)
+	err := row.Scan(&op.ID, &op.TicketID, &op.DepartmentID, &op.CategoryID, &op.Priority, &op.BrigadeID, &op.RouteID, &op.Mode, &op.Status, &op.Version, &op.RequestedBy, &op.FailureCode, &op.FailureStage, &op.FailureReason, &op.ExpiresAt, &op.CreatedAt, &op.UpdatedAt, &op.ReleasePending, &op.ReleaseActorID, &op.AssignmentComment, &op.ReservationOwned, &op.RouteCleanupID, &op.CleanupClaim)
 
 	if err != nil {
 		return nil, err
@@ -361,6 +328,11 @@ func nullable(value string) any {
 	return value
 }
 
-const baseSelect = `SELECT id,ticket_id,department_id,category_id,COALESCE(priority,''),brigade_id,route_id,mode,status,version,requested_by,failure_code,failure_stage,failure_reason,expires_at,created_at,updated_at,release_pending,release_actor_id,assignment_comment,reservation_owned,route_cleanup_id FROM dispatch_operations`
+const operationFields = `id, ticket_id, department_id, category_id, COALESCE(priority, ''),
+	brigade_id, route_id, mode, status, version, requested_by, failure_code, failure_stage,
+	failure_reason, expires_at, created_at, updated_at, release_pending, release_actor_id,
+	assignment_comment, reservation_owned, route_cleanup_id, cleanup_claim`
+
+const baseSelect = `SELECT ` + operationFields + ` FROM dispatch_operations`
 const baseSelectUpdate = `UPDATE dispatch_operations SET `
-const returning = ` RETURNING id,ticket_id,department_id,category_id,priority,brigade_id,route_id,mode,status,version,requested_by,failure_code,failure_stage,failure_reason,expires_at,created_at,updated_at,release_pending,release_actor_id,assignment_comment,reservation_owned,route_cleanup_id`
+const returning = ` RETURNING ` + operationFields

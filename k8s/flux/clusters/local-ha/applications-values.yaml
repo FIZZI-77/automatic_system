@@ -3,13 +3,13 @@ globalImage:
   tag: sha-7e50eb65738b
   tags:
     analytics: sha-2fe23e25497e
-    api-gateway: sha-2fe23e25497e
+    api-gateway: sha-f876235009f9
     asset: sha-2fe23e25497e
     audit: sha-2fe23e25497e
     auth: sha-2fe23e25497e
     brigade: sha-2fe23e25497e
     department: sha-2fe23e25497e
-    dispatch: sha-2fe23e25497e
+    dispatch: sha-f876235009f9
     file: sha-2fe23e25497e
     frontend: sha-2fe23e25497e
     location: sha-2fe23e25497e
@@ -30,7 +30,7 @@ migrations:
     auth: sha-2fe23e25497e
     brigade: sha-2fe23e25497e
     department: sha-2fe23e25497e
-    dispatch: sha-2fe23e25497e
+    dispatch: sha-f876235009f9
     file: sha-2fe23e25497e
     location: sha-2fe23e25497e
     notification: sha-2fe23e25497e

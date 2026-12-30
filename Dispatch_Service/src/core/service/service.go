@@ -60,57 +60,80 @@ func (s *Service) Cleanup(ctx context.Context) error {
 	}
 
 	var cleanupErr error
+
 	for _, item := range items {
 		if err := s.cleanupExpired(ctx, item); err != nil {
 			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("cleanup dispatch %s: %w", item.ID, err))
 		}
 	}
+
 	return cleanupErr
 }
 
-// cleanupExpired захватывает блокировку и повторно читает просроченную операцию,
-// затем восстанавливает CONFIRMING либо завершает PENDING и RESERVED как EXPIRED.
-// Занятые операции и конфликты пропускает; сбои восстановления или освобождения
-// оставляет для следующей попытки. Ошибку снятия блокировки присоединяет к результату.
+// cleanupExpired проверяет claim под блокировкой на primary. Повтор и ручная
+// сверка сохраняются до освобождения блокировки; старый claim не затрёт новый.
 func (s *Service) cleanupExpired(ctx context.Context, item *models.Operation) (err error) {
-	releaseLock, acquired, err := s.repo.TryOperationLock(ctx, item.ID)
+	if item.CleanupClaim == nil {
+		return fmt.Errorf("missing cleanup claim for %s", item.ID)
+	}
 
+	id, claim := item.ID, *item.CleanupClaim
+	releaseLock, acquired, err := s.repo.TryOperationLock(ctx, item.ID)
 	if err != nil || !acquired {
 		return err
 	}
 
 	defer func() { err = errors.Join(err, releaseLock()) }()
-	item, err = s.repo.Get(ctx, item.ID)
 
+	item, err = s.repo.ClaimedCleanup(ctx, id, claim)
 	if errors.Is(err, models.ErrNotFound) {
-		return nil
+		return s.repo.ReleaseSettledClaim(ctx, id, claim)
 	}
 
 	if err != nil {
 		return err
 	}
 
+	err = s.reconcileExpired(ctx, item)
+	failure, review := cleanupDisposition(err)
+	recordErr := s.repo.FinishCleanup(ctx, item.ID, claim, failure, review)
+
+	return errors.Join(err, recordErr)
+}
+
+// reconcileExpired меняет только подтверждённо принадлежащие операции ресурсы.
+// Неоднозначный исход не снимает уникальную блокировку резерва.
+func (s *Service) reconcileExpired(ctx context.Context, item *models.Operation) (err error) {
+	if err := requireCleanupIdentity(item); err != nil {
+		return err
+	}
+
 	compensationCtx := compensationContext(ctx, item)
+
+	if item.ReleasePending {
+		return s.releaseOperation(compensationCtx, item)
+	}
+
 	if item.RouteCleanupID != nil && item.Status != models.StatusConfirming {
-		if err = s.cancelRoute(compensationCtx, item.RouteCleanupID.String()); err != nil {
-			return errors.Join(err, s.repo.DeferRelease(ctx, item.ID))
+		if err = s.cancelOwnedRoute(compensationCtx, item, *item.RouteCleanupID); err != nil {
+			return err
 		}
+
 		if err = s.repo.CompleteRouteCleanup(ctx, item.ID, *item.RouteCleanupID); err != nil {
 			return err
 		}
 	}
-	if item.ReleasePending {
-		return s.releaseOperation(compensationCtx, item)
-	}
+
 	if time.Now().UTC().Before(item.ExpiresAt) {
 		return nil
 	}
+
 	switch item.Status {
 	case models.StatusConfirming:
-		_, err = s.finishConfirm(compensationCtx, item, item.RequestedBy)
+		_, _, err = s.resolveConfirmation(compensationCtx, item, item.RequestedBy)
 
 		if err != nil {
-			return errors.Join(err, s.repo.DeferRelease(ctx, item.ID))
+			return err
 		}
 
 	case models.StatusReserved:
