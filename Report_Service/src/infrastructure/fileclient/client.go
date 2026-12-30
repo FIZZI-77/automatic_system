@@ -219,13 +219,8 @@ func (c *Client) downloadImages(ctx context.Context, ids []uuid.UUID, actor uuid
 			request.Host = original.Host
 		}
 
-		response, err := c.http.Do(request)
+		data, err := c.downloadPhoto(request, remaining)
 
-		if err != nil {
-			return nil, err
-		}
-
-		data, err := readPhoto(response, remaining)
 		if err != nil {
 			return nil, err
 		}
@@ -241,8 +236,13 @@ func (c *Client) downloadImages(ctx context.Context, ids []uuid.UUID, actor uuid
 	return result, nil
 }
 
-// readPhoto закрывает ответ и не доверяет Content-Length для потоков без указанного размера.
-func readPhoto(response *http.Response, remaining int64) (data []byte, err error) {
+// downloadPhoto закрывает ответ и не доверяет Content-Length для потоков без указанного размера.
+func (c *Client) downloadPhoto(request *http.Request, remaining int64) (data []byte, err error) {
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, err
+	}
+
 	defer func() {
 		if closeErr := response.Body.Close(); err == nil && closeErr != nil {
 			data, err = nil, closeErr
