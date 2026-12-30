@@ -78,7 +78,7 @@ func (s *SMTPMailService) SendVerificationEmail(ctx context.Context, toEmail str
 	})
 
 	if err != nil {
-		logger.Error("build verification email url", zap.Error(err))
+		logger.Error("build verification email url", pkg.ErrorClassField(err))
 		return fmt.Errorf("mail_service: SendVerificationEmail(): build url: %w", err)
 	}
 
@@ -122,7 +122,7 @@ func (s *SMTPMailService) SendPasswordResetEmail(ctx context.Context, toEmail st
 	})
 
 	if err != nil {
-		logger.Error("build reset password email url", zap.Error(err))
+		logger.Error("build reset password email url", pkg.ErrorClassField(err))
 		return fmt.Errorf("mail_service: SendPasswordResetEmail(): build url: %w", err)
 	}
 
@@ -159,12 +159,12 @@ func (s *SMTPMailService) SendPasswordResetEmail(ctx context.Context, toEmail st
 func (s *SMTPMailService) buildURL(ctx context.Context, path string, params map[string]string) (string, error) {
 	logger := s.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("build url", zap.String("path", path))
+	logger.Info("build url")
 
 	base, err := url.Parse(strings.TrimRight(s.cfg.FrontendBaseURL, "/"))
 
 	if err != nil {
-		logger.Error("build url", zap.Error(err))
+		logger.Error("build url", pkg.ErrorClassField(err))
 		return "", fmt.Errorf("invalid frontend base url: %w", err)
 	}
 
@@ -176,7 +176,7 @@ func (s *SMTPMailService) buildURL(ctx context.Context, path string, params map[
 	}
 	base.RawQuery = q.Encode()
 
-	logger.Info("build url successfully", zap.String("base", base.String()))
+	logger.Info("build url successfully")
 
 	return base.String(), nil
 }
@@ -271,7 +271,7 @@ func (s *SMTPMailService) sendSMTP(ctx context.Context, to []string, msg []byte)
 		conn, err = tls.DialWithDialer(dialer, "tcp", addr, tlsConfig)
 
 		if err != nil {
-			logger.Warn("smtp send failed", zap.Error(err))
+			logger.Warn("smtp send failed", zap.String("stage", "tls dial"), pkg.ErrorClassField(err))
 			return fmt.Errorf("tls dial: %w", err)
 		}
 
@@ -279,7 +279,7 @@ func (s *SMTPMailService) sendSMTP(ctx context.Context, to []string, msg []byte)
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
 
 		if err != nil {
-			logger.Warn("smtp send failed", zap.Error(err))
+			logger.Warn("smtp send failed", zap.String("stage", "dial"), pkg.ErrorClassField(err))
 			return fmt.Errorf("dial: %w", err)
 		}
 
@@ -289,7 +289,7 @@ func (s *SMTPMailService) sendSMTP(ctx context.Context, to []string, msg []byte)
 
 	if err != nil {
 		_ = conn.Close()
-		logger.Warn("smtp send failed", zap.Error(err))
+		logger.Warn("smtp send failed", zap.String("stage", "new smtp client"), pkg.ErrorClassField(err))
 		return fmt.Errorf("new smtp client: %w", err)
 	}
 
@@ -311,7 +311,7 @@ func (s *SMTPMailService) sendSMTP(ctx context.Context, to []string, msg []byte)
 		}
 
 		if err = client.StartTLS(tlsConfig); err != nil {
-			logger.Warn("smtp send failed", zap.Error(err))
+			logger.Warn("smtp send failed", zap.String("stage", "starttls"), pkg.ErrorClassField(err))
 			return fmt.Errorf("starttls: %w", err)
 		}
 
@@ -321,22 +321,22 @@ func (s *SMTPMailService) sendSMTP(ctx context.Context, to []string, msg []byte)
 		auth := smtp.PlainAuth("", s.cfg.Username, s.cfg.Password, s.cfg.Host)
 
 		if err = client.Auth(auth); err != nil {
-			logger.Warn("smtp send failed", zap.Error(err))
+			logger.Warn("smtp send failed", zap.String("stage", "smtp auth"), pkg.ErrorClassField(err))
 			return fmt.Errorf("smtp auth: %w", err)
 		}
 
 	}
 
 	if err = client.Mail(s.cfg.FromEmail); err != nil {
-		logger.Warn("smtp send failed", zap.Error(err))
+		logger.Warn("smtp send failed", zap.String("stage", "smtp mail from"), pkg.ErrorClassField(err))
 		return fmt.Errorf("smtp mail from: %w", err)
 	}
 
 	for _, recipient := range to {
 
 		if err = client.Rcpt(recipient); err != nil {
-			logger.Warn("smtp send failed", zap.Error(err))
-			return fmt.Errorf("smtp rcpt to %s: %w", recipient, err)
+			logger.Warn("smtp send failed", zap.String("stage", "smtp rcpt to"), pkg.ErrorClassField(err))
+			return fmt.Errorf("smtp rcpt to: %w", err)
 		}
 
 	}
@@ -344,23 +344,23 @@ func (s *SMTPMailService) sendSMTP(ctx context.Context, to []string, msg []byte)
 	w, err := client.Data()
 
 	if err != nil {
-		logger.Warn("smtp send failed", zap.Error(err))
+		logger.Warn("smtp send failed", zap.String("stage", "smtp data"), pkg.ErrorClassField(err))
 		return fmt.Errorf("smtp data: %w", err)
 	}
 
 	if _, err = w.Write(msg); err != nil {
 		_ = w.Close()
-		logger.Warn("smtp send failed", zap.Error(err))
+		logger.Warn("smtp send failed", zap.String("stage", "smtp write message"), pkg.ErrorClassField(err))
 		return fmt.Errorf("smtp write message: %w", err)
 	}
 
 	if err = w.Close(); err != nil {
-		logger.Warn("smtp send failed", zap.Error(err))
+		logger.Warn("smtp send failed", zap.String("stage", "smtp close writer"), pkg.ErrorClassField(err))
 		return fmt.Errorf("smtp close writer: %w", err)
 	}
 
 	if err = client.Quit(); err != nil {
-		logger.Warn("smtp send failed", zap.Error(err))
+		logger.Warn("smtp send failed", zap.String("stage", "smtp quit"), pkg.ErrorClassField(err))
 		return fmt.Errorf("smtp quit: %w", err)
 	}
 

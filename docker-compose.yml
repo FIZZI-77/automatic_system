@@ -1380,6 +1380,7 @@ services:
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
     environment:
+      NOMINATIM_URL: ${NOMINATIM_URL:-}
       VALHALLA_URL: ${VALHALLA_URL:-http://valhalla:8002}
       OVERPASS_API_URL: ${OVERPASS_API_URL:-https://overpass-api.de/api/interpreter}
     depends_on:

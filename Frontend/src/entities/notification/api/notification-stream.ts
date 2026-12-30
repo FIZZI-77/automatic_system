@@ -9,47 +9,61 @@ export function connectNotifications(
     disconnected?: () => void;
   },
 ) {
-  let socket: WebSocket;
-  let retry: ReturnType<typeof setTimeout>;
+  let socket: WebSocket | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   let request: AbortController | undefined;
   let delay = 1000;
   let stopped = false;
 
-  function connect() {
-    const accessToken = loadSession()?.accessToken || token;
-    const url = new URL(config.wsUrl, window.location.href);
-    url.searchParams.set("access_token", accessToken);
-    socket = new WebSocket(url);
-    socket.onmessage = callbacks.message;
-    socket.onopen = () => {
-      delay = 1000;
-      request = new AbortController();
-      void callbacks.opened?.(request.signal).catch(() => undefined);
-    };
-    socket.onclose = () => {
-      if (stopped) return;
-      request?.abort();
-      callbacks.disconnected?.();
-      retry = setTimeout(() => {
-        request = new AbortController();
-        const signal = request.signal;
-        void api(config.endpoints.me, undefined, "GET", token, { signal })
-          .catch(() => undefined)
-          .finally(() => {
-            if (!stopped && loadSession()) connect();
-          });
-      }, delay);
-      delay = Math.min(delay * 2, 30000);
-    };
+  function reconnect() {
+    if (stopped) return;
+    request?.abort();
+    callbacks.disconnected?.();
+    if (!loadSession()) return;
+
+    retry = setTimeout(() => void connect(), delay);
+    delay = Math.min(delay * 2, 30000);
   }
 
-  connect();
+  async function connect() {
+    request = new AbortController();
+    const { signal } = request;
+
+    try {
+      // Каждый handshake, включая повторное подключение, получает новый билет.
+      const { ticket } = await api<{ ticket: string }>(
+        config.endpoints.notificationStreamTicket, undefined, "POST", token, { signal },
+      );
+
+      if (signal.aborted || stopped) return;
+      if (!/^[A-Za-z0-9_-]{43}$/.test(ticket)) throw new Error("Invalid stream ticket");
+
+      const url = new URL(config.wsUrl, window.location.href);
+      if (url.search || url.hash) throw new Error("Invalid stream URL");
+
+      socket = new WebSocket(url, ["acs.notifications.v1", `ticket.${ticket}`]);
+      socket.onmessage = callbacks.message;
+      socket.onopen = () => {
+        delay = 1000;
+        void callbacks.opened?.(signal).catch(() => undefined);
+      };
+      socket.onclose = reconnect;
+    } catch {
+      if (!signal.aborted) reconnect();
+    }
+  }
+
+  void connect();
   return () => {
     stopped = true;
     clearTimeout(retry);
     request?.abort();
-    socket.onmessage = null;
-    socket.onopen = null;
-    socket.close();
+
+    if (socket) {
+      socket.onclose = null;
+      socket.onmessage = null;
+      socket.onopen = null;
+      socket.close();
+    }
   };
 }

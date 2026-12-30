@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"report/models"
@@ -25,9 +26,11 @@ func TestResultAddressesRequester(t *testing.T) {
 		name     string
 		cause    error
 		wantFile bool
+		wantCode string
 	}{
-		{"generated", nil, true},
-		{"failed", errors.New("generation failed"), false},
+		{"generated", nil, true, ""},
+		{"failed", errors.New("generation failed"), false, ""},
+		{"failed", fmt.Errorf("photos: %w", models.ErrCompletionBudget), false, "COMPLETION_BUDGET_EXCEEDED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			event, payload := resultEvent(input, result, tc.cause)
@@ -37,6 +40,15 @@ func TestResultAddressesRequester(t *testing.T) {
 
 			if payload["requested_by"] != input.RequestedBy || payload["ticket_id"] != input.Ticket.ID || payload["work_report_id"] != input.WorkReportID {
 				t.Fatalf("missing recipient or resource: %v", payload)
+			}
+
+			code, hasCode := payload["failure_code"]
+			if hasCode != (tc.wantCode != "") || hasCode && code != tc.wantCode {
+				t.Fatalf("unexpected completion failure code: %v", code)
+			}
+
+			if tc.cause != nil && payload["error"] != tc.cause.Error() {
+				t.Fatal("lost original failure reason")
 			}
 
 			_, hasFile := payload["file_id"]

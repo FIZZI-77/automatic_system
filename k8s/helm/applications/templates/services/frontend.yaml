@@ -38,6 +38,10 @@ spec:
       automountServiceAccountToken: false
       containers:
       - env:
+        {{- with .Values.applications.frontend.nominatimURL }}
+        - name: NOMINATIM_URL
+          value: {{ . | quote }}
+        {{- end }}
         - name: VALHALLA_URL
           value: http://valhalla:8002
         image: '{{ include "applications.image" (dict "root" $ "name" "frontend") }}'

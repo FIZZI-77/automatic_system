@@ -152,7 +152,7 @@ func Resume(ctx context.Context, db *pgxpool.Pool, reportID uuid.UUID, attemptTi
 	var fileID *uuid.UUID
 	var payload json.RawMessage
 
-	if err = lockReport(ctx, tx, reportID); err != nil {
+	if err = LockReport(ctx, tx, reportID); err != nil {
 		return fmt.Errorf("lock completion saga %s: %w", reportID, err)
 	}
 
@@ -268,7 +268,7 @@ func (w *Worker) processOne(ctx context.Context) (found bool, err error) {
 
 	span.SetAttributes(attribute.String("saga.state", "expired"))
 
-	if err = lockReport(ctx, tx, item.id); err != nil {
+	if err = LockReport(ctx, tx, item.id); err != nil {
 		return false, fmt.Errorf("lock expired completion saga %s: %w", item.id, err)
 	}
 
@@ -336,7 +336,8 @@ func (w *Worker) processOne(ctx context.Context) (found bool, err error) {
 	return true, nil
 }
 
-func lockReport(ctx context.Context, tx pgx.Tx, reportID uuid.UUID) error {
+// LockReport serializes saga advancement with terminal results for the same report.
+func LockReport(ctx context.Context, tx pgx.Tx, reportID uuid.UUID) error {
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, $2))`, reportID, completionLockNamespace)
 	return err
 }

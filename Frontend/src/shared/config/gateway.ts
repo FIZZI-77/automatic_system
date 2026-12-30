@@ -294,6 +294,7 @@ export const config = {
     notificationsReadAll:
       process.env.NEXT_PUBLIC_API_NOTIFICATIONS_READ_ALL ||
       "/notifications/read-all",
+    notificationStreamTicket: "/notifications/ws-ticket",
     notificationPreferencesGet:
       process.env.NEXT_PUBLIC_API_NOTIFICATION_PREFERENCES_GET ||
       "/notifications/preferences/get",

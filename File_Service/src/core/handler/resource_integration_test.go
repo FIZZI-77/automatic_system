@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,9 +93,13 @@ func TestResourceLinkCapabilityAndMixedOwnerList(t *testing.T) {
 	if _, err = repo.Link(ctx, second.ID, models.LinkInput{ResourceType: "work_report", ResourceID: resource}); err != nil {
 		t.Fatal(err)
 	}
-	visible, err := svc.List(ctx, "work_report", resource, owner, false)
-	if err != nil || len(visible) != 1 || visible[0].ID != first.ID {
-		t.Fatalf("mixed-owner list=%v err=%v", visible, err)
+	if _, err := svc.List(ctx, "work_report", resource, owner, service.ReadScope{}); !errors.Is(err, models.ErrPermissionDenied) {
+		t.Fatalf("act list without Ticket permission: %v", err)
+	}
+
+	visible, err := svc.List(ctx, "work_report", resource, owner, service.ReadScope{WorkReportID: resource})
+	if err != nil || len(visible) != 2 {
+		t.Fatalf("authorized act list=%v err=%v", visible, err)
 	}
 
 	deletion := &filev1.DeleteFileRequest{FileId: first.ID.String(), ActorUserId: owner.String(), ActorRoles: []string{"admin"}}

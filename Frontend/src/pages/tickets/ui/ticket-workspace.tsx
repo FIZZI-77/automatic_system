@@ -480,7 +480,7 @@ export function TicketWorkspace({
       const entries = await Promise.all(items.map(async (report) => {
         const response = await api<{ files: StoredFile[] }>(
           config.endpoints.filesList,
-          { resource_type: "work_report", resource_id: report.id },
+          { resource_type: "work_report", resource_id: report.id, ticket_id: report.ticket_id },
           "GET",
           session.accessToken,
         );
@@ -971,7 +971,7 @@ export function TicketWorkspace({
     }
   }
 
-  async function download(file: StoredFile) {
+  async function download(file: StoredFile, report: WorkReport) {
     if (demo) {
       onNotice("В демо файл не загружается");
       return;
@@ -979,7 +979,7 @@ export function TicketWorkspace({
     try {
       const result = await api<{ download_url: string }>(
         config.endpoints.filesDownload,
-        { file_id: file.id },
+        { file_id: file.id, work_report_id: report.id, ticket_id: report.ticket_id },
         "GET",
         session.accessToken,
       );
@@ -1623,7 +1623,7 @@ export function TicketWorkspace({
                     <div className="saved-report-files">
                       {(reportFiles[report.id] || []).map((file) => (
                         <span key={file.id}>
-                          <button onClick={() => download(file)}>
+                          <button onClick={() => download(file, report)}>
                             {file.content_type === "application/pdf"
                               ? "PDF"
                               : "Файл"}{" "}

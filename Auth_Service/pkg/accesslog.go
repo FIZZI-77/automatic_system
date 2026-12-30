@@ -32,7 +32,7 @@ func AccessLogUnaryServerInterceptor(logger *zap.Logger) grpc.UnaryServerInterce
 		}
 
 		if err != nil {
-			logger.Warn("gRPC request completed", append(fields, zap.Error(err))...)
+			logger.Warn("gRPC request completed", fields...)
 			return resp, err
 		}
 

@@ -288,6 +288,11 @@ func resultEvent(input models.CompletionReport, result models.CompletionReportRe
 
 	if cause != nil {
 		payload["error"] = truncate(cause.Error(), 2000)
+
+		if errors.Is(cause, models.ErrCompletionBudget) {
+			payload["failure_code"] = "COMPLETION_BUDGET_EXCEEDED"
+		}
+
 		return "ticket.completion_report.failed.v1", payload
 	}
 

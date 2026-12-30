@@ -26,13 +26,13 @@ type NotificationHandler struct {
 }
 
 // NewNotificationHandler создаёт обработчик уведомлений с gRPC-клиентом,
-// Redis и префиксом каналов; WebSocket-upgrader разрешает любой Origin.
+// Redis и префиксом каналов уведомлений.
 func NewNotificationHandler(c notificationv1.NotificationServiceClient, r *redis.Client, p string) *NotificationHandler {
 	return &NotificationHandler{
 		client:   c,
 		redis:    r,
 		prefix:   p,
-		upgrader: websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }},
+		upgrader: newStreamUpgrader(),
 	}
 }
 
@@ -192,6 +192,11 @@ func (h *NotificationHandler) ListDeliveries(c *gin.Context) {
 // и ограничивает запись 10 секундами; при отмене или ошибке закрывает подписку и соединение.
 // Пользователя берёт из контекста авторизации; Origin допускается настройкой upgrader.
 func (h *NotificationHandler) WebSocket(c *gin.Context) {
+	if c.GetString("user_id") == "" {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 	sub := h.redis.Subscribe(ctx, h.prefix+c.GetString("user_id"))

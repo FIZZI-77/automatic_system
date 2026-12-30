@@ -5,32 +5,17 @@ metadata:
   namespace: flux-system
 rules:
   - apiGroups: ["source.toolkit.fluxcd.io"]
-    resources:
-      - gitrepositories
-    verbs:
-      - get
-      - list
-      - watch
-      - create
-      - update
-      - patch
+    resources: ["gitrepositories"]
+    resourceNames: ["automatic-system"]
+    verbs: ["get"]
   - apiGroups: ["kustomize.toolkit.fluxcd.io"]
-    resources:
-      - kustomizations
-    verbs:
-      - get
-      - list
-      - watch
-      - create
-      - update
-      - patch
+    resources: ["kustomizations"]
+    resourceNames: ["automatic-system-local-ha"]
+    verbs: ["get"]
   - apiGroups: ["helm.toolkit.fluxcd.io"]
-    resources:
-      - helmreleases
-    verbs:
-      - get
-      - list
-      - watch
+    resources: ["helmreleases"]
+    resourceNames: ["applications"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -31,6 +31,16 @@ const (
 	StatusCanceled      Status = "CANCELED"
 )
 
+// Бюджет относится к одному акту, а не к каждому файлу по отдельности.
+const (
+	MaxCompletionAttachments = 20
+	MaxCompletionPhotoBytes  = 25 << 20
+	MaxCompletionPDFBytes    = 24 << 20 // File принимает не более 25 МиБ.
+)
+
+// ErrCompletionBudget означает, что набор вложений надо уменьшить до повторной попытки.
+var ErrCompletionBudget = errors.New("превышен лимит ресурсов акта")
+
 var ErrForbidden = errors.New("permission denied")
 var ErrInvalidState = errors.New("invalid report state")
 

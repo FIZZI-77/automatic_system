@@ -183,16 +183,39 @@ func workReportFiles(report, document uuid.UUID, attachments []uuid.UUID) ([]uui
 	return files, nil
 }
 
-// Download выдаёт подписанную ссылку скачивания файла UPLOADED или LINKED
-// владельцу или привилегированному пользователю; иной статус даёт ErrValidation.
-func (s *Service) Download(ctx context.Context, id, actor uuid.UUID, privileged bool) (*models.PresignedFile, error) {
+// ReadScope содержит результат проверки владельца ресурса в Ticket или Report.
+// ID акта не берётся из параметров клиента: его передаёт проверенный внутренний вызов.
+type ReadScope struct {
+	Admin           bool
+	WorkReportID    uuid.UUID
+	AnalyticsFileID uuid.UUID
+}
+
+func (scope ReadScope) allowsFile(f *models.File, actor uuid.UUID) bool {
+	if scope.Admin {
+		return true
+	}
+
+	if f.ResourceType != nil && *f.ResourceType == "work_report" {
+		return scope.WorkReportID != uuid.Nil && f.ResourceID != nil && scope.WorkReportID == *f.ResourceID
+	}
+
+	if f.ResourceType != nil && *f.ResourceType == "report" && scope.AnalyticsFileID != uuid.Nil && scope.AnalyticsFileID == f.ID {
+		return true
+	}
+
+	return actor != uuid.Nil && f.OwnerUserID == actor
+}
+
+// Download сверяет разрешение с фактической привязкой файла до обращения к хранилищу.
+func (s *Service) Download(ctx context.Context, id, actor uuid.UUID, scope ReadScope) (*models.PresignedFile, error) {
 	f, err := s.repo.Get(ctx, id)
 
 	if err != nil {
 		return nil, err
 	}
 
-	if f.OwnerUserID != actor && !privileged {
+	if !scope.allowsFile(f, actor) {
 		return nil, models.ErrPermissionDenied
 	}
 
@@ -253,21 +276,21 @@ func (s *Service) deleteForReport(ctx context.Context, id, actor uuid.UUID, priv
 	return s.repo.QueueDeletion(ctx, id)
 }
 
-// List возвращает связанные файлы ресурса, ограничивая обычного пользователя его файлами.
-func (s *Service) List(ctx context.Context, typ string, id, actor uuid.UUID, privileged bool) ([]*models.File, error) {
+// List не читает список файлов акта, пока не проверено право на весь акт.
+func (s *Service) List(ctx context.Context, typ string, id, actor uuid.UUID, scope ReadScope) ([]*models.File, error) {
+	if typ == "work_report" && !scope.Admin && (id == uuid.Nil || scope.WorkReportID != id) {
+		return nil, models.ErrPermissionDenied
+	}
+
 	files, err := s.repo.List(ctx, typ, id)
 
 	if err != nil {
 		return nil, err
 	}
 
-	if privileged {
-		return files, nil
-	}
-
 	visible := make([]*models.File, 0, len(files))
 	for _, file := range files {
-		if file.OwnerUserID == actor {
+		if scope.allowsFile(file, actor) {
 			visible = append(visible, file)
 		}
 	}

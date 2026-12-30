@@ -18,6 +18,7 @@ test("parallel 401 responses share refresh and notifications catch up after disc
 
   const sockets: WebSocketRoute[] = [];
   await page.routeWebSocket(/\/notifications\/ws(?:\?|$)/, (socket) => {
+    expect(new URL(socket.url()).search).toBe("");
     sockets.push(socket);
   });
 
@@ -62,6 +63,13 @@ test("parallel 401 responses share refresh and notifications catch up after disc
         return;
       }
       if (request.headers().authorization === "Bearer new-browser-test-token") retriedRequests.add(path);
+    }
+
+    if (path === "/notifications/ws-ticket") {
+      expect(request.method()).toBe("POST");
+      expect(request.headers().authorization).toMatch(/^Bearer /);
+      await route.fulfill({ headers, json: { ticket: "A".repeat(43) } });
+      return;
     }
 
     if (path === "/notifications/list") notificationReads++;

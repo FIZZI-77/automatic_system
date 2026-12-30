@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"file/models"
@@ -186,7 +187,7 @@ func (h *Handler) GetDownloadURL(ctx context.Context, req *filev1.GetDownloadURL
 		return nil, invalidArgument(err)
 	}
 
-	result, err := h.service.Download(ctx, fileID, actorID, hasPrivilegedRole(req.GetActorRoles()))
+	result, err := h.service.Download(ctx, fileID, actorID, h.readScope(ctx, req.GetActorRoles()))
 
 	if err != nil {
 		return nil, serviceError(err)
@@ -219,7 +220,7 @@ func (h *Handler) ListResourceFiles(ctx context.Context, req *filev1.ListResourc
 		req.GetResourceType(),
 		resourceID,
 		actorID,
-		hasPrivilegedRole(req.GetActorRoles()),
+		h.readScope(ctx, req.GetActorRoles()),
 	)
 
 	if err != nil {
@@ -296,6 +297,38 @@ func parseUUID(value, field string) (uuid.UUID, error) {
 	}
 
 	return parsed, nil
+}
+
+// readScope отличает роль администратора от разрешения прочитать один конкретный ресурс.
+func (h *Handler) readScope(ctx context.Context, roles []string) service.ReadScope {
+	if !h.isReportWorkflow(ctx) {
+		return service.ReadScope{}
+	}
+
+	scope := service.ReadScope{Admin: slices.Contains(roles, "admin")}
+	md, _ := metadata.FromIncomingContext(ctx)
+	workReport := md.Get("x-authorized-work-report-id")
+	exportFile := md.Get("x-authorized-export-file-id")
+	if len(workReport) > 0 && len(exportFile) > 0 {
+		return scope
+	}
+
+	scope.WorkReportID = scopeID(workReport)
+	scope.AnalyticsFileID = scopeID(exportFile)
+	return scope
+}
+
+func scopeID(values []string) uuid.UUID {
+	if len(values) != 1 {
+		return uuid.Nil
+	}
+
+	id, err := uuid.Parse(values[0])
+	if err != nil {
+		return uuid.Nil
+	}
+
+	return id
 }
 
 // hasPrivilegedRole распознаёт точные значения admin и dispatcher без нормализации.

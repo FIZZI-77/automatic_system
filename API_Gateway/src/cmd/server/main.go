@@ -328,7 +328,7 @@ func main() {
 	locationHandler := handlers.NewLocationHandler(locationClient)
 	routingHandler := handlers.NewRoutingHandler(routingClient)
 	dispatchHandler := handlers.NewDispatchHandler(dispatchClient, profileClient)
-	fileHandler := handlers.NewFileHandler(fileClient)
+	fileHandler := handlers.NewFileHandler(fileClient, ticketClient, profileClient, brigadeClient, getEnv("REPORT_INTERNAL_TOKEN", ""))
 	slaHandler := handlers.NewSLAHandler(slaClient)
 	notificationHandler := handlers.NewNotificationHandler(notificationClient, notificationRedisClient, getEnv("NOTIFICATION_LIVE_PREFIX", "notifications:user:"))
 	auditHandler := handlers.NewAuditHandler(auditClient)

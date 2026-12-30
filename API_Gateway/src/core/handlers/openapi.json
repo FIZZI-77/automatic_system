@@ -4054,6 +4054,24 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "name": "ticket_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "work_report_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4120,6 +4138,15 @@
             "required": true,
             "schema": {
               "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticket_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "uuid",
               "type": "string"
             }
           }
@@ -5055,6 +5082,25 @@
           },
           "required": true
         },
+        "responses": {
+          "200": {
+            "description": "Успешный ответ"
+          }
+        }
+      }
+    },
+    "/notifications/ws-ticket": {
+      "post": {
+        "tags": [
+          "Уведомления · Действия"
+        ],
+        "summary": "Получить одноразовый билет для подключения к уведомлениям",
+        "operationId": "privateNotifications.IssueStreamTicket",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "Успешный ответ"
@@ -10822,6 +10868,26 @@
         },
         "type": "object"
       },
+      "FileDownloadRequest": {
+        "properties": {
+          "file_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "ticket_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "work_report_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "type": "object"
+      },
       "FileIDRequest": {
         "properties": {
           "file_id": {
@@ -12027,6 +12093,10 @@
           },
           "resource_type": {
             "maxLength": 64,
+            "type": "string"
+          },
+          "ticket_id": {
+            "format": "uuid",
             "type": "string"
           }
         },
