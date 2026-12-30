@@ -37,8 +37,16 @@ type FileIDRequest struct {
 	FileID string `json:"file_id" binding:"required,uuid"`
 }
 
+// FileDownloadRequest принимает необязательную пару идентификаторов для чтения файла акта.
+type FileDownloadRequest struct {
+	FileID       string `json:"file_id" binding:"required,uuid"`
+	TicketID     string `json:"ticket_id,omitempty" binding:"omitempty,uuid"`
+	WorkReportID string `json:"work_report_id,omitempty" binding:"omitempty,uuid"`
+}
+
 // ListResourceFilesRequest содержит параметры API-запроса.
 type ListResourceFilesRequest struct {
+	TicketID     string `json:"ticket_id,omitempty" binding:"omitempty,uuid"`
 	ResourceType string `json:"resource_type" binding:"required,max=64"`
 	ResourceID   string `json:"resource_id" binding:"required,uuid"`
 }

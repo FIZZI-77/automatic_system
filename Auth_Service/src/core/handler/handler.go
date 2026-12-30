@@ -35,11 +35,7 @@ func (h *AuthHandler) Register(ctx context.Context, req *v1.RegisterRequest) (*v
 	start := time.Now()
 	logger := h.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("gRPC request received",
-		zap.String("method", "Register"),
-		zap.String("email", req.GetEmail()),
-		zap.String("username", req.GetUsername()),
-	)
+	logger.Info("gRPC request received", zap.String("method", "Register"))
 
 	registerInput := models.RegisterInput{
 		Username: req.GetUsername(),
@@ -53,7 +49,7 @@ func (h *AuthHandler) Register(ctx context.Context, req *v1.RegisterRequest) (*v
 		logger.Warn("gRPC request failed",
 			zap.String("method", "Register"),
 			zap.Int64("duration", time.Since(start).Milliseconds()),
-			zap.String("error", err.Error()),
+			zap.String("code", authErrorCode(err).String()),
 		)
 		return nil, authStatusError("Register", err)
 	}
@@ -61,8 +57,6 @@ func (h *AuthHandler) Register(ctx context.Context, req *v1.RegisterRequest) (*v
 	logger.Info("gRPC request succeeded",
 		zap.String("method", "Register"),
 		zap.Int64("duration", time.Since(start).Milliseconds()),
-		zap.String("user_id", result.UserID),
-		zap.String("email", result.Email),
 	)
 
 	registerResponse := &v1.RegisterResponse{
@@ -82,13 +76,7 @@ func (h *AuthHandler) Login(ctx context.Context, request *v1.LoginRequest) (*v1.
 	start := time.Now()
 	logger := h.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("gRPC request",
-		zap.String("method", "Login"),
-		zap.String("email", request.GetEmail()),
-		zap.String("client_id", request.GetClientId()),
-		zap.String("ip", request.GetIp()),
-		zap.String("user_agent", request.GetUserAgent()),
-	)
+	logger.Info("gRPC request", zap.String("method", "Login"))
 
 	loginInput := models.LoginInput{
 		Email:     request.GetEmail(),
@@ -101,13 +89,14 @@ func (h *AuthHandler) Login(ctx context.Context, request *v1.LoginRequest) (*v1.
 	result, err := h.service.Login(ctx, loginInput)
 
 	if err != nil {
+		rpcErr := loginStatusError(err)
+
 		logger.Warn("gRPC request failed",
 			zap.String("method", "Login"),
-			zap.String("email", request.GetEmail()),
 			zap.Int64("duration", time.Since(start).Milliseconds()),
-			zap.String("error", err.Error()),
+			zap.String("code", status.Code(rpcErr).String()),
 		)
-		return nil, loginStatusError(err)
+		return nil, rpcErr
 	}
 
 	loginResponse := &v1.LoginResponse{
@@ -121,8 +110,6 @@ func (h *AuthHandler) Login(ctx context.Context, request *v1.LoginRequest) (*v1.
 
 	logger.Info("gRPC request succeeded",
 		zap.String("method", "Login"),
-		zap.String("email", request.GetEmail()),
-		zap.String("session_id", result.SessionID.String()),
 		zap.Int64("duration", time.Since(start).Milliseconds()),
 	)
 
@@ -141,8 +128,7 @@ func (h *AuthHandler) Logout(ctx context.Context, request *v1.LogoutRequest) (*v
 	if err != nil {
 		logger.Warn("invalid user_id in request",
 			zap.String("method", "Logout"),
-			zap.String("user_id", request.GetUserId()),
-			zap.Error(err),
+			zap.String("code", codes.InvalidArgument.String()),
 		)
 		return nil, status.Errorf(codes.InvalidArgument, "invalid user_id: %v", err)
 	}
@@ -152,8 +138,7 @@ func (h *AuthHandler) Logout(ctx context.Context, request *v1.LogoutRequest) (*v
 	if err != nil {
 		logger.Warn("invalid session_id in request",
 			zap.String("method", "Logout"),
-			zap.String("session_id", request.GetSessionId()),
-			zap.Error(err),
+			zap.String("code", codes.InvalidArgument.String()),
 		)
 		return nil, status.Errorf(codes.InvalidArgument, "invalid session_id: %v", err)
 	}
@@ -168,18 +153,14 @@ func (h *AuthHandler) Logout(ctx context.Context, request *v1.LogoutRequest) (*v
 	if err != nil {
 		logger.Warn("gRPC request failed",
 			zap.String("method", "Logout"),
-			zap.String("user_id", userID.String()),
-			zap.String("session_id", sessionID.String()),
 			zap.Int64("duration", time.Since(start).Milliseconds()),
-			zap.Error(err),
+			zap.String("code", authErrorCode(err).String()),
 		)
 		return nil, authStatusError("Logout", err)
 	}
 
 	logger.Info("gRPC request succeeded",
 		zap.String("method", "Logout"),
-		zap.String("user_id", userID.String()),
-		zap.String("session_id", sessionID.String()),
 		zap.Int64("duration", time.Since(start).Milliseconds()),
 	)
 
@@ -196,12 +177,7 @@ func (h *AuthHandler) Refresh(ctx context.Context, request *v1.RefreshRequest) (
 	start := time.Now()
 	logger := h.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("gRPC request received",
-		zap.String("method", "Refresh"),
-		zap.Bool("has_refresh_token", request.GetRefreshToken() != ""),
-		zap.String("client_id", request.GetClientId()),
-		zap.String("ip", request.GetIp()),
-	)
+	logger.Info("gRPC request received", zap.String("method", "Refresh"))
 
 	refreshInput := models.RefreshInput{
 		RefreshToken: request.GetRefreshToken(),
@@ -213,18 +189,16 @@ func (h *AuthHandler) Refresh(ctx context.Context, request *v1.RefreshRequest) (
 	result, err := h.service.Refresh(ctx, refreshInput)
 
 	if err != nil {
-		logger.Info("gRPC request received",
+		logger.Warn("gRPC request failed",
 			zap.String("method", "Refresh"),
-			zap.Bool("has_refresh_token", request.GetRefreshToken() != ""),
-			zap.String("client_id", request.GetClientId()),
-			zap.String("ip", request.GetIp()),
+			zap.String("code", authErrorCode(err).String()),
+			zap.Int64("duration", time.Since(start).Milliseconds()),
 		)
 		return nil, authStatusError("Refresh", err)
 	}
 
 	logger.Info("gRPC request succeeded",
 		zap.String("method", "Refresh"),
-		zap.String("session_id", result.SessionID.String()),
 		zap.Int64("duration", time.Since(start).Milliseconds()),
 	)
 
@@ -247,18 +221,14 @@ func (h *AuthHandler) LogoutAll(ctx context.Context, request *v1.LogoutAllReques
 	start := time.Now()
 	logger := h.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("gRPC request received",
-		zap.String("method", "LogoutAll"),
-		zap.String("user_id", request.GetUserId()),
-	)
+	logger.Info("gRPC request received", zap.String("method", "LogoutAll"))
 
 	userID, err := uuid.Parse(request.GetUserId())
 
 	if err != nil {
 		logger.Warn("invalid user_id in request",
 			zap.String("method", "LogoutAll"),
-			zap.String("user_id", request.GetUserId()),
-			zap.Error(err),
+			zap.String("code", codes.InvalidArgument.String()),
 		)
 		return nil, status.Errorf(codes.InvalidArgument, "invalid user_id: %v", err)
 	}
@@ -272,9 +242,8 @@ func (h *AuthHandler) LogoutAll(ctx context.Context, request *v1.LogoutAllReques
 	if err != nil {
 		logger.Warn("gRPC request failed",
 			zap.String("method", "LogoutAll"),
-			zap.String("user_id", userID.String()),
 			zap.Int64("duration", time.Since(start).Milliseconds()),
-			zap.Error(err),
+			zap.String("code", authErrorCode(err).String()),
 		)
 		return nil, authStatusError("LogoutAll", err)
 	}
@@ -286,7 +255,6 @@ func (h *AuthHandler) LogoutAll(ctx context.Context, request *v1.LogoutAllReques
 
 	logger.Info("gRPC request succeeded",
 		zap.String("method", "LogoutAll"),
-		zap.String("user_id", userID.String()),
 		zap.Uint32("revoked_count", result),
 		zap.Int64("duration", time.Since(start).Milliseconds()),
 	)
@@ -300,18 +268,14 @@ func (h *AuthHandler) GetUserAuthInfo(ctx context.Context, request *v1.GetUserAu
 	start := time.Now()
 	logger := h.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("gRPC request received",
-		zap.String("method", "GetUserAuthInfo"),
-		zap.String("user_id", request.GetUserId()),
-	)
+	logger.Info("gRPC request received", zap.String("method", "GetUserAuthInfo"))
 
 	userID, err := uuid.Parse(request.GetUserId())
 
 	if err != nil {
 		logger.Warn("invalid user_id in request",
 			zap.String("method", "GetUserAuthInfo"),
-			zap.String("user_id", request.GetUserId()),
-			zap.Error(err),
+			zap.String("code", codes.InvalidArgument.String()),
 		)
 		return nil, status.Errorf(codes.InvalidArgument, "invalid user_id: %v", err)
 	}
@@ -321,20 +285,15 @@ func (h *AuthHandler) GetUserAuthInfo(ctx context.Context, request *v1.GetUserAu
 	if err != nil {
 		logger.Warn("gRPC request failed",
 			zap.String("method", "GetUserAuthInfo"),
-			zap.String("user_id", userID.String()),
 			zap.Int64("duration", time.Since(start).Milliseconds()),
-			zap.Error(err),
+			zap.String("code", authErrorCode(err).String()),
 		)
 		return nil, authStatusError("GetUserAuthInfo", err)
 	}
 
 	logger.Info("gRPC request succeeded",
 		zap.String("method", "GetUserAuthInfo"),
-		zap.String("user_id", userID.String()),
-		zap.String("email", user.Email),
 		zap.Int("roles_count", len(user.Roles)),
-		zap.Bool("is_active", user.IsActive),
-		zap.Bool("email_verified", user.EmailVerified),
 		zap.Int64("duration", time.Since(start).Milliseconds()),
 	)
 
@@ -356,9 +315,7 @@ func (h *AuthHandler) GetJWKS(ctx context.Context, _ *v1.GetJWKSRequest) (*v1.Ge
 	start := time.Now()
 	logger := h.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("gRPC request received",
-		zap.String("method", "GetJWKS"),
-	)
+	logger.Info("gRPC request received", zap.String("method", "GetJWKS"))
 
 	jwk, err := h.service.GetJWKS(ctx)
 
@@ -366,7 +323,7 @@ func (h *AuthHandler) GetJWKS(ctx context.Context, _ *v1.GetJWKSRequest) (*v1.Ge
 		logger.Warn("gRPC request failed",
 			zap.String("method", "GetJWKS"),
 			zap.Int64("duration", time.Since(start).Milliseconds()),
-			zap.Error(err),
+			zap.String("code", authErrorCode(err).String()),
 		)
 		return nil, authStatusError("GetJWKS", err)
 	}
@@ -391,8 +348,6 @@ func (h *AuthHandler) ChangePassword(ctx context.Context, request *v1.ChangePass
 
 	logger.Info("gRPC request received",
 		zap.String("method", "ChangePassword"),
-		zap.String("user_id", request.GetUserId()),
-		zap.String("session_id", request.GetSessionId()),
 		zap.Bool("revoke_other_sessions", request.GetRevokeOtherSessions()),
 	)
 
@@ -401,8 +356,7 @@ func (h *AuthHandler) ChangePassword(ctx context.Context, request *v1.ChangePass
 	if err != nil {
 		logger.Warn("invalid user_id in request",
 			zap.String("method", "ChangePassword"),
-			zap.String("user_id", request.GetUserId()),
-			zap.Error(err),
+			zap.String("code", codes.InvalidArgument.String()),
 		)
 		return nil, status.Errorf(codes.InvalidArgument, "invalid user_id: %v", err)
 	}
@@ -412,8 +366,7 @@ func (h *AuthHandler) ChangePassword(ctx context.Context, request *v1.ChangePass
 	if err != nil {
 		logger.Warn("invalid session_id in request",
 			zap.String("method", "ChangePassword"),
-			zap.String("session_id", request.GetSessionId()),
-			zap.Error(err),
+			zap.String("code", codes.InvalidArgument.String()),
 		)
 		return nil, status.Errorf(codes.InvalidArgument, "invalid session_id: %v", err)
 	}
@@ -431,16 +384,14 @@ func (h *AuthHandler) ChangePassword(ctx context.Context, request *v1.ChangePass
 	if err != nil {
 		logger.Warn("gRPC request failed",
 			zap.String("method", "ChangePassword"),
-			zap.String("user_id", userID.String()),
 			zap.Int64("duration", time.Since(start).Milliseconds()),
-			zap.Error(err),
+			zap.String("code", authErrorCode(err).String()),
 		)
 		return nil, authStatusError("ChangePassword", err)
 	}
 
 	logger.Info("gRPC request succeeded",
 		zap.String("method", "ChangePassword"),
-		zap.String("user_id", userID.String()),
 		zap.Int32("invalidated_sessions_count", out.InvalidatedSessionsCount),
 		zap.Int64("duration", time.Since(start).Milliseconds()),
 	)
@@ -459,19 +410,14 @@ func (h *AuthHandler) SendVerificationEmail(ctx context.Context, request *v1.Sen
 	start := time.Now()
 	logger := h.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("gRPC request received",
-		zap.String("method", "SendVerificationEmail"),
-		zap.String("user_id", request.GetUserId()),
-		zap.String("email", request.GetEmail()),
-	)
+	logger.Info("gRPC request received", zap.String("method", "SendVerificationEmail"))
 
 	userID, err := uuid.Parse(request.GetUserId())
 
 	if err != nil {
 		logger.Warn("invalid user_id in request",
 			zap.String("method", "SendVerificationEmail"),
-			zap.String("user_id", request.GetUserId()),
-			zap.Error(err),
+			zap.String("code", codes.InvalidArgument.String()),
 		)
 		return nil, status.Errorf(codes.InvalidArgument, "invalid user_id: %v", err)
 	}
@@ -486,19 +432,14 @@ func (h *AuthHandler) SendVerificationEmail(ctx context.Context, request *v1.Sen
 	if err != nil {
 		logger.Warn("gRPC request failed",
 			zap.String("method", "SendVerificationEmail"),
-			zap.String("user_id", userID.String()),
-			zap.String("email", request.GetEmail()),
 			zap.Int64("duration", time.Since(start).Milliseconds()),
-			zap.Error(err),
+			zap.String("code", authErrorCode(err).String()),
 		)
 		return nil, authStatusError("SendVerificationEmail", err)
 	}
 
 	logger.Info("gRPC request succeeded",
 		zap.String("method", "SendVerificationEmail"),
-		zap.String("user_id", userID.String()),
-		zap.String("email", request.GetEmail()),
-		zap.Int64("expires_at_unix", out.ExpiresAtUnix),
 		zap.Int64("duration", time.Since(start).Milliseconds()),
 	)
 
@@ -515,10 +456,7 @@ func (h *AuthHandler) VerifyEmail(ctx context.Context, request *v1.VerifyEmailRe
 	start := time.Now()
 	logger := h.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("gRPC request received",
-		zap.String("method", "VerifyEmail"),
-		zap.Bool("has_token", request.GetToken() != ""),
-	)
+	logger.Info("gRPC request received", zap.String("method", "VerifyEmail"))
 
 	input := models.VerifyEmailInput{
 		Token: request.GetToken(),
@@ -530,16 +468,13 @@ func (h *AuthHandler) VerifyEmail(ctx context.Context, request *v1.VerifyEmailRe
 		logger.Warn("gRPC request failed",
 			zap.String("method", "VerifyEmail"),
 			zap.Int64("duration", time.Since(start).Milliseconds()),
-			zap.Error(err),
+			zap.String("code", authErrorCode(err).String()),
 		)
 		return nil, authStatusError("VerifyEmail", err)
 	}
 
 	logger.Info("gRPC request succeeded",
 		zap.String("method", "VerifyEmail"),
-		zap.String("user_id", out.UserID.String()),
-		zap.String("email", out.Email),
-		zap.Bool("email_verified", out.EmailVerified),
 		zap.Int64("duration", time.Since(start).Milliseconds()),
 	)
 
@@ -560,10 +495,7 @@ func (h *AuthHandler) RequestPasswordReset(ctx context.Context, request *v1.Requ
 	start := time.Now()
 	logger := h.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("gRPC request received",
-		zap.String("method", "RequestPasswordReset"),
-		zap.String("email", request.GetEmail()),
-	)
+	logger.Info("gRPC request received", zap.String("method", "RequestPasswordReset"))
 
 	input := models.RequestPasswordResetInput{
 		Email: request.GetEmail(),
@@ -574,18 +506,14 @@ func (h *AuthHandler) RequestPasswordReset(ctx context.Context, request *v1.Requ
 	if err != nil {
 		logger.Warn("gRPC request failed",
 			zap.String("method", "RequestPasswordReset"),
-			zap.String("email", request.GetEmail()),
 			zap.Int64("duration", time.Since(start).Milliseconds()),
-			zap.Error(err),
+			zap.String("code", authErrorCode(err).String()),
 		)
 		return nil, authStatusError("RequestPasswordReset", err)
 	}
 
 	logger.Info("gRPC request succeeded",
 		zap.String("method", "RequestPasswordReset"),
-		zap.String("email", request.GetEmail()),
-		zap.Bool("email_exists", out.ExpiresAtUnix != 0),
-		zap.Int64("expires_at_unix", out.ExpiresAtUnix),
 		zap.Int64("duration", time.Since(start).Milliseconds()),
 	)
 
@@ -603,10 +531,7 @@ func (h *AuthHandler) ResetPassword(ctx context.Context, request *v1.ResetPasswo
 	start := time.Now()
 	logger := h.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("gRPC request received",
-		zap.String("method", "ResetPassword"),
-		zap.Bool("has_token", request.GetToken() != ""),
-	)
+	logger.Info("gRPC request received", zap.String("method", "ResetPassword"))
 
 	input := models.ResetPasswordInput{
 		Token:       request.GetToken(),
@@ -619,7 +544,7 @@ func (h *AuthHandler) ResetPassword(ctx context.Context, request *v1.ResetPasswo
 		logger.Warn("gRPC request failed",
 			zap.String("method", "ResetPassword"),
 			zap.Int64("duration", time.Since(start).Milliseconds()),
-			zap.Error(err),
+			zap.String("code", authErrorCode(err).String()),
 		)
 		return nil, authStatusError("ResetPassword", err)
 	}
@@ -638,10 +563,15 @@ func (h *AuthHandler) ResetPassword(ctx context.Context, request *v1.ResetPasswo
 	return response, nil
 }
 
-// authStatusError формирует gRPC-ошибку с кодом authErrorCode, именем метода
-// и исходным текстом ошибки; предназначена для ненулевой ошибки.
+// authStatusError сохраняет публичный код операции, не отдавая внутреннюю ошибку зависимого сервиса.
 func authStatusError(method string, err error) error {
-	return status.Errorf(authErrorCode(err), "failed %s: %v", method, err)
+	code := authErrorCode(err)
+
+	if code == codes.Internal {
+		return status.Errorf(code, "failed %s", method)
+	}
+
+	return status.Errorf(code, "failed %s: %v", method, err)
 }
 
 // loginStatusError скрывает различие неизвестного пользователя и неверного пароля

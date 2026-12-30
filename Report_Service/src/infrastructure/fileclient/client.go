@@ -146,6 +146,8 @@ func (c *Client) uploadArtifact(ctx context.Context, owner uuid.UUID, roles []st
 func (c *Client) linkContext(ctx context.Context) context.Context {
 	md, _ := metadata.FromOutgoingContext(ctx)
 	md = md.Copy()
+	md.Delete("x-authorized-work-report-id")
+	md.Delete("x-authorized-export-file-id")
 	md.Set("x-report-link-token", c.linkToken)
 	return metadata.NewOutgoingContext(ctx, md)
 }
@@ -166,8 +168,21 @@ func (c *Client) CompensateWorkReport(ctx context.Context, reportID, fileID, act
 	return err
 }
 
-func (c *Client) DownloadImages(ctx context.Context, ids []uuid.UUID, actor uuid.UUID, roles []string) ([]models.EmbeddedImage, error) {
+func (c *Client) DownloadImages(ctx context.Context, reportID uuid.UUID, ids []uuid.UUID, actor uuid.UUID, roles []string) ([]models.EmbeddedImage, error) {
+	if reportID == uuid.Nil {
+		return nil, fmt.Errorf("missing work report ID")
+	}
+
+	// При повторной обработке вложения уже могут быть привязаны к этому акту.
+	md, _ := metadata.FromOutgoingContext(c.linkContext(ctx))
+	md.Set("x-authorized-work-report-id", reportID.String())
+	return c.downloadImages(metadata.NewOutgoingContext(ctx, md), ids, actor, roles, models.MaxCompletionPhotoBytes)
+}
+
+// downloadImages списывает фактически прочитанные байты, даже если размер в метаданных меньше.
+func (c *Client) downloadImages(ctx context.Context, ids []uuid.UUID, actor uuid.UUID, roles []string, remaining int64) ([]models.EmbeddedImage, error) {
 	result := make([]models.EmbeddedImage, 0, len(ids))
+
 	for _, id := range ids {
 		item, err := c.api.GetDownloadURL(ctx, &filev1.GetDownloadURLRequest{
 			FileId:      id.String(),
@@ -189,6 +204,10 @@ func (c *Client) DownloadImages(ctx context.Context, ids []uuid.UUID, actor uuid
 			continue
 		}
 
+		if file.GetSize() > remaining {
+			return nil, fmt.Errorf("%w: недостаточно остатка для фотоматериалов (%d байт)", models.ErrCompletionBudget, remaining)
+		}
+
 		target := c.internalURL(item.GetDownloadUrl())
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 
@@ -200,31 +219,13 @@ func (c *Client) DownloadImages(ctx context.Context, ids []uuid.UUID, actor uuid
 			request.Host = original.Host
 		}
 
-		response, err := c.http.Do(request)
+		data, err := c.downloadPhoto(request, remaining)
 
 		if err != nil {
 			return nil, err
 		}
 
-		const maxPhotoBytes = 25 << 20 // Такой же предельный размер, как в File Service.
-		data, readErr := io.ReadAll(io.LimitReader(response.Body, maxPhotoBytes+1))
-		closeErr := response.Body.Close()
-
-		if readErr != nil {
-			return nil, readErr
-		}
-		if closeErr != nil {
-			return nil, closeErr
-		}
-
-		if len(data) > maxPhotoBytes {
-			return nil, fmt.Errorf("photo %s exceeds %d bytes", file.GetName(), maxPhotoBytes)
-		}
-
-		if response.StatusCode/100 != 2 {
-			return nil, fmt.Errorf("file download returned %s", response.Status)
-		}
-
+		remaining -= int64(len(data))
 		result = append(result, models.EmbeddedImage{
 			Name:        file.GetName(),
 			ContentType: file.GetContentType(),
@@ -235,8 +236,44 @@ func (c *Client) DownloadImages(ctx context.Context, ids []uuid.UUID, actor uuid
 	return result, nil
 }
 
+// downloadPhoto закрывает ответ и не доверяет Content-Length для потоков без указанного размера.
+func (c *Client) downloadPhoto(request *http.Request, remaining int64) (data []byte, err error) {
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, err
+	}
+
+	defer func() {
+		if closeErr := response.Body.Close(); err == nil && closeErr != nil {
+			data, err = nil, closeErr
+		}
+	}()
+
+	if response.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("file download returned %s", response.Status)
+	}
+
+	if response.ContentLength > remaining {
+		return nil, fmt.Errorf("%w: недостаточно остатка для фотоматериалов (%d байт)", models.ErrCompletionBudget, remaining)
+	}
+
+	data, err = io.ReadAll(io.LimitReader(response.Body, remaining+1))
+	if err != nil {
+		return nil, err
+	}
+
+	if int64(len(data)) > remaining {
+		return nil, fmt.Errorf("%w: недостаточно остатка для фотоматериалов (%d байт)", models.ErrCompletionBudget, remaining)
+	}
+
+	return data, nil
+}
+
 func (c *Client) Download(ctx context.Context, id, actor uuid.UUID, roles []string) (string, time.Time, error) {
-	x, e := c.api.GetDownloadURL(ctx, &filev1.GetDownloadURLRequest{
+	// Report уже проверил доступ к завершённому экспорту и взял FileID из своей записи.
+	md, _ := metadata.FromOutgoingContext(c.linkContext(ctx))
+	md.Set("x-authorized-export-file-id", id.String())
+	x, e := c.api.GetDownloadURL(metadata.NewOutgoingContext(ctx, md), &filev1.GetDownloadURLRequest{
 		FileId:      id.String(),
 		ActorUserId: actor.String(),
 		ActorRoles:  roles,

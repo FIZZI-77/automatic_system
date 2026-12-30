@@ -28,7 +28,7 @@ export function TicketLocationPicker({ value, onChange }: Props) {
   const [mode, setMode] = useState<"address" | "map">("address");
   const [query, setQuery] = useState(value?.address || "");
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
-  const [searching, setSearching] = useState(false);
+  const [searchState, setSearchState] = useState<"idle" | "loading" | "empty" | "unavailable">("idle");
 
   useEffect(() => {
     selectedLocation.current = value;
@@ -46,7 +46,7 @@ export function TicketLocationPicker({ value, onChange }: Props) {
 
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
-      setSearching(true);
+      setSearchState("loading");
       try {
         const response = await fetch(
           `/api/geocode?q=${encodeURIComponent(query)}`,
@@ -56,12 +56,19 @@ export function TicketLocationPicker({ value, onChange }: Props) {
         );
         const payload = (await response.json()) as {
           suggestions?: Suggestion[];
+          enabled?: boolean;
         };
-        setSuggestions(response.ok ? payload.suggestions || [] : []);
+
+        if (controller.signal.aborted) return;
+
+        const list = response.ok ? payload.suggestions || [] : [];
+        setSuggestions(list);
+        setSearchState(!response.ok || payload.enabled === false ? "unavailable" : list.length ? "idle" : "empty");
       } catch {
-        if (!controller.signal.aborted) setSuggestions([]);
-      } finally {
-        if (!controller.signal.aborted) setSearching(false);
+        if (!controller.signal.aborted) {
+          setSuggestions([]);
+          setSearchState("unavailable");
+        }
       }
     }, 350);
 
@@ -136,6 +143,7 @@ export function TicketLocationPicker({ value, onChange }: Props) {
       longitude: suggestion.longitude,
     };
     setQuery(next.address);
+    setSearchState("idle");
     setSuggestions([]);
     onChange(next);
   }
@@ -152,6 +160,7 @@ export function TicketLocationPicker({ value, onChange }: Props) {
           className={mode === "address" ? "active" : ""}
           onClick={() => {
             setSuggestions([]);
+            setSearchState("idle");
             setMode("address");
           }}
         >
@@ -162,6 +171,7 @@ export function TicketLocationPicker({ value, onChange }: Props) {
           className={mode === "map" ? "active" : ""}
           onClick={() => {
             setSuggestions([]);
+            setSearchState("idle");
             setMode("map");
           }}
         >
@@ -173,15 +183,19 @@ export function TicketLocationPicker({ value, onChange }: Props) {
           Адрес
           <input
             value={query}
+            maxLength={256}
             onChange={(event) => {
               if (value && event.target.value !== value.address) onChange(undefined);
               setQuery(event.target.value);
+              setSearchState("idle");
               setSuggestions([]);
             }}
             placeholder="Начните вводить улицу и дом"
             autoComplete="off"
           />
-          {searching && <small>Ищем адрес…</small>}
+          {searchState === "loading" && <small>Ищем адрес…</small>}
+          {searchState === "unavailable" && <small>Поиск адреса недоступен. Нажмите «Указать на карте».</small>}
+          {searchState === "empty" && <small>Адрес не найден. Уточните запрос или укажите место на карте.</small>}
           {suggestions.length > 0 && (
             <div className="address-suggestions">
               {suggestions.map((suggestion) => (

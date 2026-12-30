@@ -235,15 +235,14 @@ func (s *Service) Link(ctx context.Context, id, actor uuid.UUID, privileged bool
 ### func (*Service) [Download](https://github.com/FIZZI-77/automatic_system/blob/test/File_Service/src/core/service/service.go#L110)
 
 ```go
-func (s *Service) Download(ctx context.Context, id, actor uuid.UUID, privileged bool) (*models.PresignedFile, error)
+func (s *Service) Download(ctx context.Context, id, actor uuid.UUID, scope ReadScope) (*models.PresignedFile, error)
 ```
 
 Типы: [PresignedFile](#type-presignedfile), [Service](#type-service).
 
 Структуры: [PresignedFile](#type-presignedfile).
 
-Проверяет существование файла и права владельца, получает подписанную ссылку
-скачивания и возвращает ее вместе с метаданными и сроком действия.
+Для файлов акта нужны права на заявку: Gateway запрашивает список актов в Ticket с текущими правами пользователя. Для диспетчера проверяется рабочее подразделение, для сотрудника — назначенная бригада, для жителя — его заявка. File сверяет разрешённый ID акта с привязкой в своей базе и только затем подписывает URL. Одна лишь роль диспетчера или знание идентификатора не дают ссылку. Администратору доступна любая готовая запись; непривязанный файл доступен владельцу. Внутреннее скачивание готового аналитического экспорта ограничено конкретным FileID из Report.
 
 ### func (*Service) [Delete](https://github.com/FIZZI-77/automatic_system/blob/test/File_Service/src/core/service/service.go#L135)
 
@@ -259,17 +258,14 @@ func (s *Service) Delete(ctx context.Context, id, actor uuid.UUID, privileged bo
 ### func (*Service) [List](https://github.com/FIZZI-77/automatic_system/blob/test/File_Service/src/core/service/service.go#L148)
 
 ```go
-func (s *Service) List(ctx context.Context, typ string, id, actor uuid.UUID, privileged bool) ([]*models.File, error)
+func (s *Service) List(ctx context.Context, typ string, id, actor uuid.UUID, scope ReadScope) ([]*models.File, error)
 ```
 
 Типы: [File](#type-file), [Service](#type-service).
 
 Структуры: [File](#type-file).
 
-Читает файлы, связанные с видом `typ` и идентификатором `id`.
-Привилегированному пользователю возвращает список сразу. Для обычного
-пользователя проверяет владельца каждого файла и отклоняет весь ответ, если
-найден хотя бы один чужой файл.
+Для `work_report` список возвращается только при разрешении на конкретный акт или администратору. В Gateway запросите `GET /files/list?resource_type=work_report&resource_id=<акт>&ticket_id=<заявка>`. Для ссылки используйте `GET /files/download-url?file_id=<файл>&ticket_id=<заявка>&work_report_id=<акт>`. Если Ticket недоступен или акт не принадлежит заявке, ссылка не выдаётся. Для других типов обычный пользователь видит только собственные файлы.
 
 ### func [IsNotFound](https://github.com/FIZZI-77/automatic_system/blob/test/File_Service/src/core/service/service.go#L164)
 

@@ -5,33 +5,42 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+
 	"report/models"
 	"report/src/infrastructure/fileclient"
 	"report/src/infrastructure/generator"
 )
 
+var errInvalidCompletion = errors.New("invalid completion report")
+
 // completionFiles ограничивает работу с файлами операциями оформления и компенсации акта.
 type completionFiles interface {
-	DownloadImages(context.Context, []uuid.UUID, uuid.UUID, []string) ([]models.EmbeddedImage, error)
+	DownloadImages(context.Context, uuid.UUID, []uuid.UUID, uuid.UUID, []string) ([]models.EmbeddedImage, error)
 	UploadWorkReport(context.Context, uuid.UUID, uuid.UUID, []string, []uuid.UUID, models.Artifact) (uuid.UUID, error)
 	CompensateWorkReport(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, []string) error
 }
 
 type Server struct {
-	files     completionFiles
-	generator *generator.Generator
-	secret    string
-	logger    *zap.Logger
+	files      completionFiles
+	generator  *generator.Generator
+	secret     string
+	logger     *zap.Logger
+	renderSlot chan struct{}
 }
 
 func New(files *fileclient.Client, generator *generator.Generator, secret string, logger *zap.Logger) *Server {
-	return &Server{files: files, generator: generator, secret: strings.TrimSpace(secret), logger: logger}
+	return newServer(files, generator, secret, logger)
+}
+
+func newServer(files completionFiles, gen *generator.Generator, secret string, logger *zap.Logger) *Server {
+	return &Server{files: files, generator: gen, secret: strings.TrimSpace(secret), logger: logger, renderSlot: make(chan struct{}, 1)}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -63,6 +72,16 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	result, err := s.Process(r.Context(), input)
 
 	if err != nil {
+		if errors.Is(err, models.ErrCompletionBudget) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+			return
+		}
+
+		if errors.Is(err, errInvalidCompletion) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
 		s.fail(w, "generate completion report", err)
 		return
 	}
@@ -70,14 +89,22 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, result)
 }
 
+// Process использует общий для Kafka и HTTP слот: ожидающий акт не держит фото в памяти.
 func (s *Server) Process(ctx context.Context, input models.CompletionReport) (models.CompletionReportResult, error) {
 	workReportID, ownerID, fileIDs, err := validate(input)
 
 	if err != nil {
-		return models.CompletionReportResult{}, err
+		return models.CompletionReportResult{}, fmt.Errorf("%w: %w", errInvalidCompletion, err)
 	}
 
-	images, err := s.files.DownloadImages(ctx, fileIDs, ownerID, input.ActorRoles)
+	select {
+	case <-ctx.Done():
+		return models.CompletionReportResult{}, ctx.Err()
+	case s.renderSlot <- struct{}{}:
+		defer func() { <-s.renderSlot }()
+	}
+
+	images, err := s.files.DownloadImages(ctx, workReportID, fileIDs, ownerID, input.ActorRoles)
 
 	if err != nil {
 		return models.CompletionReportResult{}, err
@@ -136,16 +163,28 @@ func validate(input models.CompletionReport) (uuid.UUID, uuid.UUID, []uuid.UUID,
 		return uuid.Nil, uuid.Nil, nil, errors.New("ticket, address and description are required")
 	}
 
+	if len(input.FileIDs) > models.MaxCompletionAttachments {
+		return uuid.Nil, uuid.Nil, nil, fmt.Errorf("%w: не более %d вложений", models.ErrCompletionBudget, models.MaxCompletionAttachments)
+	}
+
 	ids := make([]uuid.UUID, 0, len(input.FileIDs))
+	seen := make(map[uuid.UUID]struct{}, len(input.FileIDs))
+
 	for _, raw := range input.FileIDs {
 		id, parseErr := uuid.Parse(raw)
 
-		if parseErr != nil {
+		if parseErr != nil || id == uuid.Nil {
 			return uuid.Nil, uuid.Nil, nil, errors.New("invalid file_id")
 		}
 
+		if _, exists := seen[id]; exists {
+			return uuid.Nil, uuid.Nil, nil, errors.New("duplicate file_id")
+		}
+
+		seen[id] = struct{}{}
 		ids = append(ids, id)
 	}
+
 	return workReportID, ownerID, ids, nil
 }
 

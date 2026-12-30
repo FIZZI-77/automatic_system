@@ -250,6 +250,7 @@ var sections = []section{
 		"privateNotifications.ListDeliveries": "Получить историю доставки уведомлений",
 	}},
 	{Name: "Уведомления · Действия", Summaries: map[string]string{
+		"privateNotifications.IssueStreamTicket": "Получить одноразовый билет для подключения к уведомлениям",
 		"privateNotifications.MarkRead":          "Отметить уведомление прочитанным",
 		"privateNotifications.MarkAllRead":       "Отметить все уведомления прочитанными",
 		"privateNotifications.UpdatePreferences": "Изменить настройки уведомлений",

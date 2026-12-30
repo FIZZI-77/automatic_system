@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"ticket/pkg/telemetry"
 	"time"
+
+	"ticket/pkg/telemetry"
+	"ticket/src/infrastructure/completionsaga"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -29,8 +31,14 @@ type resultEvent struct {
 	WorkReportID string   `json:"work_report_id"`
 	FileID       string   `json:"file_id"`
 	Error        string   `json:"error"`
+	FailureCode  string   `json:"failure_code"`
 	RequestedBy  string   `json:"requested_by"`
 	ActorRoles   []string `json:"actor_roles"`
+}
+
+// isTerminalBudgetFailure leaves events from old producers on the legacy retry path.
+func (event resultEvent) isTerminalBudgetFailure() bool {
+	return event.FailureCode == "COMPLETION_BUDGET_EXCEEDED"
 }
 
 type poisonError struct {
@@ -218,6 +226,19 @@ func (w *Worker) apply(ctx context.Context, message kafka.Message) (err error) {
 
 		err = w.applyGenerated(ctx, tx, departmentID, workReportID, fileID, payload)
 	case "ticket.completion_report.failed.v1":
+		if payload.isTerminalBudgetFailure() {
+			if err = completionsaga.LockReport(ctx, tx, workReportID); err != nil {
+				return fmt.Errorf("lock terminal completion result: %w", err)
+			}
+
+			_, err = tx.Exec(ctx, `
+				UPDATE ticket_reports
+				SET completion_status='FAILED', completion_error=$3, completion_deadline_at=NULL,
+					completion_updated_at=now(), updated_at=now()
+				WHERE department_id=$1 AND id=$2 AND completion_status='PENDING'`, departmentID, workReportID, truncate(payload.Error, 2000))
+			break
+		}
+
 		_, err = tx.Exec(ctx, `
 			UPDATE ticket_reports
 			SET completion_error=$3, completion_deadline_at=now(), completion_updated_at=now(), updated_at=now()

@@ -10,87 +10,50 @@ metadata:
   name: github-runner-deployer
   namespace: automatic-system
 rules:
-  - apiGroups: [""]
-    resources:
-      - pods/log
-    verbs:
-      - get
-
-  - apiGroups: [""]
-    resources:
-      - pods
-      - services
-      - configmaps
-      - secrets
-      - persistentvolumeclaims
-    verbs:
-      - get
-      - list
-      - watch
-      - create
-      - update
-      - patch
-      - delete
-
+  # Flagger handoff needs a deployment list; only application targets can be patched.
   - apiGroups: ["apps"]
-    resources:
-      - deployments
-      - statefulsets
-      - daemonsets
-      - replicasets
-    verbs:
-      - get
-      - list
-      - watch
-      - create
-      - update
-      - patch
-      - delete
-
-  - apiGroups: ["batch"]
-    resources:
-      - jobs
-      - cronjobs
-    verbs:
-      - get
-      - list
-      - watch
-      - create
-      - update
-      - patch
-      - delete
-
-  - apiGroups: ["autoscaling"]
-    resources:
-      - horizontalpodautoscalers
-    verbs:
-      - get
-      - list
-      - watch
-      - create
-      - update
-      - patch
-      - delete
-
-  - apiGroups: ["policy"]
-    resources:
-      - poddisruptionbudgets
-    verbs:
-      - get
-      - list
-      - watch
-      - create
-      - update
-      - patch
-      - delete
-
+    resources: ["deployments"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames:
+      - analytics-service
+      - api-gateway
+      - asset-service
+      - audit-service
+      - auth-service
+      - brigade-service
+      - department-service
+      - dispatch-service
+      - file-service
+      - frontend
+      - location-service
+      - notification-service
+      - profile-service
+      - report-service
+      - routing-service
+      - sla-service
+      - ticket-service
+    verbs: ["patch"]
   - apiGroups: ["flagger.app"]
-    resources:
-      - canaries
-    verbs:
-      - get
-      - list
-      - watch
+    resources: ["canaries"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    resourceNames: ["default"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

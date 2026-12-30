@@ -323,10 +323,11 @@ func (h *Handler) InitRouters() *gin.Engine {
 		privateSLA.GET("/tickets/list", h.slaHandler.ListTicketSLAs)
 		privateSLA.GET("/history/list", h.slaHandler.ListHistory)
 	}
-	router.GET("/notifications/ws", h.authMiddleware.HandleWebSocket(), h.notificationHandler.WebSocket)
+	router.GET("/notifications/ws", h.notificationHandler.StreamAuth(h.authMiddleware.Handle()), h.notificationHandler.WebSocket)
 	privateNotifications := router.Group("/notifications")
 	privateNotifications.Use(h.authMiddleware.Handle())
 	{
+		privateNotifications.POST("/ws-ticket", h.notificationHandler.IssueStreamTicket)
 		privateNotifications.GET("/list", h.notificationHandler.List)
 		privateNotifications.PATCH("/read", h.notificationHandler.MarkRead)
 		privateNotifications.PATCH("/read-all", h.notificationHandler.MarkAllRead)

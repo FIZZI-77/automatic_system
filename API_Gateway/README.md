@@ -284,16 +284,11 @@ func (m *AuthMiddleware) Handle() gin.HandlerFunc
 Извлекает Bearer-токен, проверяет JWT и помещает `user_id`, роли и остальные подтвержденные признаки в `gin.Context`. При любой ошибке завершает запрос с 401.
 
 
-### func (*AuthMiddleware) [HandleWebSocket](https://github.com/FIZZI-77/automatic_system/blob/test/API_Gateway/src/core/middleware/auth.go#L100)
+### func (*NotificationHandler) StreamAuth
 
-```go
-func (m *AuthMiddleware) HandleWebSocket() gin.HandlerFunc
-```
+Браузер получает одноразовый билет через `POST /notifications/ws-ticket` с обычным Bearer-заголовком. Билет живёт до 30 секунд и только для потока уведомлений своего владельца. При подключении к `/notifications/ws` браузер предлагает протоколы `acs.notifications.v1` и `ticket.<билет>`. Сервер погашает билет в Redis один раз и согласует только первый протокол. Повторное подключение запрашивает новый билет. Небраузерные клиенты могут передать обычный Bearer в заголовке Authorization; параметры в URL не поддерживаются.
 
-Типы: [AuthMiddleware](#type-authmiddleware).
-
-Выполняет ту же проверку для соединения WebSocket с учетом поддерживаемого способа передачи токена.
-
+При обновлении сначала разверните Gateway с поддержкой билетов, затем сразу Frontend и обновите открытые вкладки. Старый Frontend с новым Gateway получит 400, новый Frontend со старым Gateway получит 404 при запросе билета. На время перехода WebSocket может переподключаться; возвращать JWT в URL не нужно. Срок действия билета ограничивает момент подключения, а не длительность уже открытой подписки.
 
 ### func [New](https://github.com/FIZZI-77/automatic_system/blob/test/API_Gateway/src/core/requestid/requestid.go#L21)
 

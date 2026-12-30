@@ -300,6 +300,8 @@ applications:
       tag: dev
       pullPolicy: IfNotPresent
   frontend:
+    # Optional, operator-approved Nominatim-compatible endpoint. No public fallback.
+    nominatimURL: ""
     replicaCount: 1
     image:
       repository: automatic-system/frontend

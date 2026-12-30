@@ -197,15 +197,15 @@ test.describe("Notifications API и WebSocket", () => {
       ),
     ).toBe(true);
 
-    const wsURL =
-      gatewayUrl.replace(/^http/, "ws") +
-      `/notifications/ws?access_token=${encodeURIComponent(admin.token)}`;
+    const { response, body } = await callGateway("/notifications/ws-ticket");
+    expect(response.status()).toBe(200);
+    const wsURL = gatewayUrl.replace(/^http/, "ws") + "/notifications/ws";
     const payload = JSON.stringify({
       type: "gateway.e2e",
       notification_id: notificationIDs[0],
     });
     const received = new Promise<string>((resolve, reject) => {
-      const socket = new WebSocket(wsURL);
+      const socket = new WebSocket(wsURL, ["acs.notifications.v1", "ticket." + body.ticket]);
       const timer = setTimeout(() => {
         socket.close();
         reject(new Error("WebSocket message timeout"));

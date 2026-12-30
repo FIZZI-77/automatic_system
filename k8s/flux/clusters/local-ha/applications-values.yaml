@@ -2,46 +2,46 @@ globalImage:
   registry: ghcr.io/fizzi-77
   tag: sha-7e50eb65738b
   tags:
-    analytics: sha-e3e81b0c0ee3
-    api-gateway: sha-e3e81b0c0ee3
-    asset: sha-e3e81b0c0ee3
-    audit: sha-e3e81b0c0ee3
-    auth: sha-e3e81b0c0ee3
-    brigade: sha-e3e81b0c0ee3
-    department: sha-e3e81b0c0ee3
-    dispatch: sha-e3e81b0c0ee3
-    file: sha-e3e81b0c0ee3
-    frontend: sha-e3e81b0c0ee3
-    location: sha-e3e81b0c0ee3
-    notification: sha-e3e81b0c0ee3
-    profile: sha-e3e81b0c0ee3
-    report: sha-e3e81b0c0ee3
-    routing: sha-e3e81b0c0ee3
-    sla: sha-e3e81b0c0ee3
-    ticket: sha-e3e81b0c0ee3
+    analytics: sha-2fe23e25497e
+    api-gateway: sha-2fe23e25497e
+    asset: sha-2fe23e25497e
+    audit: sha-2fe23e25497e
+    auth: sha-2fe23e25497e
+    brigade: sha-2fe23e25497e
+    department: sha-2fe23e25497e
+    dispatch: sha-2fe23e25497e
+    file: sha-2fe23e25497e
+    frontend: sha-2fe23e25497e
+    location: sha-2fe23e25497e
+    notification: sha-2fe23e25497e
+    profile: sha-2fe23e25497e
+    report: sha-2fe23e25497e
+    routing: sha-2fe23e25497e
+    sla: sha-2fe23e25497e
+    ticket: sha-2fe23e25497e
   pullPolicy: Always
 
 migrations:
   registry: ghcr.io/fizzi-77
   tag: sha-7e50eb65738b
   tags:
-    asset: sha-e3e81b0c0ee3
-    audit: sha-e3e81b0c0ee3
-    auth: sha-e3e81b0c0ee3
-    brigade: sha-e3e81b0c0ee3
-    department: sha-e3e81b0c0ee3
-    dispatch: sha-e3e81b0c0ee3
-    file: sha-e3e81b0c0ee3
-    location: sha-e3e81b0c0ee3
-    notification: sha-e3e81b0c0ee3
-    profile: sha-e3e81b0c0ee3
-    report: sha-e3e81b0c0ee3
-    routing: sha-e3e81b0c0ee3
-    sla: sha-e3e81b0c0ee3
-    ticket: sha-e3e81b0c0ee3
+    asset: sha-2fe23e25497e
+    audit: sha-2fe23e25497e
+    auth: sha-2fe23e25497e
+    brigade: sha-2fe23e25497e
+    department: sha-2fe23e25497e
+    dispatch: sha-2fe23e25497e
+    file: sha-2fe23e25497e
+    location: sha-2fe23e25497e
+    notification: sha-2fe23e25497e
+    profile: sha-2fe23e25497e
+    report: sha-2fe23e25497e
+    routing: sha-2fe23e25497e
+    sla: sha-2fe23e25497e
+    ticket: sha-2fe23e25497e
   pullPolicy: Always
 
 analyticsInit:
   registry: ghcr.io/fizzi-77
-  tag: sha-e3e81b0c0ee3
+  tag: sha-2fe23e25497e
   pullPolicy: Always

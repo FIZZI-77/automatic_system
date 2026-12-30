@@ -62,9 +62,10 @@ func TestGenerateFromGatewayCode(t *testing.T) {
 	}
 
 	withoutBody := map[string]bool{
-		"/auth/logout":            true,
-		"/auth/logout-all":        true,
-		"/notifications/read-all": true,
+		"/auth/logout":             true,
+		"/auth/logout-all":         true,
+		"/notifications/read-all":  true,
+		"/notifications/ws-ticket": true,
 	}
 	for path, methods := range doc.Paths {
 		for method, raw := range methods {

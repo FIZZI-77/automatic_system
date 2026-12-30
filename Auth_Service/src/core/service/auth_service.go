@@ -65,16 +65,10 @@ func NewAuthServiceStruct(
 func (a *AuthServiceStruct) Register(ctx context.Context, in models.RegisterInput) (*models.RegisterResult, error) {
 	logger := a.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("starting user registration",
-		zap.String("email", in.Email),
-		zap.String("username", in.Username),
-	)
+	logger.Info("starting user registration")
 
 	if err := in.Validate(); err != nil {
-		logger.Warn("registration validation failed",
-			zap.String("email", in.Email),
-			zap.Error(err),
-		)
+		logger.Warn("registration validation failed")
 		return nil, err
 	}
 
@@ -82,10 +76,7 @@ func (a *AuthServiceStruct) Register(ctx context.Context, in models.RegisterInpu
 		existingUser, err := a.repo.GetUserByEmail(ctx, in.Email)
 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			logger.Error("failed to check existing user",
-				zap.String("email", in.Email),
-				zap.Error(err),
-			)
+			logger.Error("failed to check existing user", pkg.ErrorClassField(err))
 			return nil, uuid.Nil, err
 		}
 
@@ -101,7 +92,7 @@ func (a *AuthServiceStruct) Register(ctx context.Context, in models.RegisterInpu
 			passwordHash, hashErr := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 
 			if hashErr != nil {
-				logger.Error("failed to generate password hash", zap.Error(hashErr))
+				logger.Error("failed to generate password hash", pkg.ErrorClassField(hashErr))
 				return nil, uuid.Nil, fmt.Errorf("jwt: Register(): cant hash password: %w", hashErr)
 			}
 
@@ -159,8 +150,7 @@ func (a *AuthServiceStruct) Register(ctx context.Context, in models.RegisterInpu
 				if compensationErr := a.repo.DeleteUserRegistration(compensationCtx, id); compensationErr != nil {
 					logger.Error(
 						"failed to compensate user registration",
-						zap.String("user_id", id.String()),
-						zap.Error(compensationErr),
+						pkg.ErrorClassField(compensationErr),
 					)
 					return nil, uuid.Nil, errors.Join(
 						fmt.Errorf("create user profile: %w", err),
@@ -179,10 +169,7 @@ func (a *AuthServiceStruct) Register(ctx context.Context, in models.RegisterInpu
 			EmailVerified: false,
 		}
 
-		logger.Info("user registration successful",
-			zap.String("email", id.String()),
-			zap.String("username", in.Username),
-		)
+		logger.Info("user registration successful")
 
 		return result, id, nil
 	})
@@ -210,52 +197,34 @@ func definitiveProfileFailure(err error) bool {
 func (a *AuthServiceStruct) Login(ctx context.Context, in models.LoginInput) (*models.LoginResult, error) {
 	logger := a.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("login attempt",
-		zap.String("email", in.Email),
-		zap.String("client_id", in.ClientID),
-		zap.String("ip", in.IP),
-	)
+	logger.Info("login attempt")
 
 	if err := in.Validate(); err != nil {
-		logger.Warn("login validation failed",
-			zap.String("email", in.Email),
-			zap.Error(err),
-		)
+		logger.Warn("login validation failed")
 		return nil, err
 	}
 
 	existingUser, err := a.repo.GetUserByEmail(ctx, in.Email)
 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		logger.Error("failed to get user",
-			zap.String("email", in.Email),
-			zap.Error(err),
-		)
+		logger.Error("failed to get user", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
 	if existingUser == nil || errors.Is(err, sql.ErrNoRows) {
-		logger.Warn("login failed - user not found",
-			zap.Error(err),
-		)
+		logger.Warn("login failed - user not found", pkg.ErrorClassField(err))
 		return nil, fmt.Errorf("jwt: Login(): %w", models.ErrUserNotFound)
 	}
 
 	if !existingUser.IsActive {
-		logger.Warn("login failed - user is not active",
-			zap.String("user_id", existingUser.ID.String()),
-			zap.Error(err),
-		)
+		logger.Warn("login failed - user is not active", pkg.ErrorClassField(err))
 		return nil, fmt.Errorf("jwt: Login(): %w", models.ErrUserInactive)
 	}
 
 	err = bcrypt.CompareHashAndPassword([]byte(existingUser.PasswordHash), []byte(in.Password))
 
 	if err != nil {
-		logger.Warn("login failed - invalid password",
-			zap.String("user_id", existingUser.ID.String()),
-			zap.Error(err),
-		)
+		logger.Warn("login failed - invalid password", pkg.ErrorClassField(err))
 		return nil, fmt.Errorf("jwt: Login(): %w", models.ErrInvalidPassword)
 	}
 
@@ -268,10 +237,7 @@ func (a *AuthServiceStruct) Login(ctx context.Context, in models.LoginInput) (*m
 	})
 
 	if err != nil {
-		logger.Error("failed to create session",
-			zap.String("user_id", existingUser.ID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to create session", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
@@ -279,10 +245,7 @@ func (a *AuthServiceStruct) Login(ctx context.Context, in models.LoginInput) (*m
 
 	if err != nil {
 		a.cleanupFailedLogin(ctx, sessionID, logger)
-		logger.Error("failed to get roles for user",
-			zap.String("user_id", existingUser.ID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to get roles for user", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
@@ -290,10 +253,7 @@ func (a *AuthServiceStruct) Login(ctx context.Context, in models.LoginInput) (*m
 
 	if err != nil {
 		a.cleanupFailedLogin(ctx, sessionID, logger)
-		logger.Error("failed to generate access token",
-			zap.String("user_id", existingUser.ID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to generate access token", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
@@ -301,10 +261,7 @@ func (a *AuthServiceStruct) Login(ctx context.Context, in models.LoginInput) (*m
 
 	if err != nil {
 		a.cleanupFailedLogin(ctx, sessionID, logger)
-		logger.Error("failed to generate refresh token",
-			zap.String("user_id", existingUser.ID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to generate refresh token", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
@@ -320,10 +277,7 @@ func (a *AuthServiceStruct) Login(ctx context.Context, in models.LoginInput) (*m
 
 	if err != nil {
 		a.cleanupFailedLogin(ctx, sessionID, logger)
-		logger.Error("failed to create refresh token",
-			zap.String("user_id", existingUser.ID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to create refresh token", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
@@ -336,10 +290,7 @@ func (a *AuthServiceStruct) Login(ctx context.Context, in models.LoginInput) (*m
 		TokenType:            "Bearer",
 	}
 
-	logger.Info("user logged in successfully",
-		zap.String("user_id", existingUser.ID.String()),
-		zap.String("session_id", sessionID.String()),
-	)
+	logger.Info("user logged in successfully")
 
 	return result, nil
 }
@@ -350,16 +301,10 @@ func (a *AuthServiceStruct) Login(ctx context.Context, in models.LoginInput) (*m
 func (a *AuthServiceStruct) Refresh(ctx context.Context, in models.RefreshInput) (*models.RefreshResult, error) {
 	logger := a.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("refresh tokens",
-		zap.String("client_id", in.ClientID),
-		zap.String("ip", in.IP),
-	)
+	logger.Info("refresh tokens")
 
 	if err := in.Validate(); err != nil {
-		logger.Warn("refresh validation failed",
-			zap.String("client_id", in.ClientID),
-			zap.Error(err),
-		)
+		logger.Warn("refresh validation failed")
 		return nil, err
 	}
 
@@ -371,98 +316,65 @@ func (a *AuthServiceStruct) Refresh(ctx context.Context, in models.RefreshInput)
 	refreshToken, err := a.repo.GetByTokenHash(ctx, hashRefreshToken)
 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		logger.Error("failed to get refresh token",
-			zap.String("client_id", in.ClientID),
-			zap.Error(err),
-		)
+		logger.Error("failed to get refresh token", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
 	if refreshToken == nil || errors.Is(err, sql.ErrNoRows) {
-		logger.Warn("refresh failed - refresh token not found",
-			zap.String("client_id", in.ClientID),
-			zap.Error(err),
-		)
+		logger.Warn("refresh failed - refresh token not found", pkg.ErrorClassField(err))
 		return nil, fmt.Errorf("jwt: Refresh(): %w", models.ErrInvalidRefreshToken)
 	}
 
 	if refreshToken.ExpiresAt.Before(now) {
-		logger.Warn("refresh failed - refresh token expired",
-			zap.String("client_id", in.ClientID),
-			zap.Error(err),
-		)
+		logger.Warn("refresh failed - refresh token expired", pkg.ErrorClassField(err))
 		return nil, fmt.Errorf("jwt: Refresh(): %w", models.ErrRefreshTokenExpired)
 	}
 
 	if refreshToken.ReplacedByTokenID != nil {
-		logger.Warn("refresh failed - refresh token already replaced",
-			zap.String("client_id", in.ClientID),
-			zap.Error(err),
-		)
+		logger.Warn("refresh failed - refresh token already replaced", pkg.ErrorClassField(err))
 		return nil, fmt.Errorf("jwt: Refresh(): %w", models.ErrRefreshTokenReplaced)
 	}
 
 	session, err := a.repo.GetSessionByID(ctx, refreshToken.SessionID)
 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		logger.Error("failed to get session",
-			zap.String("client_id", in.ClientID),
-			zap.Error(err),
-		)
+		logger.Error("failed to get session", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
 	if session == nil || errors.Is(err, sql.ErrNoRows) {
-		logger.Warn("refresh failed - session not found",
-			zap.String("client_id", in.ClientID),
-			zap.Error(err),
-		)
+		logger.Warn("refresh failed - session not found", pkg.ErrorClassField(err))
 		return nil, fmt.Errorf("jwt: Refresh(): %w", models.ErrSessionNotFound)
 	}
 
 	if session.IsRevoked || session.UserID != refreshToken.UserID || session.ClientID != in.ClientID {
-		logger.Warn("refresh failed - session does not match refresh request",
-			zap.String("client_id", in.ClientID),
-			zap.String("session_id", refreshToken.SessionID.String()),
-		)
+		logger.Warn("refresh failed - session does not match refresh request")
 		return nil, fmt.Errorf("jwt: Refresh(): %w", models.ErrInvalidRefreshToken)
 	}
 
 	if session.ExpiresAt.Before(now) {
-		logger.Warn("refresh failed - session expired",
-			zap.String("client_id", in.ClientID),
-			zap.Error(err),
-		)
+		logger.Warn("refresh failed - session expired", pkg.ErrorClassField(err))
 		return nil, fmt.Errorf("jwt: Refresh(): %w", models.ErrSessionExpired)
 	}
 
 	roles, err := a.repo.GetRolesByUserID(ctx, refreshToken.UserID)
 
 	if err != nil {
-		logger.Error("failed to get roles for user",
-			zap.String("user_id", refreshToken.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to get roles for user", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
 	accessToken, expAccess, err := a.generateAccessToken(ctx, refreshToken.UserID, refreshToken.SessionID, roles)
 
 	if err != nil {
-		logger.Error("failed to generate access token",
-			zap.String("user_id", refreshToken.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to generate access token", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
 	newRefreshToken, newHash, expRefresh, err := a.generateRefreshToken(ctx)
 
 	if err != nil {
-		logger.Error("failed to generate refresh token",
-			zap.String("user_id", refreshToken.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to generate refresh token", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
@@ -481,10 +393,7 @@ func (a *AuthServiceStruct) Refresh(ctx context.Context, in models.RefreshInput)
 	err = a.repo.MarkUsedAndReplaceToken(ctx, refreshToken.ID, refresh)
 
 	if err != nil {
-		logger.Error("failed to mark used and replaced token",
-			zap.String("user_id", refreshToken.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to mark used and replaced token", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
@@ -497,10 +406,7 @@ func (a *AuthServiceStruct) Refresh(ctx context.Context, in models.RefreshInput)
 		TokenType:            "Bearer",
 	}
 
-	logger.Info("user logged in successfully",
-		zap.String("user_id", refreshToken.UserID.String()),
-		zap.String("session_id", refreshToken.SessionID.String()),
-	)
+	logger.Info("user logged in successfully")
 
 	return result, nil
 }
@@ -510,59 +416,38 @@ func (a *AuthServiceStruct) Refresh(ctx context.Context, in models.RefreshInput)
 func (a *AuthServiceStruct) Logout(ctx context.Context, in models.LogoutInput) error {
 	logger := a.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("logout",
-		zap.String("user_id", in.UserID.String()),
-		zap.String("session_id", in.SessionID.String()),
-	)
+	logger.Info("logout")
 
 	if err := in.Validate(); err != nil {
-		logger.Warn("logout validation failed",
-			zap.String("user_id", in.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Warn("logout validation failed")
 		return err
 	}
 
 	session, err := a.repo.GetSessionByID(ctx, in.SessionID)
 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		logger.Error("failed to get session",
-			zap.String("user_id", in.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to get session", pkg.ErrorClassField(err))
 		return err
 	}
 
 	if session == nil || errors.Is(err, sql.ErrNoRows) {
-		logger.Warn("logout failed - session not found",
-			zap.String("user_id", in.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Warn("logout failed - session not found", pkg.ErrorClassField(err))
 		return fmt.Errorf("jwt: Logout(): %w", models.ErrInvalidSession)
 	}
 
 	if session.UserID != in.UserID {
-		logger.Warn("logout failed - session belongs to another user",
-			zap.String("user_id", in.UserID.String()),
-			zap.String("session_id", in.SessionID.String()),
-		)
+		logger.Warn("logout failed - session belongs to another user")
 		return fmt.Errorf("jwt: Logout(): %w", models.ErrInvalidSession)
 	}
 
 	err = a.repo.Logout(ctx, session.ID)
 
 	if err != nil {
-		logger.Error("failed to logout",
-			zap.String("user_id", in.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to logout", pkg.ErrorClassField(err))
 		return err
 	}
 
-	logger.Info("user logged out successfully",
-		zap.String("user_id", in.UserID.String()),
-		zap.String("session_id", in.SessionID.String()),
-	)
+	logger.Info("user logged out successfully")
 
 	return nil
 }
@@ -574,10 +459,7 @@ func (a *AuthServiceStruct) cleanupFailedLogin(ctx context.Context, sessionID uu
 	defer cancel()
 
 	if err := a.repo.Logout(cleanupCtx, sessionID); err != nil {
-		logger.Error("failed to clean up session after unsuccessful login",
-			zap.String("session_id", sessionID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to clean up session after unsuccessful login", pkg.ErrorClassField(err))
 	}
 
 }
@@ -587,49 +469,33 @@ func (a *AuthServiceStruct) cleanupFailedLogin(ctx context.Context, sessionID uu
 func (a *AuthServiceStruct) LogoutAll(ctx context.Context, in models.LogoutAllInput) (uint32, error) {
 	logger := a.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("logoutAll",
-		zap.String("user_id", in.UserID.String()),
-	)
+	logger.Info("logoutAll")
 
 	if err := in.Validate(); err != nil {
-		logger.Warn("logoutAll validation failed",
-			zap.String("user_id", in.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Warn("logoutAll validation failed")
 		return 0, err
 	}
 
 	existingUser, err := a.repo.GetUserByID(ctx, in.UserID)
 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		logger.Error("failed to get existing user",
-			zap.String("user_id", in.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to get existing user", pkg.ErrorClassField(err))
 		return 0, err
 	}
 
 	if existingUser == nil || errors.Is(err, sql.ErrNoRows) {
-		logger.Warn("logoutAll failed - user not found",
-			zap.String("user_id", in.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Warn("logoutAll failed - user not found", pkg.ErrorClassField(err))
 		return 0, fmt.Errorf("jwt: LogoutAll(): %w", models.ErrUserNotFound)
 	}
 
 	count, err := a.repo.LogoutAll(ctx, existingUser.ID)
 
 	if err != nil {
-		logger.Error("failed to logoutAll",
-			zap.String("user_id", in.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to logoutAll", pkg.ErrorClassField(err))
 		return 0, err
 	}
 
-	logger.Info("user logged out successfully",
-		zap.String("user_id", in.UserID.String()),
-	)
+	logger.Info("user logged out successfully")
 
 	return uint32(count), nil
 
@@ -640,35 +506,24 @@ func (a *AuthServiceStruct) LogoutAll(ctx context.Context, in models.LogoutAllIn
 func (a *AuthServiceStruct) GetUserAuthInfo(ctx context.Context, userID uuid.UUID) (*models.UserAuthInfo, error) {
 	logger := a.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("GetUserAuthInfo",
-		zap.String("user_id", userID.String()),
-	)
+	logger.Info("GetUserAuthInfo")
 
 	user, err := a.repo.GetUserByID(ctx, userID)
 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		logger.Error("failed to get user",
-			zap.String("user_id", userID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to get user", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
 	if user == nil || errors.Is(err, sql.ErrNoRows) {
-		logger.Warn("user not found",
-			zap.String("user_id", userID.String()),
-			zap.Error(err),
-		)
+		logger.Warn("user not found", pkg.ErrorClassField(err))
 		return nil, fmt.Errorf("jwt: GetUserAuthInfo(): %w", models.ErrUserNotFound)
 	}
 
 	roles, err := a.repo.GetRolesByUserID(ctx, userID)
 
 	if err != nil {
-		logger.Error("failed to get roles for user",
-			zap.String("user_id", userID.String()),
-			zap.Error(err),
-		)
+		logger.Error("failed to get roles for user", pkg.ErrorClassField(err))
 		return nil, err
 	}
 
@@ -680,9 +535,7 @@ func (a *AuthServiceStruct) GetUserAuthInfo(ctx context.Context, userID uuid.UUI
 		EmailVerified: user.EmailVerified,
 	}
 
-	logger.Info("user logged in successfully",
-		zap.String("user_id", userID.String()),
-	)
+	logger.Info("user logged in successfully")
 
 	return result, nil
 }
@@ -699,55 +552,41 @@ func (a *AuthServiceStruct) GetJWKS(ctx context.Context) (string, error) {
 	key, err := jwk.FromRaw(publicKey)
 
 	if err != nil {
-		logger.Error("failed to parse public key",
-			zap.Error(err),
-		)
+		logger.Error("failed to parse public key", pkg.ErrorClassField(err))
 		return "", fmt.Errorf("jwt: GetJWKS(): jwk.FromRaw(): %w", err)
 	}
 
 	if err = key.Validate(); err != nil {
-		logger.Error("failed to validate public key",
-			zap.Error(err),
-		)
+		logger.Error("failed to validate public key", pkg.ErrorClassField(err))
 		return "", fmt.Errorf("jwt: GetJWKS(): key.Validate(): %w", err)
 	}
 
 	if err = key.Set(jwk.KeyIDKey, a.keyID); err != nil {
-		logger.Error("failed to set jwk key id",
-			zap.Error(err),
-		)
+		logger.Error("failed to set jwk key id", pkg.ErrorClassField(err))
 		return "", fmt.Errorf("jwt: GetJWKS(): key.Set(): KeyIDKey: %w", err)
 	}
 
 	if err = key.Set(jwk.AlgorithmKey, "RS256"); err != nil {
-		logger.Error("failed to set jwk key algorithm",
-			zap.Error(err),
-		)
+		logger.Error("failed to set jwk key algorithm", pkg.ErrorClassField(err))
 		return "", fmt.Errorf("jwt: GetJWKS(): key.Set(): AlgorithmKey: %w", err)
 	}
 
 	if err = key.Set(jwk.KeyUsageKey, "sig"); err != nil {
-		logger.Error("failed to set jwk key usage",
-			zap.Error(err),
-		)
+		logger.Error("failed to set jwk key usage", pkg.ErrorClassField(err))
 		return "", fmt.Errorf("jwt: GetJWKS(): key.Set(): KeyUsageKey: %w", err)
 	}
 
 	set := jwk.NewSet()
 
 	if err = set.AddKey(key); err != nil {
-		logger.Error("failed to add jwk key",
-			zap.Error(err),
-		)
+		logger.Error("failed to add jwk key", pkg.ErrorClassField(err))
 		return "", fmt.Errorf("jwt: GetJWKS(): set.AddKey(): %w", err)
 	}
 
 	jwkBytes, err := json.Marshal(set)
 
 	if err != nil {
-		logger.Error("failed to marshal jwk set",
-			zap.Error(err),
-		)
+		logger.Error("failed to marshal jwk set", pkg.ErrorClassField(err))
 		return "", fmt.Errorf("jwt: GetJWKS(): json.Marshal(): %w", err)
 	}
 
@@ -762,16 +601,10 @@ func (a *AuthServiceStruct) GetJWKS(ctx context.Context) (string, error) {
 func (a *AuthServiceStruct) ChangePassword(ctx context.Context, in models.ChangePasswordInput) (*models.ChangePasswordResult, error) {
 	logger := a.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("ChangePassword",
-		zap.String("user_id", in.UserID.String()),
-		zap.String("session_id", in.SessionID.String()),
-	)
+	logger.Info("ChangePassword")
 
 	if err := in.Validate(); err != nil {
-		logger.Warn("changePassword validation failed",
-			zap.String("user_id", in.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Warn("changePassword validation failed")
 		return nil, err
 	}
 
@@ -779,48 +612,33 @@ func (a *AuthServiceStruct) ChangePassword(ctx context.Context, in models.Change
 		existingUser, err := a.repo.GetUserByID(ctx, in.UserID)
 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			logger.Error("failed to get existing user",
-				zap.String("user_id", in.UserID.String()),
-				zap.Error(err),
-			)
+			logger.Error("failed to get existing user", pkg.ErrorClassField(err))
 			return nil, uuid.Nil, err
 		}
 
 		if existingUser == nil || errors.Is(err, sql.ErrNoRows) {
-			logger.Warn("changePassword failed - user not found",
-				zap.String("user_id", in.UserID.String()),
-				zap.Error(err),
-			)
+			logger.Warn("changePassword failed - user not found", pkg.ErrorClassField(err))
 			return nil, uuid.Nil, fmt.Errorf("jwt: ChangePassword(): %w", models.ErrUserNotFound)
 		}
 
 		err = bcrypt.CompareHashAndPassword([]byte(existingUser.PasswordHash), []byte(in.OldPassword))
 
 		if err != nil {
-			logger.Error("failed to compare old password",
-				zap.String("user_id", in.UserID.String()),
-				zap.Error(err),
-			)
+			logger.Error("failed to compare old password", pkg.ErrorClassField(err))
 			return nil, uuid.Nil, fmt.Errorf("jwt: ChangePassword(): %w", models.ErrInvalidOldPassword)
 		}
 
 		newHashPassword, err := bcrypt.GenerateFromPassword([]byte(in.NewPassword), bcrypt.DefaultCost)
 
 		if err != nil {
-			logger.Error("failed to generate new password",
-				zap.String("user_id", in.UserID.String()),
-				zap.Error(err),
-			)
+			logger.Error("failed to generate new password", pkg.ErrorClassField(err))
 			return nil, uuid.Nil, fmt.Errorf("jwt: ChangePassword(): failed to generate new password: %w", err)
 		}
 
 		count, err := a.repo.ChangePassword(ctx, in.UserID, string(newHashPassword), in.SessionID, in.RevokeOtherSessions)
 
 		if err != nil {
-			logger.Error("failed to change password",
-				zap.String("user_id", in.UserID.String()),
-				zap.Error(err),
-			)
+			logger.Error("failed to change password", pkg.ErrorClassField(err))
 			return nil, uuid.Nil, fmt.Errorf("jwt: ChangePassword(): failed to change password: %w", err)
 		}
 
@@ -829,10 +647,7 @@ func (a *AuthServiceStruct) ChangePassword(ctx context.Context, in models.Change
 			InvalidatedSessionsCount: count,
 		}
 
-		logger.Info("user changed password successfully",
-			zap.String("user_id", in.UserID.String()),
-			zap.String("session_id", in.SessionID.String()),
-		)
+		logger.Info("user changed password successfully")
 
 		return result, in.UserID, nil
 	})
@@ -850,15 +665,10 @@ func (a *AuthServiceStruct) ChangePassword(ctx context.Context, in models.Change
 func (a *AuthServiceStruct) SendVerification(ctx context.Context, in models.SendVerificationEmailInput) (*models.SendVerificationEmailResult, error) {
 	logger := a.logger.With(pkg.RequestIDField(ctx))
 
-	logger.Info("SendVerification",
-		zap.String("user_id", in.UserID.String()),
-	)
+	logger.Info("SendVerification")
 
 	if err := in.Validate(); err != nil {
-		logger.Warn("sendVerification validation failed",
-			zap.String("user_id", in.UserID.String()),
-			zap.Error(err),
-		)
+		logger.Warn("sendVerification validation failed")
 		return nil, err
 	}
 
@@ -866,25 +676,17 @@ func (a *AuthServiceStruct) SendVerification(ctx context.Context, in models.Send
 		user, err := a.repo.GetUserByID(ctx, in.UserID)
 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			logger.Error("failed to get user",
-				zap.String("user_id", in.UserID.String()),
-				zap.Error(err),
-			)
+			logger.Error("failed to get user", pkg.ErrorClassField(err))
 			return nil, uuid.Nil, fmt.Errorf("jwt: SendVerificationEmail(): cant get user: %w", err)
 		}
 
 		if user == nil || errors.Is(err, sql.ErrNoRows) {
-			logger.Warn("sendVerification failed - user not found",
-				zap.String("user_id", in.UserID.String()),
-				zap.Error(err),
-			)
+			logger.Warn("sendVerification failed - user not found", pkg.ErrorClassField(err))
 			return nil, uuid.Nil, fmt.Errorf("jwt: SendVerificationEmail(): %w", models.ErrUserNotFound)
 		}
 
 		if user.EmailVerified {
-			logger.Warn("sendVerification failed - email is already verified",
-				zap.String("user_id", in.UserID.String()),
-			)
+			logger.Warn("sendVerification failed - email is already verified")
 			return nil, uuid.Nil, fmt.Errorf("jwt: SendVerificationEmail(): %w", models.ErrEmailAlreadyVerified)
 		}
 
@@ -893,10 +695,7 @@ func (a *AuthServiceStruct) SendVerification(ctx context.Context, in models.Send
 			return nil, uuid.Nil, fmt.Errorf("send verification link: %w", err)
 		}
 
-		logger.Info("send verification email successfully",
-			zap.String("user_id", in.UserID.String()),
-			zap.String("email", in.Email),
-		)
+		logger.Info("send verification email successfully")
 
 		return &models.SendVerificationEmailResult{
 			Success:       true,
@@ -919,9 +718,7 @@ func (a *AuthServiceStruct) VerifyEmail(ctx context.Context, in models.VerifyEma
 	logger.Info("VerifyEmail")
 
 	if err := in.Validate(); err != nil {
-		logger.Warn("verifyEmail validation failed",
-			zap.Error(err),
-		)
+		logger.Warn("verifyEmail validation failed")
 		return nil, err
 	}
 
@@ -931,9 +728,7 @@ func (a *AuthServiceStruct) VerifyEmail(ctx context.Context, in models.VerifyEma
 	token, err := a.repo.GetOneTimeTokenByHashAndType(ctx, hashToken, models.TokenTypeEmailVerification)
 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		logger.Error("failed to get token by hash",
-			zap.Error(err),
-		)
+		logger.Error("failed to get token by hash", pkg.ErrorClassField(err))
 		return nil, fmt.Errorf("jwt: VerifyEmail(): cant get token: %w", err)
 	}
 
@@ -955,9 +750,7 @@ func (a *AuthServiceStruct) VerifyEmail(ctx context.Context, in models.VerifyEma
 	user, err := a.repo.GetUserByID(ctx, token.UserID)
 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		logger.Error("failed to get user",
-			zap.Error(err),
-		)
+		logger.Error("failed to get user", pkg.ErrorClassField(err))
 		return nil, fmt.Errorf("jwt: VerifyEmail(): cant get user: %w", err)
 	}
 
@@ -969,15 +762,11 @@ func (a *AuthServiceStruct) VerifyEmail(ctx context.Context, in models.VerifyEma
 	err = a.repo.VerifyEmail(ctx, user.ID, token.ID)
 
 	if err != nil {
-		logger.Error("failed to verify email",
-			zap.Error(err),
-		)
+		logger.Error("failed to verify email", pkg.ErrorClassField(err))
 		return nil, fmt.Errorf("jwt: VerifyEmail(): verify email tx failed: %w", err)
 	}
 
-	logger.Info("verify email successfully",
-		zap.String("user_id", user.ID.String()),
-	)
+	logger.Info("verify email successfully")
 
 	return &models.VerifyEmailResult{
 		Success:       true,
@@ -997,9 +786,7 @@ func (a *AuthServiceStruct) RequestPasswordReset(ctx context.Context, in models.
 	logger.Info("RequestPasswordReset")
 
 	if err := in.Validate(); err != nil {
-		logger.Warn("RequestPasswordReset validation failed",
-			zap.Error(err),
-		)
+		logger.Warn("RequestPasswordReset validation failed")
 		return nil, err
 	}
 
@@ -1007,9 +794,7 @@ func (a *AuthServiceStruct) RequestPasswordReset(ctx context.Context, in models.
 		user, err := a.repo.GetUserByEmail(ctx, in.Email)
 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			logger.Error("failed to get user",
-				zap.Error(err),
-			)
+			logger.Error("failed to get user", pkg.ErrorClassField(err))
 			return nil, uuid.Nil, fmt.Errorf("jwt: RequestPasswordReset(): cant get user: %w", err)
 		}
 
@@ -1027,9 +812,7 @@ func (a *AuthServiceStruct) RequestPasswordReset(ctx context.Context, in models.
 			return nil, uuid.Nil, fmt.Errorf("send password reset link: %w", err)
 		}
 
-		logger.Info("reset email successfully",
-			zap.String("user_id", user.ID.String()),
-		)
+		logger.Info("reset email successfully")
 
 		return &models.RequestPasswordResetResult{
 			Success:       true,
@@ -1052,9 +835,7 @@ func (a *AuthServiceStruct) ResetPassword(ctx context.Context, in models.ResetPa
 	logger.Info("ResetPassword")
 
 	if err := in.Validate(); err != nil {
-		logger.Warn("ResetPassword validation failed",
-			zap.Error(err),
-		)
+		logger.Warn("ResetPassword validation failed")
 		return nil, err
 	}
 
@@ -1065,9 +846,7 @@ func (a *AuthServiceStruct) ResetPassword(ctx context.Context, in models.ResetPa
 		token, err := a.repo.GetOneTimeTokenByHashAndType(ctx, hashToken, models.TokenTypePasswordReset)
 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			logger.Error("failed to get one-time token",
-				zap.Error(err),
-			)
+			logger.Error("failed to get one-time token", pkg.ErrorClassField(err))
 			return nil, uuid.Nil, fmt.Errorf("jwt: ResetPassword(): cant get token: %w", err)
 		}
 
@@ -1101,24 +880,18 @@ func (a *AuthServiceStruct) ResetPassword(ctx context.Context, in models.ResetPa
 		newHashPassword, err := bcrypt.GenerateFromPassword([]byte(in.NewPassword), bcrypt.DefaultCost)
 
 		if err != nil {
-			logger.Error("failed to generate new password",
-				zap.Error(err),
-			)
+			logger.Error("failed to generate new password", pkg.ErrorClassField(err))
 			return nil, uuid.Nil, fmt.Errorf("jwt: ResetPassword(): cant generate password hash: %w", err)
 		}
 
 		count, err := a.repo.ResetPasswordWithToken(ctx, user.ID, string(newHashPassword), token.ID)
 
 		if err != nil {
-			logger.Error("failed to reset password",
-				zap.Error(err),
-			)
+			logger.Error("failed to reset password", pkg.ErrorClassField(err))
 			return nil, uuid.Nil, fmt.Errorf("jwt: ResetPassword(): tx reset failed: %w", err)
 		}
 
-		logger.Info("reset email successfully",
-			zap.String("user_id", user.ID.String()),
-		)
+		logger.Info("reset email successfully")
 
 		return &models.ResetPasswordResult{
 			Success:                  true,
@@ -1156,9 +929,7 @@ func (a *AuthServiceStruct) generateAccessToken(ctx context.Context, userID uuid
 	tokenString, err := token.SignedString(a.privateKey)
 
 	if err != nil {
-		logger.Error("failed to generate access token",
-			zap.Error(err),
-		)
+		logger.Error("failed to generate access token", pkg.ErrorClassField(err))
 		return "", 0, fmt.Errorf("jwt: generateAccessToken: %w", err)
 	}
 
@@ -1179,9 +950,7 @@ func (a *AuthServiceStruct) generateRefreshToken(ctx context.Context) (raw strin
 	_, err = rand.Read(b)
 
 	if err != nil {
-		logger.Error("failed to generate refresh token",
-			zap.Error(err),
-		)
+		logger.Error("failed to generate refresh token", pkg.ErrorClassField(err))
 		return "", "", 0, fmt.Errorf("jwt: generateRefreshToken(): %w", err)
 	}
 
@@ -1206,9 +975,7 @@ func (a *AuthServiceStruct) generateOpaqueToken(ctx context.Context) (raw string
 	_, err = rand.Read(b)
 
 	if err != nil {
-		logger.Error("failed to generate opaque token",
-			zap.Error(err),
-		)
+		logger.Error("failed to generate opaque token", pkg.ErrorClassField(err))
 		return "", "", fmt.Errorf("jwt: generateOpaqueToken(): %w", err)
 	}
 

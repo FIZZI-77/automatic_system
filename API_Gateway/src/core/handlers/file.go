@@ -2,19 +2,30 @@ package handlers
 
 import (
 	"context"
-	"gateway/models"
 	"net/http"
 	"time"
 
+	"gateway/models"
+
+	brigadev1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/brigade/v1"
 	filev1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/file/v1"
+	profilev1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/profile/v1"
+	ticketv1 "github.com/FIZZI-77/automatic-system-contracts/gen/go/ticket/v1"
 	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc/metadata"
 )
 
-type FileHandler struct{ client filev1.FileServiceClient }
+type FileHandler struct {
+	client        filev1.FileServiceClient
+	tickets       ticketv1.TicketServiceClient
+	profiles      profilev1.ProfileServiceClient
+	brigades      brigadev1.BrigadeServiceClient
+	internalToken string
+}
 
 // NewFileHandler создаёт HTTP-обработчик файлов с переданным gRPC-клиентом.
-func NewFileHandler(client filev1.FileServiceClient) *FileHandler {
-	return &FileHandler{client: client}
+func NewFileHandler(client filev1.FileServiceClient, tickets ticketv1.TicketServiceClient, profiles profilev1.ProfileServiceClient, brigades brigadev1.BrigadeServiceClient, internalToken string) *FileHandler {
+	return &FileHandler{client: client, tickets: tickets, profiles: profiles, brigades: brigades, internalToken: internalToken}
 }
 
 // CreateUpload разбирает JSON метаданных и запрашивает загрузку у File Service
@@ -107,7 +118,7 @@ func (h *FileHandler) LinkFile(c *gin.Context) {
 // GetDownloadURL разбирает ID файла и передаёт пользователя и роли сервису
 // с таймаутом 5 секунд; возвращает HTTP 200 с файлом, ссылкой и сроком действия.
 func (h *FileHandler) GetDownloadURL(c *gin.Context) {
-	var req models.FileIDRequest
+	var req models.FileDownloadRequest
 
 	if !bindQuery(c, &req) {
 		return
@@ -115,6 +126,11 @@ func (h *FileHandler) GetDownloadURL(c *gin.Context) {
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
+
+	ctx, ok := h.workReportReadContext(ctx, c, req.TicketID, req.WorkReportID)
+	if !ok {
+		return
+	}
 
 	res, err := h.client.GetDownloadURL(ctx, &filev1.GetDownloadURLRequest{
 		FileId:      req.FileID,
@@ -145,6 +161,14 @@ func (h *FileHandler) ListResourceFiles(c *gin.Context) {
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
+
+	if req.ResourceType == "work_report" || actorHasRole(c, "admin") {
+		var ok bool
+		ctx, ok = h.workReportReadContext(ctx, c, req.TicketID, req.ResourceID)
+		if !ok {
+			return
+		}
+	}
 
 	res, err := h.client.ListResourceFiles(ctx, &filev1.ListResourceFilesRequest{
 		ResourceType: req.ResourceType,
@@ -189,6 +213,65 @@ func (h *FileHandler) DeleteFile(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}
+
+// workReportReadContext разрешает один акт, только если Ticket вернул его в доступной
+// текущему пользователю заявке. Клиентские идентификаторы служат для поиска, не для авторизации.
+func (h *FileHandler) workReportReadContext(ctx context.Context, c *gin.Context, ticketID, reportID string) (context.Context, bool) {
+	if actorHasRole(c, "admin") {
+		return h.attestFileRead(ctx, c, "")
+	}
+
+	if ticketID == "" && reportID == "" {
+		return ctx, true
+	}
+
+	if ticketID == "" || reportID == "" {
+		writeAPIError(c, http.StatusBadRequest, "VALIDATION_ERROR", "Для доступа к акту нужны ticket_id и work_report_id")
+		return ctx, false
+	}
+
+	actorCtx, ok := ticketScopeContext(ctx, c, h.profiles, h.brigades)
+	if !ok {
+		return ctx, false
+	}
+
+	response, err := h.tickets.ListWorkReports(actorCtx, &ticketv1.ListWorkReportsRequest{TicketId: ticketID})
+	if err != nil {
+		handleGRPCError(c, err)
+		return ctx, false
+	}
+
+	for _, report := range response.GetReports() {
+		if report.GetTicketId() != ticketID || report.GetId() != reportID {
+			continue
+		}
+
+		return h.attestFileRead(ctx, c, reportID)
+	}
+
+	writeAPIError(c, http.StatusNotFound, "NOT_FOUND", "Акт по заявке не найден")
+	return ctx, false
+}
+
+// attestFileRead добавляет служебное подтверждение только в RPC к File.
+func (h *FileHandler) attestFileRead(ctx context.Context, c *gin.Context, reportID string) (context.Context, bool) {
+	if h.internalToken == "" {
+		writeAPIError(c, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "Проверка доступа к файлу недоступна")
+		return ctx, false
+	}
+
+	md, _ := metadata.FromOutgoingContext(ctx)
+	md = md.Copy()
+	md.Delete("x-authorized-export-file-id")
+	md.Delete("x-authorized-work-report-id")
+	md.Set("x-report-link-token", h.internalToken)
+
+	if reportID != "" {
+		md.Set("x-authorized-work-report-id", reportID)
+	}
+
+	return metadata.NewOutgoingContext(ctx, md), true
 }
 
 // actorRoles возвращает roles из Gin-контекста как []string;

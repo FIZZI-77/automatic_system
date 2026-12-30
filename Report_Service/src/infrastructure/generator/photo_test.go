@@ -3,7 +3,9 @@ package generator
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"testing"
 
@@ -47,7 +49,60 @@ func TestIncompletePixelsRejected(t *testing.T) {
 		t.Fatalf("test needs a readable image header: %v", err)
 	}
 
-	if _, err := preparePhoto(models.EmbeddedImage{Name: "short.png", Data: truncated}); err == nil {
+	item := models.EmbeddedImage{Name: "short.png", Data: truncated}
+	headers, err := planPhotos([]models.EmbeddedImage{item}, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := preparePhoto(item, headers[0], models.MaxCompletionPDFBytes); err == nil {
 		t.Fatal("accepted image without pixel data")
+	}
+}
+
+func TestCompletionResourceBudgets(t *testing.T) {
+	t.Parallel()
+
+	img := image.NewGray(image.Rect(0, 0, 2, 2))
+	var pngPhoto, jpegPhoto bytes.Buffer
+
+	if err := png.Encode(&pngPhoto, img); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := jpeg.Encode(&jpegPhoto, img, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	photos := []models.EmbeddedImage{
+		{Name: "one.png", Data: pngPhoto.Bytes()},
+		{Name: "two.jpg", Data: jpegPhoto.Bytes()},
+	}
+
+	for _, tc := range []struct {
+		name          string
+		pixels, bytes int
+		images        []models.EmbeddedImage
+		accepted      bool
+	}{
+		{"both fit exactly eight pixels", 8, models.MaxCompletionPDFBytes, photos, true},
+		{"one pixel over combined limit", 7, models.MaxCompletionPDFBytes, photos, false},
+		{"document without photos exceeds output limit", 8, 64, nil, false},
+		{"no room for encoded image", 8, 8, photos, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			artifact, err := New().generateCompletion(models.CompletionReport{}, tc.images, tc.pixels, tc.bytes)
+			if !tc.accepted {
+				if !errors.Is(err, models.ErrCompletionBudget) || len(artifact.Data) != 0 {
+					t.Fatalf("generateCompletion: got %d bytes, %v; want no artifact and budget error", len(artifact.Data), err)
+				}
+
+				return
+			}
+
+			if err != nil || !bytes.HasPrefix(artifact.Data, []byte("%PDF")) || bytes.Count(artifact.Data, []byte("/Subtype /Image")) != 2 {
+				t.Fatalf("generateCompletion: got %d bytes, %v; want both images in one PDF", len(artifact.Data), err)
+			}
+		})
 	}
 }

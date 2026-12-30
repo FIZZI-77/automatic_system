@@ -95,24 +95,14 @@ func (m *AuthMiddleware) Handle() gin.HandlerFunc {
 
 		c.Set("user_id", claims.Subject)
 		c.Set("session_id", claims.SessionID)
+
+		if claims.ExpiresAt != nil {
+			c.Set("auth_expires_at", claims.ExpiresAt.Time)
+		}
+
 		c.Set("roles", claims.Roles)
 
 		c.Next()
-	}
-}
-
-func (m *AuthMiddleware) HandleWebSocket() gin.HandlerFunc {
-	return func(c *gin.Context) {
-
-		if c.GetHeader("Authorization") == "" {
-
-			if token := strings.TrimSpace(c.Query("access_token")); token != "" {
-				c.Request.Header.Set("Authorization", "Bearer "+token)
-			}
-
-		}
-
-		m.Handle()(c)
 	}
 }
 

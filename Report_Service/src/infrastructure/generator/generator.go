@@ -6,6 +6,8 @@ import (
 	"encoding/csv"
 	"fmt"
 	"image"
+	"image/color"
+	"image/draw"
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
@@ -127,6 +129,15 @@ func pdfFile(name string, rows [][]string) (models.Artifact, error) {
 // Документ содержит только необходимые бизнес-процессу поля и размещает
 // поддерживаемые фотографии на следующих страницах.
 func (g *Generator) GenerateCompletion(v models.CompletionReport, images []models.EmbeddedImage) (models.Artifact, error) {
+	return g.generateCompletion(v, images, 24_000_000, models.MaxCompletionPDFBytes)
+}
+
+func (g *Generator) generateCompletion(v models.CompletionReport, images []models.EmbeddedImage, maxPixels, maxPDF int) (models.Artifact, error) {
+	headers, err := planPhotos(images, maxPixels)
+	if err != nil {
+		return models.Artifact{}, err
+	}
+
 	p := gofpdf.New("P", "mm", "A4", "")
 
 	p.AddUTF8FontFromBytes("Report", "", regularFont)
@@ -185,12 +196,15 @@ func (g *Generator) GenerateCompletion(v models.CompletionReport, images []model
 	p.SetFillColor(250, 252, 250)
 	p.MultiCell(0, 7, fallback(v.Description, "Описание не указано"), "", "L", true)
 
+	remaining := maxPDF
+
 	for index, item := range images {
-		photo, err := preparePhoto(item)
+		photo, err := preparePhoto(item, headers[index], remaining)
 		if err != nil {
 			return models.Artifact{}, fmt.Errorf("фотоматериал %q: %w", item.Name, err)
 		}
 
+		remaining -= len(photo.data)
 		p.AddPage()
 		p.SetFont("Report", "B", 11)
 		p.SetTextColor(31, 72, 60)
@@ -202,6 +216,10 @@ func (g *Generator) GenerateCompletion(v models.CompletionReport, images []model
 		}
 		name := fmt.Sprintf("completion-image-%d", index)
 		p.RegisterImageOptionsReader(name, options, bytes.NewReader(photo.data))
+		if err := p.Error(); err != nil {
+			return models.Artifact{}, fmt.Errorf("встроить фотоматериал %q: %w", item.Name, err)
+		}
+
 		maxW, maxH := 170.0, 235.0
 		ratio := float64(photo.width) / float64(photo.height)
 		w, h := maxW, maxW/ratio
@@ -213,7 +231,7 @@ func (g *Generator) GenerateCompletion(v models.CompletionReport, images []model
 		p.ImageOptions(name, 20+(170-w)/2, p.GetY(), w, h, false, options, 0, "")
 	}
 
-	var out bytes.Buffer
+	out := limitedBuffer{limit: maxPDF}
 
 	if err := p.Output(&out); err != nil {
 		return models.Artifact{}, err
@@ -222,7 +240,7 @@ func (g *Generator) GenerateCompletion(v models.CompletionReport, images []model
 	return models.Artifact{
 		Name:        "ticket-" + safe(v.Ticket.ID) + "-completion.pdf",
 		ContentType: "application/pdf",
-		Data:        out.Bytes(),
+		Data:        out.data.Bytes(),
 	}, nil
 }
 
@@ -244,45 +262,98 @@ type pdfPhoto struct {
 	data          []byte
 }
 
-// preparePhoto проверяет формат и габариты до декодирования WebP. Ошибка
-// изображения останавливает выпуск акта: доказательство нельзя молча пропустить.
-func preparePhoto(item models.EmbeddedImage) (pdfPhoto, error) {
-	const maxPixels = 24_000_000
+type photoHeader struct {
+	width, height int
+	format        string
+}
 
-	config, format, err := image.DecodeConfig(bytes.NewReader(item.Data))
-	if err != nil {
-		return pdfPhoto{}, fmt.Errorf("прочитать заголовок изображения: %w", err)
+// planPhotos проверяет заголовки всего набора до распаковки первого снимка.
+// Ограничение стороны также ограничивает размер строковых буферов кодека.
+func planPhotos(images []models.EmbeddedImage, maxPixels int) ([]photoHeader, error) {
+	const maxSide = 12_000
+
+	if len(images) > models.MaxCompletionAttachments {
+		return nil, fmt.Errorf("%w: не более %d фотоматериалов", models.ErrCompletionBudget, models.MaxCompletionAttachments)
 	}
 
-	if config.Width <= 0 || config.Height <= 0 || config.Width > maxPixels/config.Height {
-		return pdfPhoto{}, fmt.Errorf("размер изображения превышает %d пикселей или некорректен", maxPixels)
+	headers := make([]photoHeader, 0, len(images))
+	remainingBytes := models.MaxCompletionPhotoBytes
+	remainingPixels := maxPixels
+
+	for _, item := range images {
+		if len(item.Data) > remainingBytes {
+			return nil, fmt.Errorf("%w: суммарный размер фотоматериалов более %d байт", models.ErrCompletionBudget, models.MaxCompletionPhotoBytes)
+		}
+
+		remainingBytes -= len(item.Data)
+		config, format, err := image.DecodeConfig(bytes.NewReader(item.Data))
+		if err != nil {
+			return nil, fmt.Errorf("прочитать заголовок фотоматериала %q: %w", item.Name, err)
+		}
+
+		if config.Width <= 0 || config.Height <= 0 || config.Width > maxSide || config.Height > maxSide {
+			return nil, fmt.Errorf("%w: каждая сторона фото должна быть от 1 до %d пикселей", models.ErrCompletionBudget, maxSide)
+		}
+
+		if config.Width > remainingPixels/config.Height {
+			return nil, fmt.Errorf("%w: суммарное разрешение фотоматериалов более %d пикселей", models.ErrCompletionBudget, maxPixels)
+		}
+
+		switch format {
+		case "jpeg", "gif", "png", "webp":
+		default:
+			return nil, fmt.Errorf("формат %s не поддерживается", format)
+		}
+
+		remainingPixels -= config.Width * config.Height
+		headers = append(headers, photoHeader{width: config.Width, height: config.Height, format: format})
 	}
 
-	// Корректного заголовка недостаточно: файл может оборваться внутри пиксельных данных.
+	return headers, nil
+}
+
+// limitedBuffer не принимает частичный объект: при превышении лимита акт не выпускается.
+type limitedBuffer struct {
+	data  bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if len(p) > b.limit-b.data.Len() {
+		return 0, fmt.Errorf("%w: недостаточно места для изображения или готового PDF (лимит %d байт)", models.ErrCompletionBudget, b.limit)
+	}
+
+	return b.data.Write(p)
+}
+
+// preparePhoto проверяет полные пиксельные данные. В PDF попадает исходный JPEG
+// или заново закодированный непрозрачный PNG на белом фоне страницы. Исходные вложения не изменяются.
+func preparePhoto(item models.EmbeddedImage, header photoHeader, remaining int) (pdfPhoto, error) {
+	if header.format == "jpeg" && len(item.Data) > remaining {
+		return pdfPhoto{}, fmt.Errorf("%w: суммарный размер изображений в PDF превышен", models.ErrCompletionBudget)
+	}
+
 	decoded, _, err := image.Decode(bytes.NewReader(item.Data))
 	if err != nil {
 		return pdfPhoto{}, fmt.Errorf("прочитать изображение: %w", err)
 	}
 
-	photo := pdfPhoto{width: config.Width, height: config.Height, data: item.Data}
-	switch format {
-	case "jpeg":
-		photo.kind = "JPG"
-	case "gif":
-		photo.kind = "GIF"
-	case "png":
-		photo.kind = "PNG"
-	case "webp":
-		var buf bytes.Buffer
-		if err := png.Encode(&buf, decoded); err != nil {
-			return pdfPhoto{}, fmt.Errorf("преобразовать WebP в PNG: %w", err)
-		}
-
-		photo.kind = "PNG"
-		photo.data = buf.Bytes()
-	default:
-		return pdfPhoto{}, fmt.Errorf("формат %s не поддерживается", format)
+	photo := pdfPhoto{width: header.width, height: header.height, data: item.Data, kind: "JPG"}
+	if header.format == "jpeg" {
+		return photo, nil
 	}
 
+	bounds := decoded.Bounds()
+	canvas := image.NewRGBA(bounds)
+	draw.Draw(canvas, bounds, image.NewUniform(color.White), image.Point{}, draw.Src)
+	draw.Draw(canvas, bounds, decoded, bounds.Min, draw.Over)
+
+	buf := limitedBuffer{limit: remaining}
+	if err := png.Encode(&buf, canvas); err != nil {
+		return pdfPhoto{}, fmt.Errorf("преобразовать изображение в PNG: %w", err)
+	}
+
+	photo.kind = "PNG"
+	photo.data = buf.data.Bytes()
 	return photo, nil
 }
